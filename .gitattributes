@@ -1,0 +1,15 @@
+# Normalise line endings for text files.
+* text=auto
+
+# Large binaries go through Git LFS (git lfs install, once per machine).
+*.stl   filter=lfs diff=lfs merge=lfs -text
+*.3mf   filter=lfs diff=lfs merge=lfs -text
+*.step  filter=lfs diff=lfs merge=lfs -text
+*.stp   filter=lfs diff=lfs merge=lfs -text
+*.f3d   filter=lfs diff=lfs merge=lfs -text
+*.FCStd filter=lfs diff=lfs merge=lfs -text
+*.adf   filter=lfs diff=lfs merge=lfs -text
+
+# Other binaries: no line-ending conversion or text diffs.
+*.png binary
+*.jpg binary

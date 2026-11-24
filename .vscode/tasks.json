@@ -1,0 +1,44 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Generate test media",
+      "detail": "Rebuild the TEST_A-D ADFs, include/builtin_media.h and data/disks.txt",
+      "type": "shell",
+      "options": { "cwd": "${workspaceFolder}/firmware" },
+      "command": "python",
+      "linux": { "command": "python3" },
+      "osx": { "command": "python3" },
+      "args": ["tools/make_test_media.py", "--header", "include/builtin_media.h", "--data", "data"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Unit tests (native)",
+      "detail": "pio test -e native",
+      "type": "shell",
+      "options": { "cwd": "${workspaceFolder}/firmware" },
+      "command": "pio",
+      "args": ["test", "-e", "native"],
+      "group": "test",
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Build + flash + monitor",
+      "detail": "Run from an ESP-IDF 6.1.0 environment; add -p COMx if needed",
+      "type": "shell",
+      "options": { "cwd": "${workspaceFolder}/firmware" },
+      "command": "idf.py",
+      "args": ["build", "flash", "monitor"],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "Menuconfig",
+      "type": "shell",
+      "options": { "cwd": "${workspaceFolder}/firmware" },
+      "command": "idf.py",
+      "args": ["menuconfig"],
+      "problemMatcher": []
+    }
+  ]
+}

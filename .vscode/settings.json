@@ -1,0 +1,23 @@
+{
+  "files.associations": {
+    "*.ino": "cpp",
+    "platformio.ini": "ini"
+  },
+  "files.exclude": {
+    "**/.pio": true
+  },
+  "search.exclude": {
+    "**/.pio": true,
+    "firmware/include/builtin_media.h": true,
+    "firmware/data/images": true,
+    "**/managed_components": true,
+    "**/build": true,
+    "reference": true
+  },
+  "editor.rulers": [110],
+  "C_Cpp.default.cppStandard": "gnu++17",
+  "python.analysis.extraPaths": [
+    "firmware/tools"
+  ],
+  "idf.currentSetup": "C:\\esp\\v6.1.1\\esp-idf"
+}
