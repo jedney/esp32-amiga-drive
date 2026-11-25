@@ -2,8 +2,9 @@
 // gap, write protection and the disk-change latch. Thread-safe: the console/button (loop task)
 // and the Greaseweazle protocol (gw_device) may call it concurrently.
 #pragma once
-#include <Arduino.h>
-#include <FS.h>
+#include <stdint.h>
+
+#include <string>
 
 #include "DiskSet.h"
 
@@ -13,7 +14,10 @@ namespace media {
 // built-in list). Returns false if storage failed (built-in disks still work).
 bool begin();
 bool storageOk();
-fs::FS &fs();
+// Where storage is mounted in the VFS: a storage path "/images/x.adf" is the file
+// mountPoint() + "/images/x.adf".
+const char *mountPoint();
+std::string fullPath(const std::string &path);
 
 // Disk sets.
 void reload();  // re-read /disks.txt
@@ -31,14 +35,14 @@ void setForceWp(bool on);  // "opt wp on": treat every disk as write-protected
 bool forceWp();
 
 struct Status {
-  String setName;      // empty = no set
+  std::string setName;  // empty = no set
   int disk = -1;       // 0-based inserted disk, -1 = none
   int pendingDisk = -1;
   int count = 0;
   bool present = false, writeProtected = true, hd = false, diskChange = true;
   bool loading = false;         // inserted, its file still being read into RAM
   uint32_t unsavedSectors = 0;  // written by the host, not yet saved to the image files
-  String path;
+  std::string path;
 };
 Status status();
 

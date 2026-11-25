@@ -1,55 +1,53 @@
 // gw_device.cpp - see gw_device.h.
 //
-// USB: no Arduino USBCDC object is created. Its receive path copies every byte into a FreeRTOS
-// queue and drops data when the queue is full, and its write() refuses to send unless the host
-// has raised DTR; a Greaseweazle does neither. Instead this module registers the CDC interface
-// with Arduino's USB core and uses TinyUSB's FIFOs directly, so the host is simply held off (NAK)
-// while we are busy and nothing is lost.
+// USB: the Greaseweazle firmware's own USB stack, ported (lib/GwUsb for the device core and the
+// CDC-ACM link, main/usb_dwc2.* for the ESP32-S3's DWC2 controller). One task, pinned to core 0,
+// owns the controller: it polls it, runs the protocol, and polls it again while the protocol
+// waits out a mechanical delay. The controller's interrupt only wakes that task. Nothing else
+// touches USB, so there are no cross-task or cross-core races (an earlier TinyUSB-based version
+// could stall its IN endpoint for good under back-to-back flux reads).
 #include "gw_device.h"
 
-#include <Arduino.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_timer.h>
 
-#include "USB.h"
+#include "GwUsb.h"
 #include "app.h"
 #include "drive_log.h"
-#include "esp32-hal-tinyusb.h"
 #include "media.h"
+#include "usb_dwc2.h"
 
 namespace gwdev {
 
 namespace {
 
-constexpr uint16_t VID = 0x1209, PID = 0x4D69;  // Greaseweazle's own (approved for this PoC)
 constexpr size_t TRACK_BITS = 25000, SECTORS = 22 * 512;
 constexpr size_t FLUX_IN = 160 * 1024, PLL_BITS = 96 * 1024;
 
 gw::Device *dev = nullptr;
 char serial[2 + 12 + 1];
 
+usbdwc2::Dwc2 hw;
+gwusb::Identity identity;
+gwusb::Core *core = nullptr;
+gwusb::Link *link = nullptr;
+volatile bool started = false, startFailed = false;
+
+// Console "usb": the controller's registers are read by the protocol task (only it touches USB).
+volatile bool snapRequested = false, snapReady = false;
+char snap[400];
+
+void serviceHw() {
+  hw.service();
+  if (snapRequested) {
+    hw.describe(snap, sizeof snap);
+    snapRequested = false;
+    snapReady = true;
+  }
+}
+
 // ------------------------------------------------------------------------- adapters
-
-// TinyUSB casts read/write lengths to uint16_t (tusb.c tu_edpt_stream_read/write): asking for
-// e.g. 128 KB would ask for 0 bytes. Never ask for more than one FIFO's worth.
-constexpr size_t USB_CHUNK = 4096;
-
-struct UsbTransport : gw::Transport {
-  size_t read(uint8_t *buf, size_t max) override {
-    return tud_cdc_n_read(0, buf, max < USB_CHUNK ? max : USB_CHUNK);
-  }
-  size_t write(const uint8_t *buf, size_t n) override {
-    size_t w = tud_cdc_n_write(0, buf, n < USB_CHUNK ? n : USB_CHUNK);
-    if (w < n) tud_cdc_n_write_flush(0);  // FIFO full: start sending
-    return w;
-  }
-  void flush() override { tud_cdc_n_write_flush(0); }
-  void clear() override {
-    tud_cdc_n_read_flush(0);
-    tud_cdc_n_write_clear(0);
-  }
-};
 
 struct MediaDrive : gw::Drive {
   bool present() override { return media::present(); }
@@ -61,14 +59,6 @@ struct MediaDrive : gw::Drive {
   bool readTrack(int track, uint8_t *buf) override { return media::readTrack(track, buf); }
   bool writeTrack(int track, const uint8_t *data, uint32_t mask, uint32_t *changed) override {
     return media::writeTrack(track, data, mask, changed);
-  }
-};
-
-struct RtosPlatform : gw::Platform {
-  uint32_t micros() override { return (uint32_t)esp_timer_get_time(); }
-  void delayUs(uint32_t us) override {
-    if (us >= 1000) vTaskDelay(pdMS_TO_TICKS(us / 1000));
-    if (us % 1000) delayMicroseconds(us % 1000);
   }
 };
 
@@ -94,33 +84,53 @@ struct Logger : gw::EventSink {
       case gw::Ev::Reset: eventlog::post(T::Reset); break;
       case gw::Ev::BusType: eventlog::post(T::BusType, e.a); break;
       case gw::Ev::Watchdog: eventlog::post(T::Watchdog); break;
-      case gw::Ev::CommsReset: eventlog::post(T::CommsReset); break;
+      case gw::Ev::CommsReset: eventlog::post(T::CommsReset, e.a); break;
+      case gw::Ev::Abandoned: eventlog::post(T::Abandoned, e.a); break;
       case gw::Ev::Params: eventlog::post(T::Params, e.a, e.b, e.c, e.d); break;
     }
   }
 };
 
-UsbTransport transport;
+// Mechanical delays (step, settle, motor spin-up) keep USB serviced: control requests are
+// answered and queued output keeps flowing while the protocol waits. (The protocol itself is not
+// re-entered: a clear-comms seen here only raises its flag.)
+struct RtosPlatform : gw::Platform {
+  uint32_t micros() override { return (uint32_t)esp_timer_get_time(); }
+  void delayUs(uint32_t us) override {
+    const int64_t end = esp_timer_get_time() + us;
+    for (;;) {
+      const int64_t left = end - esp_timer_get_time();
+      if (left <= 0) return;
+      if (left < 1000) {
+        delayMicroseconds((uint32_t)left);
+        return;
+      }
+      link->poll();
+      serviceHw();
+      hw.enableInterrupt();
+      ulTaskNotifyTake(pdTRUE, 1);  // a USB event, or the next tick
+    }
+  }
+};
+
 MediaDrive drive;
 RtosPlatform platform;
 Logger logger;
 
-// CDC interface descriptor, as Arduino's USBCDC registers it but with our interface string
-// (Windows shows it as the port's name).
-uint16_t loadDescriptor(uint8_t *dst, uint8_t *itf) {
-  uint8_t str = tinyusb_add_string_descriptor("Greaseweazle");
-  uint8_t d[TUD_CDC_DESC_LEN] = {
-      TUD_CDC_DESCRIPTOR(*itf, str, 0x85, CFG_TUD_ENDPOINT_SIZE, 0x03, 0x84, CFG_TUD_ENDPOINT_SIZE)};
-  *itf += 2;
-  memcpy(dst, d, sizeof d);
-  return sizeof d;
-}
-
 void task(void *) {
+  if (!hw.begin(xTaskGetCurrentTaskHandle())) {
+    startFailed = true;
+    vTaskDelete(nullptr);
+  }
+  started = true;
   for (;;) {
+    link->poll();
     dev->process();
-    // Idle, or waiting for the host to drain the TX FIFO: give the CPU away for a tick.
-    vTaskDelay(1);
+    serviceHw();
+    // Sleep until the controller has something for us (its interrupt), or for one tick, which
+    // keeps the protocol's own timers (watchdog) running.
+    hw.enableInterrupt();
+    ulTaskNotifyTake(pdTRUE, 1);
   }
 }
 
@@ -128,8 +138,6 @@ uint8_t *psram(size_t n) {
   uint8_t *p = (uint8_t *)heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   return p ? p : (uint8_t *)malloc(n);
 }
-
-uint32_t lastBaud = 0;
 
 }  // namespace
 
@@ -140,42 +148,70 @@ bool begin() {
     CONSOLE.println("  ! gw: out of memory");
     return false;
   }
-  gw::Identity id;
-  id.usb_buf_kb = CONFIG_TINYUSB_CDC_TX_BUFSIZE / 1024;
-  dev = new gw::Device(transport, drive, platform, b, &logger, id);
-
   uint8_t mac[6] = {};
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
   snprintf(serial, sizeof serial, "GW%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3],
            mac[4], mac[5]);
-  tinyusb_enable_interface(USB_INTERFACE_CDC, TUD_CDC_DESC_LEN, loadDescriptor);
-  USB.VID(VID);
-  USB.PID(PID);
-  USB.productName("Greaseweazle");
-  USB.manufacturerName("Retro Amiga Drive");
-  USB.serialNumber(serial);
-  USB.firmwareVersion(0x0108);
-  USB.begin();
+  identity.manufacturer = "Retro Amiga Drive";
+  identity.product = "Greaseweazle";
+  identity.serial = serial;
+  core = new gwusb::Core(hw, identity);
+  link = new gwusb::Link(hw, *core);
 
+  gw::Identity id;
+  id.usb_buf_kb = 4;  // the link's IN ring
+  dev = new gw::Device(*link, drive, platform, b, &logger, id);
+  link->setClearCommsHandler(
+      [](void *d, bool busReset) {
+        if (busReset) ((gw::Device *)d)->requestBusReset();
+        else ((gw::Device *)d)->requestCommsReset();
+      },
+      dev);
+
+  // Core 0, alone with the protocol; the console, storage and (later) network run on core 1.
   xTaskCreatePinnedToCore(task, "gw", 8192, nullptr, 3, nullptr, 0);
-  CONSOLE.printf("Greaseweazle-compatible device on native USB: %04X:%04X serial %s, %lu Hz\n", VID,
-                 PID, serial, (unsigned long)gw::SAMPLE_FREQ);
+  for (int i = 0; i < 500 && !started && !startFailed; i++) delay(1);
+  if (!started) {
+    CONSOLE.println("  ! gw: USB controller failed to start");
+    return false;
+  }
+  CONSOLE.printf("Greaseweazle-compatible device on native USB: %04X:%04X serial %s, %lu Hz\n",
+                 identity.vid, identity.pid, serial, (unsigned long)gw::SAMPLE_FREQ);
   return true;
 }
 
 gw::Device::Status status() { return dev ? dev->status() : gw::Device::Status{}; }
-bool usbMounted() { return tud_mounted(); }
+bool usbMounted() { return link && link->configured(); }
+bool hostDtr() { return core && core->dtr(); }
+
+// FloppyBridge and the gw tools raise DTR while they have the port open. On Linux and macOS
+// FloppyBridge leaves it raised after closing (it clears HUPCL), so DTR alone could show a closed
+// emulator as connected; FloppyBridge also polls the drive at least every 3 s while open. Both
+// together mean an emulator (or tool) is using the drive.
+bool emulatorConnected() {
+  return usbMounted() && hostDtr() && dev && dev->status().idleMs < EMULATOR_IDLE_MS;
+}
+
+void printUsb() {
+  if (!link) return;
+  const gw::Device::Status g = dev->status();
+  snapReady = false;
+  snapRequested = true;
+  for (int i = 0; i < 200 && !snapReady; i++) delay(1);
+  const char *hwState = snapReady ? snap : "(no answer from the USB task within 200 ms)";
+  const uint8_t *st = core->lastStalledRequest();
+  CONSOLE.printf("control requests stalled: %lu (last setup: %02x %02x %02x%02x %02x%02x %02x%02x)\n",
+                 (unsigned long)core->stalledRequests(), st[0], st[1], st[3], st[2], st[5], st[4],
+                 st[7], st[6]);
+  CONSOLE.printf("link: %s  baud %lu  queued for the host %u bytes\n"
+                 "protocol: %s  stream bytes %lu  output buffer %lu bytes\n"
+                 "controller: %s\n",
+                 link->configured() ? "configured" : "not configured",
+                 (unsigned long)core->baud(), (unsigned)link->txQueued(),
+                 g.reading ? "reading" : g.writing ? "writing" : g.streaming ? "busy" : "waiting for a command",
+                 (unsigned long)g.streamBytes, (unsigned long)g.txPending, hwState);
+}
 void setJitter(bool on) { if (dev) dev->setJitter(on); }
 bool jitter() { return dev && dev->jitter(); }
 
 }  // namespace gwdev
-
-// TinyUSB's tud_cdc_line_coding_cb, renamed by a compile definition in the top-level
-// CMakeLists.txt. A change to 10000 baud is Greaseweazle's "clear comms" signal (the gw tools
-// send it on every open); everything else about the line coding is ignored.
-extern "C" void gwdev_tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const *lc) {
-  if (itf != 0) return;
-  if (lc->bit_rate != gwdev::lastBaud && lc->bit_rate == gw::BAUD_CLEAR_COMMS && gwdev::dev)
-    gwdev::dev->requestCommsReset();
-  gwdev::lastBaud = lc->bit_rate;
-}

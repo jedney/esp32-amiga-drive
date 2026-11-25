@@ -46,9 +46,11 @@ static const EmbeddedImage EMBEDDED_IMAGES[] = {
 endif()
 
 idf_component_register(
-    SRCS "main.cpp" "media.cpp" "button.cpp" "gw_device.cpp" "drive_log.cpp" "sound.cpp" "status_led.cpp"
+    SRCS "main.cpp" "media.cpp" "button.cpp" "gw_device.cpp" "drive_log.cpp" "sound.cpp" "status_led.cpp" "pins.cpp"
+         "usb_dwc2.cpp" "uart_console.cpp"
     INCLUDE_DIRS "." "../include"
-    REQUIRES espressif__arduino-esp32 arduino_tinyusb AmigaMfm DiskSet GwProtocol EventLog BuiltinMedia joltwallet__littlefs esp_app_format
+    REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia joltwallet__littlefs espressif__led_strip
+             esp_app_format esp_hw_support esp_timer esp_driver_uart esp_driver_gpio esp_rom
     EMBED_FILES ${EMBED_FILES_LIST})
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_include_directories(${COMPONENT_LIB} PRIVATE ${EMBED_DIR})

@@ -1,5 +1,5 @@
 // AmigaMfm.h - AmigaDOS trackdisk MFM encode/decode and a flux->bitcell PLL.
-// Plain C++17, no Arduino/ESP-IDF dependencies: builds and is unit-tested under env:native.
+// Plain C++17, no ESP-IDF dependencies: builds and is unit-tested under env:native.
 //
 // Track layout and PLL follow Greaseweazle's amigados codec and track.py
 // (Keir Fraser, public domain / Unlicense).

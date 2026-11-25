@@ -1,5 +1,5 @@
 // GwFlux.h - Greaseweazle flux byte-stream codec and a read-stream generator.
-// Plain C++17, no Arduino/ESP-IDF dependencies.
+// Plain C++17, no ESP-IDF dependencies.
 //
 // Stream format (greaseweazle usb.py / firmware cdc_acm_protocol.h, Unlicense):
 //   1..249            one interval of that many ticks

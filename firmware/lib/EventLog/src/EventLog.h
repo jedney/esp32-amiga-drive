@@ -1,5 +1,5 @@
 // EventLog.h - drive events for the log and the sound hook: types, line formatting,
-// running counters and a fixed-size queue. Plain C++17, no Arduino/ESP-IDF dependencies.
+// running counters and a fixed-size queue. Plain C++17, no ESP-IDF dependencies.
 // See docs/DESIGN.md.
 #pragma once
 #include <stddef.h>
@@ -25,11 +25,13 @@ enum class Type : uint8_t {
   Reset,        // controller reset (host command)
   BusType,      // a = 0 none, 1 IBM-PC, 2 Shugart
   Watchdog,     // controller stopped motors after the idle timeout
-  CommsReset,   // host "clear comms" (10000 baud)
+  CommsReset,   // host "clear comms" (10000 baud); a = 1 for a USB bus reset
   Params,       // a = step delay (us), b = settle (ms), c = motor delay (ms), d = watchdog (ms)
   Load,         // image file read into RAM: a = KB, b = ms, c = 1 failed; detail = path
   Flush,        // changed sectors saved to the image file: a = sectors, b = ms, c = 1 failed;
                 // detail = path
+  Abandoned,    // the host stopped taking output / sending a write for the stall timeout:
+                // a = 0 output (reply or stream), 1 WriteFlux data, 2 SinkBytes data
   Count
 };
 
@@ -67,7 +69,7 @@ struct Stats {
   // media and user
   uint32_t ejects = 0, inserts = 0, buttonPresses = 0, dskchgSets = 0, dskchgClears = 0;
   // controller
-  uint32_t watchdogs = 0, commsResets = 0, resets = 0;
+  uint32_t watchdogs = 0, commsResets = 0, resets = 0, abandoned = 0;
   // storage (write-back cache)
   uint32_t loads = 0, flushes = 0, flushFailures = 0, flushedSectors = 0;
   uint32_t loadMsMax = 0, flushMsMax = 0;

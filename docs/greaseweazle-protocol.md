@@ -56,7 +56,7 @@ How the drive's Greaseweazle emulation was derived, and the decisions it follows
   | macOS port name contains `.usbmodem` | +10 |
 
   - With any other VID/PID, auto-detect only works on macOS (and only if ours is the only usbmodem port); on Windows and Linux the user would have to pick the COM port. Hence GW's VID:PID (§6).
-  - TinyUSB's CDC uses an IAD composite descriptor, so on Windows the instance ID belongs to the `MI_00` child and won't contain the serial number. A `GW…` serial number therefore probably won't help FB on Windows.
+  - The drive enumerates like a real Greaseweazle: one non-composite CDC-ACM device (class 2, no IAD). On Windows its instance ID is therefore `USB\VID_1209&PID_4D69\GW…`, so FB's `\GW` rule scores as well. (Up to firmware 0.1 the TinyUSB-based drive used an IAD composite descriptor, whose `MI_00` child instance ID didn't contain the serial number.)
 - **`gw` tools:** `--device COMx` always works. Auto-detect (`find_port`) scores:
 
   | Match | Score |
@@ -106,7 +106,7 @@ Read from `BlitterStudio/amiberry` (GPL, read-only, cloned into `reference/amibe
   - The Windows `\GW` instance-ID rule can never match on Linux (the "instance ID" is just the serial number).
   - **A product string of exactly `Greaseweazle` scores +10, enough on its own.** A matching VID:PID scores 20.
 - **macOS:** only `/dev/tty.usb*` ports are listed, VID/PID aren't read, and `.usbmodem` in the name scores +10. Our CDC port matches.
-- **Windows** (WinUAE): the product name comes from `BusReportedDeviceDesc`. On a composite (IAD) device that is the interface/function string, so set the CDC interface string to `Greaseweazle` as well.
+- **Windows** (WinUAE): the product name comes from `BusReportedDeviceDesc`. On a non-composite device, which ours is (like a real Greaseweazle), that is the product string `Greaseweazle`. (On a composite IAD device it would be the interface string.)
 
 ---
 
@@ -279,8 +279,8 @@ Reply: `[00 00]` + 32 bytes. Unused bytes are 0.
    - Cause: an earlier firmware saved each written track to its LittleFS file before replying. LittleFS can't update a file in place, so a write in the middle of an 880 KB image copies the rest of the file: **4.9 s** for one track at cylinder 40. Hence the RAM copy.
 
 ### 3.6 Comms reset, ZLP, watchdog
-- **`SET_LINE_CODING` to 10000 baud** (USBCDC line-coding event): abort any read/write/sink in progress, empty RX and TX, return to command-wait. FB never does this; `gw` does on every open. Ignore every other baud value, DTR and RTS.
-- **ZLP:** GW sends a zero-length packet when a reply or the end of a stream exactly fills a 64-byte packet. Check that TinyUSB's CDC flush does the same, otherwise some host drivers hold the last packet.
+- **`SET_LINE_CODING` to 10000 baud** (handled in `lib/GwUsb`, as Greaseweazle's `cdc_acm.c`): abort any read/write/sink in progress, empty RX and TX, return to command-wait. FB never does this; `gw` does on every open. Ignore every other baud value, DTR and RTS.
+- **ZLP:** GW sends a zero-length packet when a reply or the end of a stream exactly fills a 64-byte packet, otherwise some host drivers hold the last packet. Our USB link (`lib/GwUsb`) does the same.
 - **Watchdog:** after `watchdog` ms (default 10 s) with no command, motor off and deselect, like GW. Log it as a motor-off event. FB re-sends `Motor on` at `watchdog/2`.
 
 ### 3.7 Factory delays (`gw_delay`, 16 bytes)
@@ -343,7 +343,7 @@ FB overrides `step_delay` (3000 µs) and `motor_delay` (10 ms, or 750 ms during 
 
 | Topic | Decision | Why |
 |---|---|---|
-| USB product string | **`Greaseweazle`** (iProduct, and the CDC interface/IAD string) | The only identity that FB's auto-detect accepts on Linux without borrowing a VID/PID (§1.6). A descriptive name such as `Greaseweazle-compatible (Retro Amiga Drive)` would **not** be found by auto-detect. |
+| USB product string | **`Greaseweazle`** (iProduct; no interface string, as GW) | The only identity that FB's auto-detect accepts on Linux without borrowing a VID/PID (§1.6). A descriptive name such as `Greaseweazle-compatible (Retro Amiga Drive)` would **not** be found by auto-detect. |
 | USB manufacturer | `Retro Amiga Drive` | We don't claim to be Keir Fraser. No host needs it except `gw`'s 20-point rule, which the VID/PID or serial rules can cover. |
 | USB serial number | `GW` + chip MAC (hex) | Matches GW's serial format. Helps `gw` scoring and FB's Windows `\GW` rule on non-composite enumerations. |
 | USB VID:PID | **1209:4D69** (Greaseweazle's own), approved by the project owner 22 Nov 2026 | Highest auto-detect score in FB (+20) and `gw` (20) on every OS, so a locked-down Amiberry finds it whatever its settings. Revisit before any distribution: the PID is assigned to the Greaseweazle project. |
@@ -357,3 +357,21 @@ FB overrides `step_delay` (3000 µs) and `motor_delay` (10 ms, or 750 ms during 
 | WRPROT with no disk | Reports 0 (protected), like typical PC drives | Real-drive behaviour. |
 | Write persistence | Image files are read whole into PSRAM on insert (~260 ms for 880 KB). WriteFlux updates that copy and replies at once. A storage task saves the changed span to the file 1.5 s after the last write, and on eject. While the file loads, the drive reports no disk and keeps Disk Change latched. | A real GW replies once the flux is on the disk. Waiting for LittleFS (5–8 s per save) breaks FB's 2.2 s timeout (§3.5). Measured: worst WriteFlux reply 563 ms while a save is running, ~140 ms otherwise. **Risk:** sectors written in the last ~1.5 s plus the save time (up to ~8 s) are lost on a power cut. LittleFS commits each save atomically, so the file is never half-updated. The status LED shows red until everything is saved; the console has `sync` and shows `unsaved sectors`. |
 | Update / SwitchFwMode / TestMode / GetIndexTimes | `BadCommand` | Not applicable. `gw update` fails cleanly. |
+| USB stack and descriptors (25 Nov 2026) | A port of GW's own USB stack (`core.c`, `config.c`, `cdc_acm.c`, `hw_dwc_otg.c`): the same non-composite CDC-ACM descriptors, endpoints, line-coding handling, the same packet pattern (whole packets; only the end of a reply or stream is short, or followed by a ZLP). Device release 1.00 as GW. | Fidelity; it replaced TinyUSB (§6.1). |
+| USB serviced during mechanical delays | Control requests (e.g. SET_LINE_CODING) are answered and queued output keeps flowing while a seek, settle or motor spin-up runs. A real GW is busy-waiting then. | No host relies on control requests being delayed; answering promptly avoids control-transfer timeouts. |
+| Clear comms frees a stuck IN transfer | On clear comms, data the controller is still holding for a host that went away (e.g. a closed port mid-stream) is discarded, the IN endpoint is disabled and its FIFO flushed. Input the host sends after the clear-comms is kept. | Robustness: otherwise the stale data would be the first thing the next session reads. |
+| Bus reset | As GW's `floppy_reset()`: a comms reset that also stops the motors and deselects. | Fidelity. |
+| Host stalls (25 Nov 2026) | If the host takes no output (a reply or stream) for 3 s, or sends none of a WriteFlux's or SinkBytes' data for 3 s, the drive drops that output (or abandons the write: nothing reaches the disk), logs ABANDONED and waits for a command. GW waits forever. | FloppyBridge gives up after 2.2 s and never sends clear comms, so after an emulator quits mid-read or mid-write a real GW (and our drive before this) hands the next session a stale stream or swallows its first command. Measured: an emulator quitting mid-read/mid-write and reopening 4 s later now gets a clean GetInfo; within 1 s it still sees stale data, as with GW. No host pauses 3 s inside a stream. |
+| CLEAR_FEATURE(ENDPOINT_HALT), GET_STATUS(interface/endpoint) | Answered: CLEAR_FEATURE clears any STALL and restarts the endpoint's data toggle at DATA0; GET_STATUS returns zero. GW STALLs both. | A host "resetting the pipe" after an error then stays in step with the device instead of getting a STALL. No host relies on the STALL. |
+| DTR (SET_CONTROL_LINE_STATE) | Recorded, no effect on the protocol (as GW). Shown on the console and (later) the web UI as "emulator connected": DTR raised and a command within the last 5 s. | FloppyBridge and `gw` raise DTR while the port is open; Windows drops it on close (measured), but FloppyBridge on Linux/macOS clears `HUPCL`, so DTR stays raised after it closes: hence the activity check. |
+
+### 6.1 USB stack: why TinyUSB was replaced, and what was found (25 Nov 2026)
+- **Trigger.** `tools/latency_probe.py`, written to measure USB reply latency, saw firmware 0.1 (TinyUSB 0.21 through Arduino-ESP32) ACK a ReadFlux and then send nothing, until reset. Separately, and reproducibly: a host that closed the port mid-stream and then sent clear comms left the drive deaf, because TinyUSB's `tud_cdc_n_write_clear()` empties the FIFO that an in-flight transfer is still reading, so the IN endpoint stays claimed for good.
+- **Decision (project owner).** Port the Greaseweazle firmware's own USB stack (`lib/GwUsb`, `main/usb_dwc2.*`), polled by the protocol task alone.
+- **Faults found and fixed while bringing it up** (firmware 0.2–0.14):
+  1. **FIFO size.** Sizing the FIFOs for 256 words without reprogramming `GDFIFOCFG` overran the 200 words the controller reports (`GHWCFG3`): the bulk IN endpoint wedged on the first multi-packet transfer.
+  2. **Interleaved FIFO access.** The interrupt handler (masking itself in `GAHBCFG`) and the console's register dump could touch the controller in the middle of a FIFO packet. Symptoms, a few times an hour under back-to-back reads: a whole packet left in the FIFO while the host was NAKed, words left over after a "complete" transfer, a zero byte in the middle of a flux stream. Fixed by atomic FIFO access and by keeping every controller access in the protocol task.
+  3. **Mid-stream flushes.** The protocol flushed the link whenever its 2 KB buffer drained, which put short packets in the middle of streams. Real GW never does; now only the end of a reply or stream is flushed.
+- **A test artefact.** The first probe changed pyserial's `timeout` before every read. On Windows that calls `SetCommState`, so `usbser` sent SET_LINE_CODING and SET_CONTROL_LINE_STATE to the drive hundreds of times per stream. With that flood, Windows sometimes held a completed read for exactly 60 s, although the drive had delivered every byte. No real host does this; the probe now sets its timeouts once. Some of the 0.1 stalls were probably this artefact, so not every 0.1 failure can be blamed on TinyUSB; the clear-comms deafness was real.
+- **Result (0.14 and 0.16):** 15 minutes of back-to-back FloppyBridge-style reads, 2,596 reads, 327 MB, no timeout, no corrupt stream (every revolution exactly 4,800,000 ticks), worst reply 31.9 ms; T2–T9 pass.
+- **Multi-packet IN transfers (0.18–0.19).** Loading up to 6 packets per transfer made streams about 37 % faster (640 KB/s against 475 KB/s) and passed a 15-minute soak on 0.18. On 0.19 the next soak lost one 64-byte packet in 397 MB: one revolution came up exactly 6,144 ticks (64 gap bytes of 96 ticks) short, although the controller reported the packet sent and nothing was reloaded or flushed. Firmware 0.20 is back to one packet per transfer, as GW (`MULTI_PACKET` in `main/usb_dwc2.cpp` switches it). 475 KB/s is about twice what FloppyBridge needs to keep up with a real drive.

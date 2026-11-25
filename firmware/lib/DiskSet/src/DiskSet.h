@@ -1,5 +1,5 @@
 // DiskSet.h - disk sets (disks.txt), the insert/eject/cycle state machine, the drive's
-// disk-change latch, and BOOT-button debouncing. Plain C++17, no Arduino/ESP-IDF dependencies.
+// disk-change latch, and BOOT-button debouncing. Plain C++17, no ESP-IDF dependencies.
 // See docs/DESIGN.md.
 #pragma once
 #include <stddef.h>

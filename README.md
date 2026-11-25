@@ -13,7 +13,7 @@ A 3D-printed, A1011-style external floppy drive for Amiga emulators. The product
 ## Quick start
 1. Install **Git LFS** (`git lfs install`, once per machine; the 3D models and test disks are stored with it), then clone: `git clone https://github.com/jedney/esp32-amiga-drive.git`.
 2. Install **ESP-IDF 6.1** (`eim install -i v6.1`, or the VS Code *Espressif IDF* extension). Open a **PowerShell** with the IDF environment loaded (`. C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1`). Git Bash doesn't work for `idf.py`.
-3. `cd firmware` (all firmware commands run there). First time only: `idf.py set-target esp32s3`. The component manager fetches **Arduino-ESP32 3.3.12**, **TinyUSB 0.21.0** and `joltwallet/littlefs`.
+3. `cd firmware` (all firmware commands run there). First time only: `idf.py set-target esp32s3`. The component manager fetches `joltwallet/littlefs` and `espressif/led_strip`.
 4. Connect the board's **UART/COM** port and run `idf.py -p COMx build flash monitor` (VS Code: Ctrl+Shift+B).
 5. **Disk images**, once: `idf.py -p COMx spiffs-flash`.
    - This writes `data/` (`disks.txt` and `images/`) to the drive's flash. It needs **Python 3.13** (`py install 3.13`; see Notes) and takes about 3.5 minutes.
@@ -72,25 +72,22 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 |---|---|
 | `firmware/` | The ESP-IDF project. Run `idf.py`, `pio` and the tools from here. |
 | `firmware/version.txt` | Firmware version (read by ESP-IDF; shown by the banner and `status`) |
-| `firmware/CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv`, `dependencies.lock` | N16R8 flash/PSRAM, TinyUSB, 3 MB app + 12.9 MB LittleFS, the `spiffs-flash` image target, pinned component versions |
-| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device on USB), `media.*` (disk sets, images, PSRAM write-back cache), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound hook), `main.cpp` (console). `idf_component.yml` pins the dependencies. |
-| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `EventLog`, `BuiltinMedia` |
+| `firmware/CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv`, `dependencies.lock` | N16R8 flash/PSRAM, two 3 MB app slots (OTA) + 9.9 MB LittleFS, the `spiffs-flash` image target, pinned component versions |
+| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (disk sets, images, PSRAM write-back cache), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound hook), `main.cpp` (console). `idf_component.yml` pins the dependencies. |
+| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `EventLog`, `BuiltinMedia` |
 | `firmware/include/builtin_media.h` | Test disks TEST_A–D compiled into the firmware (generated) |
-| `firmware/components/arduino_tinyusb/` | Glue that lets Arduino's USB library use the registry TinyUSB |
 | `firmware/data/` | What `spiffs-flash` puts on the drive: `disks.txt`, `images/` |
 | `firmware/diskimages/` | Optional ADFs linked into the firmware as `embedded:<name>` |
 | `firmware/testdisks/` | Reference copies of TEST_A–D |
 | `firmware/platformio.ini`, `firmware/test/` | Host unit tests only: `pio test -e native` |
 | `firmware/tools/make_test_media.py` | Regenerates the test disks, `builtin_media.h` and `data/disks.txt` |
+| `firmware/tools/latency_probe.py` | Measures how fast the drive answers Greaseweazle commands over USB (test L1) |
 | `hardware/case/`, `hardware/floppy/` | A1011 reference model at 1:1, and the printed floppy disk parts (STL, via Git LFS) |
 | `docs/` | Design, protocol findings, test plan |
 ## Notes
-- **Versions:** ESP-IDF 6.1.0, Arduino-ESP32 3.3.12 as a component, TinyUSB 0.21.0 from the component registry. Arduino-ESP32 normally vendors TinyUSB; here `components/arduino_tinyusb` is a thin replacement that wraps `espressif/tinyusb`.
+- **Versions:** plain ESP-IDF 6.1.0 (no Arduino), with the `joltwallet/littlefs` and `espressif/led_strip` registry components.
+- **USB stack:** a port of the Greaseweazle firmware's own USB stack (`firmware/lib/GwUsb`, `firmware/main/usb_dwc2.*`), not TinyUSB. It enumerates exactly like a real Greaseweazle, and one task owns the controller. The ESP32-S3's USB FIFO RAM is 200 words, not the 256 often assumed; see protocol doc §6.1.
 - **USB identity:** the drive uses Greaseweazle's own VID:PID and the product string `Greaseweazle`, so FloppyBridge's auto-detect finds it with no configuration. Revisit this before any distribution (protocol doc §6).
 - **Writes:** inserted images are held in PSRAM. Changes are saved to flash 1.5 s after the Amiga stops writing (a save takes 2–8 s), because writing to flash directly is too slow for FloppyBridge's 2.2 s timeout. A power cut while the LED is dim red loses those changes; the image file itself is never left half-written.
 - **LittleFS image:** `spiffs-flash` uses `littlefs-python` at the version `joltwallet/littlefs` pins. That package has no Windows wheel for Python 3.15, which is the IDF's Python here. So the build runs it in `build/littlefs_venv`, made from Python 3.13 (`py install 3.13`, or pass `-DLITTLEFS_PYTHON=<python>`).
-- **Local fixes needed on this stack:**
-  - Arduino-ESP32 3.3.12's `USBMSCFS.cpp` predates IDF 6.1's `esp_vfs_fat_register(conf, &fs)` signature, and Arduino's USB library always compiles it. `firmware/CMakeLists.txt` patches the downloaded copy automatically at configure time; it becomes a no-op once an Arduino-ESP32 release fixes it.
-  - Arduino compiles its USB host classes, so `tusb_config.h` keeps host mode on, and the top-level `CMakeLists.txt` adds the TinyUSB host sources that `espressif/tinyusb` does not build.
-  - TinyUSB's `tud_cdc_line_coding_cb` is renamed in the top-level `CMakeLists.txt` so the drive sees Greaseweazle's 10000-baud "clear comms" signal.
-- **USB ports:** the native port runs the Greaseweazle device (one CDC serial interface). Flashing and the console use the UART port.
+- **USB ports:** the native port runs the Greaseweazle device (one CDC serial interface; Windows uses its built-in driver). Flashing and the console use the UART port.

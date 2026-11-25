@@ -8,7 +8,7 @@ The drive is an ESP32-S3 N16R8 that presents itself to an Amiga emulator as a **
 - **Emulate Greaseweazle exactly.** Deviate only where there is no compatibility risk and a gain in performance or robustness. Every deviation is listed in the protocol doc §6.
 - **Work with FloppyBridge's defaults:** COM-port auto-detect, cable Drive A, density Auto. A locked-down Amiberry may not allow these to be changed.
 - **Never block the USB protocol on flash.** FloppyBridge waits at most 2.2 s for a reply. LittleFS rewrites the rest of a file on a mid-file write, which takes 5–8 s for an 880 KB image.
-- **`lib/` is plain C++17,** with no Arduino or ESP-IDF dependencies, so it is unit-tested on the PC. Hardware sits behind small interfaces (`gw::Transport`, `gw::Drive`, `gw::Platform`) implemented in `main/`.
+- **`lib/` is plain C++17,** with no ESP-IDF dependencies, so it is unit-tested on the PC. Hardware sits behind small interfaces (`gw::Transport`, `gw::Drive`, `gw::Platform`) implemented in `main/`.
 
 ## 2. Behaviour
 
@@ -53,21 +53,34 @@ savetest,!/images/test_b.adf
 
 | Module | Role |
 |---|---|
-| `main/gw_device.*` | TinyUSB CDC transport (TinyUSB's FIFOs directly, no Arduino `USBCDC`), the USB identity, the protocol task (core 0, priority 3) and the media adapter |
+| `main/gw_device.*` | The protocol task (core 0, priority 3), which owns USB; the USB identity; the media adapter |
+| `lib/GwUsb` | USB device core (enumeration, descriptors, CDC-ACM requests including the 10000-baud "clear comms") and the byte-stream link the protocol uses: a port of the Greaseweazle firmware's own USB stack |
+| `main/usb_dwc2.*` | The ESP32-S3's USB OTG controller (Synopsys DWC2, Full Speed, internal PHY), polled: a port of Greaseweazle's `hw_dwc_otg.c` |
 | `lib/GwProtocol` | The Greaseweazle device: command parser, every command, seek/settle/motor/watchdog timing, ReadFlux streaming with a time-based rotation phase, WriteFlux decoding, disk-change latch via `Drive` |
 | `lib/AmigaMfm` | AmigaDOS MFM track encode/decode, the PLL, the Greaseweazle flux byte codec and stream generator, and the AmigaDOS directory reader (`adf`) |
 | `main/media.*` | Storage, disk sets, the inserted image and its PSRAM copy, the storage task, the disk changer |
 | `lib/DiskSet` | `disks.txt` parser, the changer state machine (eject gap, disk-change latch), the button debouncer |
-| `main/button.*`, `main/status_led.*` | BOOT button; WS2812 status LED on GPIO48 |
+| `main/pins.*` | The GPIO allocation (§10), and the idle levels for peripherals whose driver doesn't exist yet |
+| `main/button.*`, `main/status_led.*` | BOOT button (GPIO driver); WS2812 status LED on GPIO48 (`led_strip`, RMT) |
 | `lib/EventLog`, `main/drive_log.*`, `main/sound.*` | Event types, log lines, counters; the event queue; the `soundEvent()` hook |
-| `main/main.cpp` | Wiring, setup/loop, the console (UART0, 115200 baud) |
+| `main/main.cpp` | Wiring, `app_main` (starts task `main` on core 1: console, button, changer, LED), the console commands |
+| `main/app.h`, `main/uart_console.cpp` | Platform helpers (`millis`, `delay`, string helpers) and `CONSOLE` on UART0 (115200 baud) through the ESP-IDF UART driver. The firmware is plain ESP-IDF; there is no Arduino layer. |
 
-**USB identity** (protocol doc §6): VID:PID 1209:4D69 (Greaseweazle's own), product and CDC interface string `Greaseweazle`, manufacturer `Retro Amiga Drive`, serial `GW` + chip MAC, GetInfo = V4.1, firmware 1.8, `sample_freq` 24 MHz. The VID:PID belongs to the Greaseweazle project; it was approved for this project on 22 Nov 2026 and must be revisited before any distribution.
+**USB identity** (protocol doc §6): VID:PID 1209:4D69 (Greaseweazle's own), product string `Greaseweazle`, manufacturer `Retro Amiga Drive`, serial `GW` + chip MAC, device release 1.00, GetInfo = V4.1, firmware 1.8, `sample_freq` 24 MHz. The VID:PID belongs to the Greaseweazle project; it was approved for this project on 22 Nov 2026 and must be revisited before any distribution.
 
-**USB notes:**
-- One CDC interface only (4 KB FIFOs). The ESP32-S3 allows at most 4 IN endpoints besides EP0.
-- TinyUSB truncates read/write lengths to 16 bits, so the transport moves at most 4 KB per call.
-- `tud_cdc_line_coding_cb` is renamed at compile time so the device sees every SET_LINE_CODING; 10000 baud is Greaseweazle's "clear comms".
+**USB:**
+- **No TinyUSB.** The stack is a port of the Greaseweazle firmware's own (Unlicense): `lib/GwUsb` (plain C++, host-tested) and `main/usb_dwc2.*` (the controller). The descriptors are Greaseweazle's: one non-composite CDC-ACM function (device class 2), notification endpoint 0x81, bulk 0x02 OUT and 0x83 IN, 64 bytes, Full Speed. Windows binds its built-in `usbser` driver.
+- **One task owns USB.** The protocol task polls the controller, runs the protocol, and keeps polling while the protocol waits out a mechanical delay (step, settle, motor). The controller's interrupt only wakes that task, and masks itself until the task has looked. Nothing else may touch USB; there are no cross-task or cross-core races.
+- **Link:** IN data goes through a 4 KB ring and leaves in 64-byte packets, one per transfer, as Greaseweazle sends them (about 480 KB/s). Only the end of a reply or stream is flushed (a short packet, or a zero-length packet after full ones); a stream never contains a short packet part-way. OUT data stays in the controller's packet queue (32 packets) until the protocol reads it; when that is full the host is NAKed, so nothing is lost. Transfers of up to 6 packets (`MULTI_PACKET`) reach about 640 KB/s but lost one packet in a soak, so they are off (protocol doc §6.1).
+- **Clear comms** (SET_LINE_CODING to 10000 baud) or a bus reset: the link stops reading from the controller until the protocol has reset, so nothing the host sends afterwards is lost or read early; the reset then drops queued input and output and frees an IN transfer that a departed host never collected.
+- **Bus reset:** as Greaseweazle, also stops the motors and deselects.
+- **Host stalls (3 s):** if the host takes none of the output (a reply or a stream) for 3 s, or sends none of a WriteFlux's or SinkBytes' data for 3 s, the protocol drops the output (or abandons the write; nothing reaches the disk), logs ABANDONED, and waits for a command. An emulator that quits mid-read or mid-write and is started again more than 3 s later gets a clean session, although FloppyBridge never sends clear comms. A real Greaseweazle waits forever (protocol doc §6).
+- **Host presence:** DTR from SET_CONTROL_LINE_STATE is recorded (no effect on the protocol). "Emulator connected" = DTR raised and a command within 5 s (FloppyBridge on Linux/macOS leaves DTR raised after closing). Console `status` shows it.
+- **Endpoint halt:** CLEAR_FEATURE(ENDPOINT_HALT) and GET_STATUS(interface/endpoint) are answered (Greaseweazle STALLs them).
+- **FIFO RAM:** `GHWCFG3` reports 200 words; the top 56 of the 256 lines belong to the endpoint-information area unless `GDFIFOCFG` is reprogrammed. The driver sizes its FIFOs from `GHWCFG3` (RX 56 words, EP0–2 16 each, bulk IN 96).
+- **FIFO access is atomic.** A packet is written to a TX FIFO, or popped from the RX FIFO, inside a critical section, and the interrupt handler masks the USB interrupt at the CPU's interrupt controller rather than touching the USB controller. The DWC2 programming guide forbids other controller accesses in the middle of a FIFO packet; before this rule was kept, streams were now and then corrupted or stopped (protocol doc §6.1).
+- **Safety nets:** before a bulk IN packet is loaded, words left in its FIFO are flushed (they would corrupt the stream); a packet that the host has been polling for and not received for 20 ms is loaded again. Neither has triggered since FIFO access became atomic; `usb` counts both.
+- The console's `usb` command shows the link, the protocol state, stalled control requests and the controller's registers (read by the protocol task, which alone touches USB).
 
 ## 5. Track engine
 - **Encode:** standard AmigaDOS trackdisk layout. Track = cyl×2 + head; 11 sectors (DD) or 22 (HD). Each sector: two `0xAAAA` words and two `0x4489` syncs, then odd/even-encoded info long, label, header and data checksums, and 512 data bytes. MFM clock rules hold across all boundaries. Exactly one revolution: 100,000 cells (DD, 2 µs) or 200,000 (HD, 1 µs), with the index at bit 0.
@@ -75,7 +88,7 @@ savetest,!/images/test_b.adf
 - **Write:** the whole WriteFlux stream is buffered in PSRAM, then decoded by a PLL (based on Greaseweazle's `track.py`: period adjust 5 %, phase adjust 60 %, clock ±10 %). Write precompensation is tolerated. Sector checksums are verified and the last valid copy of a sector wins. Only sectors whose contents changed are written to the image.
 
 ## 6. Storage and write persistence
-- **Flash layout** (`partitions.csv`): 3 MB app; 12.9 MB LittleFS partition named `spiffs`.
+- **Flash layout** (`partitions.csv`): NVS 20 KB, OTA data 8 KB, two 3 MB app slots (`app0`, `app1`, for firmware updates with rollback; `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`), 9.9 MB LittleFS partition named `spiffs`, 64 KB core dump.
 - **On insert,** an image file is read whole into PSRAM (about 260 ms for 880 KB). While it loads, the drive reports no disk and keeps Disk Change latched.
 - **Reads and writes** use the PSRAM copy, so WriteFlux replies in about 140 ms (under 600 ms even while a save is running).
 - **Saving:** a storage task (core 1) saves the changed span to the file 1.5 s after the last write, and on eject. The USB protocol task never waits for flash.
@@ -96,6 +109,7 @@ Every drive operation is posted as an event: select, motor, seek, head, read/wri
 | `adf` | Volume name, DOS type, free space and root directory of the inserted disk, from its PSRAM copy |
 | `opt gap <ms>`, `opt wp on\|off`, `opt trace on\|off\|all`, `opt jitter on\|off` | Eject gap, force write-protect, event lines, read jitter |
 | `stats`, `sync`, `newdisk <path>`, `seed [force]`, `bench file <path>` | Counters, save now, create an empty 880 KB image, restore the writable test disks, file read speed |
+| `usb` | USB link, protocol state and controller registers (diagnostics) |
 
 ## 9. Status LED (WS2812, GPIO48)
 Updated every loop pass (~2 ms), with no hold time.
@@ -107,3 +121,21 @@ Updated every loop pass (~2 ms), with no hold time.
 | Red 1% | Written sectors not yet saved to flash |
 | Blue 1% | Disk in, idle |
 | Off | No disk |
+
+## 10. Pins (ESP32-S3 N16R8)
+All allocations are in `main/pins.h`; modules take their pins from there.
+
+| Function | GPIO | Notes |
+|---|---|---|
+| BOOT button | 0 | Input, pull-up, active low. Strapping pin: held at reset, it enters the ROM bootloader. |
+| Status LED (WS2812) | 48 | 1 pixel, `led_strip` over RMT |
+| I2S amplifier (MAX98357A) | LRC 42, BCLK 41, DOUT 40 | No driver yet |
+| Amplifier shutdown (SD) | 39 | High = on, low = shutdown. Held **low** at boot until the sound driver exists. A GPIO high (3.3 V, above the 1.4 V threshold) also selects the **left** I2S channel only, so the sound driver puts its mono audio in the left slot (or both). |
+| RFID (RC522), SPI3, ≤ 10 MHz | SS 4, SCK 5, MOSI 6, MISO 7 | No driver yet. SS held **high** (deselected) at boot. |
+| RFID IRQ | 15 | Optional, active low. Left as an input. |
+| RFID RST | 16 | Held **low** (hard power-down) at boot until the RFID driver exists |
+| SD card, SPI2_HOST (FSPI), own bus | CS 10, MOSI 11, SCK 12, MISO 13 | No driver yet. All four on their IO_MUX pins (no GPIO matrix), so the clock can reach 40 MHz; 20 MHz by default. `quadwp_io_num` and `quadhd_io_num` = −1. CS held **high** at boot. |
+| Native USB | D− 19, D+ 20 | Fixed in hardware (Greaseweazle emulation) |
+| Console UART0 (via CH343) | TX 43, RX 44 | 115200 baud |
+
+`pins::idle()` runs first in `setup()`. Before it, during reset and the ROM bootloader (~0.5 s), these pins float. Not available: 26–32 (flash) and 33–37 (octal PSRAM). Free: 1, 2, 8, 9, 14, 17, 18, 21, 38, 47. Strapping pins 3, 45 and 46 are unused. GPIO 15/16 are the XTAL_32K pins; there is no 32 kHz crystal, so don't enable an RTC-crystal option. GPIO 39–42 are the JTAG pads, unused because JTAG would be over USB, and the native USB port runs our own stack.

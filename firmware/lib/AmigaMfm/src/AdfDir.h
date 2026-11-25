@@ -1,5 +1,5 @@
 // AdfDir.h - reads an AmigaDOS (OFS/FFS) disk's volume name, free space and root directory,
-// so the console can check what the Amiga wrote without a PC. Plain C++17, no Arduino/ESP-IDF
+// so the console can check what the Amiga wrote without a PC. Plain C++17, no ESP-IDF
 // dependencies.
 //
 // Layout (512-byte blocks): block 0-1 boot block ("DOS" + flags), root block in the middle of

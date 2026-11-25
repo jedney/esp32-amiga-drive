@@ -40,8 +40,11 @@ struct MockTransport : Transport {
     host.insert(host.end(), b, b + n);
     return n;
   }
-  void flush() override {}
+  std::vector<size_t> flushAt;  // host.size() at each flush
+  void flush() override { flushAt.push_back(host.size()); }
   void clear() override { in.clear(); clears++; }
+  int discards = 0;
+  void discardOutput() override { discards++; }
 };
 
 struct MockDrive : Drive {
@@ -605,6 +608,133 @@ void test_source_and_sink_bytes() {
   TEST_ASSERT_EQUAL_HEX8(ACK_BAD_COMMAND, r.take(1)[0]);
 }
 
+// Index-terminated reads (gw's 12-byte form, max_index 3) end for every rotational start point.
+void test_index_terminated_read_always_ends() {
+  Rig r(testA());
+  ibmSelectMotor(r);
+  r.ok({CMD_SEEK, 3, 74});
+  r.ok({CMD_HEAD, 3, 1});
+  for (uint32_t i = 0; i < 400; i++) {
+    r.p.now += 997 + i * 13;  // a different start point each time
+    r.ok(cat({{CMD_READ_FLUX, 12}, u32(0), {3, 0}, u32(12000)}));
+    char m[48];
+    snprintf(m, sizeof m, "read %u at %llu us", (unsigned)i, (unsigned long long)r.p.now);
+    auto z = std::find(r.t.host.begin(), r.t.host.end(), 0);
+    TEST_ASSERT_TRUE_MESSAGE(z != r.t.host.end(), m);
+    r.t.host.erase(r.t.host.begin(), z + 1);
+    r.ok({CMD_GET_FLUX_STATUS, 2});
+  }
+}
+
+// As Greaseweazle, a stream is flushed (short packet / ZLP) only at its end, never part-way.
+void test_stream_flushed_only_at_its_end() {
+  Rig r(testA());
+  ibmSelectMotor(r);
+  r.ok({CMD_SEEK, 3, 5});
+  r.t.flushAt.clear();
+  r.t.host.clear();
+  r.t.writeLimit = 700;  // the link takes the stream in pieces, as the USB ring does
+  r.send(cat({{CMD_READ_FLUX, 12}, u32(0), {3, 0}, u32(12000)}));
+  TEST_ASSERT_TRUE(r.t.host.size() > 100000);
+  TEST_ASSERT_EQUAL_size_t(1, r.t.flushAt.size());
+  TEST_ASSERT_EQUAL_size_t(r.t.host.size(), r.t.flushAt[0]);
+  TEST_ASSERT_EQUAL_UINT8(0, r.t.host.back());
+}
+
+// --------------------------------------------------------------------------- stall timeout
+
+static int countEv(Rig &r, Ev t, int32_t a) {
+  int n = 0;
+  for (auto &e : r.rec.ev) n += e.type == t && e.a == a;
+  return n;
+}
+
+// The host stops reading part-way through a stream (closed, crashed): after STALL_US the rest is
+// dropped and the drive takes commands again. A shorter pause is just a slow host.
+void test_stall_drops_output_the_host_never_takes() {
+  Rig r(testA());
+  ibmSelectMotor(r);
+  r.t.writeLimit = 0;  // the host has stopped reading
+  r.t.in.insert(r.t.in.end(), {CMD_READ_FLUX, 8, 0, 0, 0, 0, 3, 0});
+  for (int i = 0; i < 20; i++) r.dev.process();
+  TEST_ASSERT_TRUE(r.dev.busy());
+  r.p.now += Device::STALL_US - 100000;  // 2.9 s: still waiting
+  r.dev.process();
+  TEST_ASSERT_TRUE(r.dev.busy());
+  TEST_ASSERT_EQUAL_INT(0, countEv(r, Ev::Abandoned, 0));
+  r.p.now += 200000;
+  r.dev.process();
+  TEST_ASSERT_FALSE(r.dev.busy());
+  TEST_ASSERT_EQUAL_INT(1, countEv(r, Ev::Abandoned, 0));
+  TEST_ASSERT_EQUAL_INT(1, r.t.discards);
+  // The next session: a command gets just its reply.
+  r.t.writeLimit = SIZE_MAX;
+  r.t.host.clear();
+  r.ok({CMD_GET_INFO, 3, 0});
+  r.take(32);
+  TEST_ASSERT_TRUE(r.t.host.empty());
+}
+
+void test_slow_host_is_not_cut_off() {
+  Rig r(testA());
+  ibmSelectMotor(r);
+  r.t.writeLimit = 0;
+  r.t.in.insert(r.t.in.end(), {CMD_READ_FLUX, 8, 0, 0, 0, 0, 3, 0});
+  for (int i = 0; i < 20; i++) r.dev.process();
+  for (int k = 0; k < 5; k++) {  // reads a little every 2 s: never 3 s without progress
+    r.p.now += 2000000;
+    r.t.writeLimit = 100;
+    r.dev.process();
+    r.t.writeLimit = 0;
+    r.dev.process();
+  }
+  TEST_ASSERT_EQUAL_INT(0, countEv(r, Ev::Abandoned, 0));
+  r.t.writeLimit = SIZE_MAX;
+  r.run();
+  Bytes s = r.takeStream();
+  TEST_ASSERT_EQUAL_UINT8(0, s.back());
+}
+
+// The host stops sending a WriteFlux part-way: the write is abandoned, nothing reaches the disk.
+void test_stall_abandons_a_half_received_write() {
+  Bytes img = randomImage(5);
+  Rig r(img);
+  ibmSelectMotor(r);
+  r.ok({CMD_SEEK, 3, 10});
+  const int t = 20;
+  Bytes trk(img.begin() + amfm::trackOffset(t, 11), img.begin() + amfm::trackOffset(t + 1, 11));
+  trk[100] ^= 0xFF;
+  Bytes mfm(amfm::DD_TRACK_CELLS / 8);
+  TEST_ASSERT_TRUE(amfm::encodeTrack(trk.data(), 11, t, mfm.data(), amfm::DD_TRACK_CELLS));
+  Bytes ws = writeStream(mfm, true, 4);
+  r.ok({CMD_WRITE_FLUX, 4, 1, 0});
+  r.send(Bytes(ws.begin(), ws.begin() + ws.size() / 2));  // half, no terminator
+  TEST_ASSERT_TRUE(r.dev.busy());
+  r.p.now += Device::STALL_US + 1000;
+  r.dev.process();
+  TEST_ASSERT_FALSE(r.dev.busy());
+  TEST_ASSERT_EQUAL_INT(1, countEv(r, Ev::Abandoned, 1));
+  TEST_ASSERT_EQUAL_UINT32(0, r.d.sectorWrites);
+  TEST_ASSERT_TRUE(r.t.host.empty());  // no status byte: nobody is listening
+  r.ok({CMD_GET_INFO, 3, 0});
+  r.take(32);
+}
+
+// A USB bus reset is a new session: as Greaseweazle's floppy_reset(), motors off, deselected.
+void test_bus_reset_stops_motor_and_deselects() {
+  Rig r(testA());
+  ibmSelectMotor(r);
+  TEST_ASSERT_TRUE(r.dev.status().motor);
+  r.dev.requestCommsReset();  // clear comms leaves the drive running
+  r.dev.process();
+  TEST_ASSERT_TRUE(r.dev.status().motor);
+  r.dev.requestBusReset();
+  r.dev.process();
+  TEST_ASSERT_FALSE(r.dev.status().motor);
+  TEST_ASSERT_EQUAL_INT(-1, r.dev.status().unit);
+  TEST_ASSERT_EQUAL_INT(1, countEv(r, Ev::CommsReset, 1));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_get_info_firmware_layout);
@@ -615,6 +745,8 @@ int main(int, char **) {
   RUN_TEST(test_gw_read_whole_disk_matches_adf);
   RUN_TEST(test_gw_read_with_usb_backpressure);
   RUN_TEST(test_floppybridge_read_forms);
+  RUN_TEST(test_index_terminated_read_always_ends);
+  RUN_TEST(test_stream_flushed_only_at_its_end);
   RUN_TEST(test_jitter_option);
   RUN_TEST(test_reads_without_disk_or_motor);
   RUN_TEST(test_write_updates_only_changed_sectors);
@@ -623,6 +755,10 @@ int main(int, char **) {
   RUN_TEST(test_seek_steps_recalibration_and_limits);
   RUN_TEST(test_motor_delay_and_watchdog);
   RUN_TEST(test_comms_reset_aborts_a_stream);
+  RUN_TEST(test_stall_drops_output_the_host_never_takes);
+  RUN_TEST(test_slow_host_is_not_cut_off);
+  RUN_TEST(test_stall_abandons_a_half_received_write);
+  RUN_TEST(test_bus_reset_stops_motor_and_deselects);
   RUN_TEST(test_source_and_sink_bytes);
   return UNITY_END();
 }

@@ -22,8 +22,8 @@ A 3D-printed Commodore A1011-style external floppy drive built around an **ESP32
 - **Increment the minor version (0.1 → 0.2 → …) for every firmware build delivered to the board**, before building it, and say which version was flashed. 0.1 is the clean starting point (24 Nov 2026).
 
 ## Rules
-- Keep `lib/` code free of Arduino and ESP-IDF dependencies, so it builds and tests under `env:native`. Hardware goes behind small interfaces (e.g. `gw::Transport`, `gw::Drive`, `gw::Platform`) that `main/` implements.
-- Firmware modules go in `main/`. Their file names must not match a `lib/` header case-insensitively (Windows): `main/eventlog.h` would shadow `EventLog.h`, hence `main/drive_log.*` and `main/media.*`.
+- Keep `lib/` code free of ESP-IDF dependencies, so it builds and tests under `env:native`. Hardware goes behind small interfaces (e.g. `gw::Transport`, `gw::Drive`, `gw::Platform`) that `main/` implements.
+- Firmware modules go in `main/`, in plain ESP-IDF (no Arduino): `app.h` gives `millis()`, `delay()`, `CONSOLE` (the UART console) and string helpers; use `std::string`, POSIX/stdio on the storage VFS, and ESP-IDF drivers. Their file names must not match a `lib/` header case-insensitively (Windows): `main/eventlog.h` would shadow `EventLog.h`, hence `main/drive_log.*` and `main/media.*`.
 - Each `lib/` folder is also an ESP-IDF component: it has a `CMakeLists.txt` with `idf_component_register`, is listed in `EXTRA_COMPONENT_DIRS` in the top-level `CMakeLists.txt`, and is named in `REQUIRES` in `main/CMakeLists.txt`.
 - Run the unit tests and `idf.py build` after every change; keep `docs/` and `README.md` in step with the code.
 
@@ -51,29 +51,34 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
 - **Hardware checks:** you can't see the board, so ask the user for anything visual (the LED) or emulator-based. `gw` finds the drive without `--device` (Greaseweazle VID/PID); the emulator must be closed, as it holds the port.
   - `gw info`
   - `gw read --format amiga.amigados out.adf`
+- **USB latency probe:** `tools/latency_probe.py --mode mixed --seconds 60` (Python 3.13 venv with `pyserial`; finds the drive by VID:PID). Worst reply must stay under 250 ms (FloppyBridge gives up at 2.2 s), with no timeout and no corrupt stream. Run it after any change that adds work on the device. Never let a test host change serial settings mid-run: on Windows each pyserial `timeout` change sends SET_LINE_CODING to the drive.
 
 ## Constraints
 - **Platform:**
-  - ESP-IDF 6.1 with **Arduino-ESP32 3.3.12 as a component**, TinyUSB 0.21.0 (`espressif/tinyusb`) and `joltwallet/littlefs`, pinned in `main/idf_component.yml`.
-  - `components/arduino_tinyusb` is the glue that lets Arduino's USB classes use the registry TinyUSB.
-  - Arduino-ESP32 3.3.12's `USBMSCFS.cpp` needs a one-line fix for IDF 6.1; `firmware/CMakeLists.txt` applies it to the downloaded copy at configure time (`managed_components/` isn't in git).
+  - **Plain ESP-IDF 6.1** (Arduino-ESP32 was removed in firmware 0.19). Registry components, pinned in `main/idf_component.yml`: `joltwallet/littlefs` and `espressif/led_strip`. Add a component only when it earns its place: each one is code, build time and attack surface (Arduino's dependencies were what blocked IPv6-off).
   - Don't change the board settings (`sdkconfig.defaults`, `partitions.csv`) unless needed.
 - **USB:**
-  - TinyUSB on the native port. `ARDUINO_USB_MODE=0` and `ARDUINO_USB_CDC_ON_BOOT=0` are set in the top-level `CMakeLists.txt`.
-  - **One CDC interface only** (`sdkconfig.defaults`: CDC on with 4 KB FIFOs; MSC and HID off).
-  - **No Arduino `USBCDC` object.** Its RX queue drops data when full and its `write()` needs DTR; a Greaseweazle needs neither. `main/gw_device.cpp` registers the CDC descriptor itself and uses TinyUSB's FIFOs directly. `tusb_config.h` sets `CFG_TUD_CDC_TX_OVERWRITABLE_IF_NOT_CONNECTED 0`.
-  - TinyUSB truncates read/write lengths to 16 bits: keep each transport call ≤ 4 KB.
-  - The top-level `CMakeLists.txt` renames TinyUSB's `tud_cdc_line_coding_cb` to `gwdev_tud_cdc_line_coding_cb` (Arduino owns the original), so every SET_LINE_CODING reaches the device: 10000 baud is Greaseweazle's "clear comms".
-  - The ESP32-S3 allows at most 4 IN endpoints besides EP0, so don't add USB classes casually.
+  - The native port runs our port of **Greaseweazle's own USB stack**: `lib/GwUsb` (device core, descriptors, CDC-ACM requests, byte-stream link; host-tested) and `main/usb_dwc2.*` (the ESP32-S3's DWC2 controller). Descriptors as a real Greaseweazle: one non-composite CDC-ACM function, endpoints 0x81, 0x02, 0x83, 64 bytes, Full Speed.
+  - **Only the protocol task (`gw`, core 0) touches USB.** It polls the controller; the interrupt only wakes it (and masks itself). Never call `lib/GwUsb` or `main/usb_dwc2.*` from another task: that is the kind of cross-core race this design exists to avoid.
+  - **The DWC2 FIFO RAM is 200 words** (`GHWCFG3`), not 256: the top 56 lines are reserved for endpoint information. Size FIFOs from `GHWCFG3`; going past the end wedges the IN endpoint (protocol doc §6.1).
+  - **FIFO access is atomic:** a packet goes into a TX FIFO, or out of the RX FIFO, inside a critical section, and nothing else may touch the controller meanwhile (the interrupt handler masks itself at the CPU, never in a USB register). Breaking this corrupted streams now and then.
+  - One 64-byte packet per bulk IN transfer, as Greaseweazle; only the end of a reply or stream is flushed (short packet or ZLP). Multi-packet transfers (`MULTI_PACKET` in `usb_dwc2.cpp`) are ~37 % faster but lost one packet in 397 MB in a soak: keep them off until that is understood. Every USB change must pass L2 (the soak checks every stream's integrity).
+  - **Host-stall timeout (3 s):** output the host never takes is dropped, and a WriteFlux/SinkBytes whose data stops is abandoned, so the next session starts clean without clear comms (FloppyBridge never sends one). A USB bus reset also stops the motors and deselects, as Greaseweazle.
+  - DTR is tracked (no effect on the protocol): `gwdev::emulatorConnected()` = DTR raised and a command within 5 s. Console `status` shows it; the web UI will show "Emulator Connected".
+  - Greaseweazle's "clear comms" (SET_LINE_CODING to 10000 baud) is handled in `lib/GwUsb`; the link holds further input until the protocol has reset.
+  - The ESP32-S3 allows at most 4 IN endpoints besides EP0, so don't add USB functions casually.
+  - Console `usb` dumps the link, protocol and controller state.
 - **USB identity (approved 22 Nov 2026; revisit before any distribution, see protocol doc §6):**
   - VID:PID **1209:4D69** (Greaseweazle's own)
-  - product string exactly **`Greaseweazle`**, also used as the CDC interface string
+  - product string exactly **`Greaseweazle`** (no interface string: the device isn't composite, so Windows shows the product string)
   - manufacturer `Retro Amiga Drive`
-  - serial number `GW` + chip MAC.
-- **Console:** stays on UART0 (`Serial0`, 115200).
-- **Status LED:** WS2812 on **GPIO48**. Blue 1% = disk in, green 2% = reading, red 2% = writing, red 1% = writes not yet saved to flash, off = no disk. No hold time: it mirrors activity every loop pass (~2 ms).
+  - serial number `GW` + chip MAC; device release 1.00, as Greaseweazle.
+- **Network config:** `sdkconfig.defaults` already holds the Wi-Fi/HTTP/TLS options (Wi-Fi and lwIP pinned to core 1) and `CONFIG_LWIP_IPV6=n` (IPv4 only).
+- **Console:** UART0, 115200, through the ESP-IDF UART driver (`main/uart_console.cpp`; `CONSOLE` in `app.h`). `printf`/`ESP_LOG` share the same driver. The main loop (console, button, changer, LED) runs in task `main` on core 1.
+- **Pins:** the whole allocation is in `main/pins.h` (DESIGN §10); take pins from there, never as literals. BOOT 0, LED 48, I2S amp LRC 42/BCLK 41/DOUT 40/SD 39, RC522 on SPI3 SS 4/SCK 5/MOSI 6/MISO 7/IRQ 15/RST 16, SD card on SPI2 IO_MUX pins CS 10/MOSI 11/SCK 12/MISO 13, USB 19/20, UART0 43/44. `pins::idle()` holds the amp off, the RC522 in reset and both chip selects high until their drivers exist.
+- **Status LED:** WS2812 on **GPIO48**, driven by `led_strip` (RMT). Blue 1% = disk in, green 2% = reading, red 2% = writing, red 1% = writes not yet saved to flash, off = no disk. No hold time: it mirrors activity every loop pass (~2 ms).
 - **Storage:**
-  - Images are in onboard flash (LittleFS, 12.9 MB, partition `spiffs`).
+  - Images are in onboard flash (LittleFS, 9.9 MB, partition `spiffs`). The flash also holds two 3 MB app slots (`app0`, `app1`) for firmware updates with rollback (`partitions.csv`).
   - **Never do file I/O while a USB command waits for it, or while holding the media lock.** LittleFS rewrites the rest of a file on a mid-file write (5–8 s for an 880 KB image), and FloppyBridge gives up after 2.2 s. Inserted images live in PSRAM; the `storage` task in `main/media.cpp` loads and saves them (protocol doc §6, "Write persistence").
 - **Licences:**
   - Greaseweazle (`usb.py`, firmware): Unlicense. Fine to follow closely.
@@ -94,16 +99,17 @@ git clone --depth 1 https://github.com/BlitterStudio/amiberry        reference/a
 ```
 firmware/                                                the ESP-IDF project
   version.txt                                            firmware version
-  CMakeLists.txt, sdkconfig.defaults, partitions.csv, dependencies.lock   (+ spiffs-flash target, Arduino patch)
-  main/main.cpp (console), main/gw_device.*, main/media.* (disk sets, images, PSRAM write-back cache),
-    main/button.*, main/drive_log.*, main/sound.* (hook), main/status_led.* (WS2812 on GPIO48)
-  components/arduino_tinyusb/                            Arduino USB <-> registry TinyUSB glue
-  lib/AmigaMfm/  lib/DiskSet/  lib/GwProtocol/  lib/EventLog/  lib/BuiltinMedia/
+  CMakeLists.txt, sdkconfig.defaults, partitions.csv, dependencies.lock   (+ spiffs-flash target)
+  main/main.cpp (console commands, app_main), main/app.h + main/uart_console.cpp (platform helpers, console),
+    main/gw_device.* (protocol task, owns USB), main/usb_dwc2.* (USB controller),
+    main/media.* (disk sets, images, PSRAM write-back cache),
+    main/pins.* (GPIO allocation), main/button.*, main/drive_log.*, main/sound.* (hook), main/status_led.* (WS2812 on GPIO48)
+  lib/AmigaMfm/  lib/DiskSet/  lib/GwProtocol/  lib/GwUsb/  lib/EventLog/  lib/BuiltinMedia/
   include/builtin_media.h                                generated: built-in disks + default disk sets
   data/disks.txt, data/images/                           the LittleFS image (spiffs-flash)
   diskimages/*.adf                                       optional, linked in as embedded:<name> (not in git)
   testdisks/                                             reference TEST_A-D ADFs (generated)
-  tools/make_test_media.py
+  tools/make_test_media.py, tools/latency_probe.py      test media; USB reply-latency probe (TEST_PLAN L1)
   platformio.ini, test/test_*/                           host unit tests only
 hardware/case/, hardware/floppy/                         printable models (STL, Git LFS)
 docs/DESIGN.md  docs/greaseweazle-protocol.md  docs/TEST_PLAN.md

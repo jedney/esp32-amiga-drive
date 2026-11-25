@@ -51,6 +51,9 @@ Device::Status Device::status() const {
   s.lastFluxStatus = fluxStatus_;
   s.reading = st_ == St::ReadStream && !readEmpty_;
   s.writing = st_ == St::WriteRx;
+  s.streamBytes = readBytes_;
+  s.txPending = (uint32_t)(txLen_ - txPos_);
+  s.idleMs = (uint32_t)(p_.micros() - lastCmdUs_) / 1000u;
   return s;
 }
 
@@ -65,11 +68,21 @@ void Device::out(const void *p, size_t n) {
 bool Device::pumpOut() {
   while (txPos_ < txLen_) {
     size_t n = t_.write(tx_ + txPos_, txLen_ - txPos_);
-    if (n == 0) return false;
+    if (n == 0) {
+      if (!outBlocked_) {
+        outBlocked_ = true;
+        outBlockedUs_ = p_.micros();
+      }
+      return false;
+    }
+    outBlocked_ = false;
     txPos_ += n;
   }
+  outBlocked_ = false;
   if (txLen_) {
-    t_.flush();
+    // Like Greaseweazle, a stream goes out in whole packets and only its end is flushed (short
+    // packet or ZLP). Flushing whenever this buffer drained put short packets in mid-stream.
+    if (st_ != St::ReadStream && st_ != St::SourceBytes) t_.flush();
     txLen_ = txPos_ = 0;
   }
   return true;
@@ -84,12 +97,23 @@ void Device::reply(uint8_t ack, const void *payload, size_t n) {
 // ---------------------------------------------------------------------------------- process
 
 void Device::process() {
+  if (busResetPending_) {
+    busResetPending_ = false;
+    commsResetPending_ = false;
+    doCommsReset(true);
+  }
   if (commsResetPending_) {
     commsResetPending_ = false;
-    doCommsReset();
+    doCommsReset(false);
   }
   for (int guard = 0; guard < 256; guard++) {
-    if (!pumpOut()) return;  // wait for TX space
+    if (!pumpOut()) {  // wait for TX space
+      if (outBlocked_ && (uint32_t)(p_.micros() - outBlockedUs_) >= STALL_US) {
+        abandon(0);
+        continue;
+      }
+      return;
+    }
     switch (st_) {
       case St::CmdWait: {
         if (cmdLen_ == 0 && watchdogArmed_ &&
@@ -125,7 +149,12 @@ void Device::process() {
         uint8_t *dst = room ? buf_.fluxIn + fluxInLen_ : scratch;
         size_t max = room ? buf_.fluxInBytes - fluxInLen_ : sizeof scratch;
         size_t n = t_.read(dst, max);
-        if (n == 0) return;
+        if (n == 0) {
+          if (!inputStalled()) return;
+          abandon(1);
+          break;
+        }
+        inputUs_ = p_.micros();
         const uint8_t *z = (const uint8_t *)memchr(dst, 0, n);
         if (room) fluxInLen_ += z ? (size_t)(z - dst) + 1 : n;
         else fluxInOverflow_ = true;
@@ -151,7 +180,12 @@ void Device::process() {
       case St::SinkBytes: {
         uint8_t b[256];
         size_t n = t_.read(b, ssTodo_ < sizeof b ? ssTodo_ : sizeof b);
-        if (n == 0) return;
+        if (n == 0) {
+          if (!inputStalled()) return;
+          abandon(2);
+          break;
+        }
+        inputUs_ = p_.micros();
         for (size_t i = 0; i < n; i++) {
           if (b[i] != (uint8_t)ssRand_) ssStatus_ = ACK_BAD_COMMAND;
           ssRand_ = ssRandNext(ssRand_);
@@ -169,16 +203,33 @@ void Device::process() {
   }
 }
 
-void Device::doCommsReset() {
+void Device::doCommsReset(bool busReset) {
   // As the firmware's floppy_configure(): abort any flux operation, empty the buffers, go back
-  // to waiting for a command. Drives (motor, select, head) are left as they are.
+  // to waiting for a command. Drives (motor, select, head) are left as they are, except after a
+  // bus reset, where floppy_reset() also quiesces them.
   st_ = St::CmdWait;
   cmdLen_ = 0;
   txLen_ = txPos_ = 0;
+  outBlocked_ = false;
   t_.clear();
   watchdogArmed_ = true;
   lastCmdUs_ = p_.micros();
-  emit(Ev::CommsReset);
+  emit(Ev::CommsReset, busReset ? 1 : 0);
+  if (busReset) quiesce();
+}
+
+void Device::abandon(int what) {
+  // The host has gone (STALL_US): drop what it never took, forget a half-received write (nothing
+  // is written to the disk), and wait for the next command.
+  emit(Ev::Abandoned, what);
+  st_ = St::CmdWait;
+  cmdLen_ = 0;
+  txLen_ = txPos_ = 0;
+  outBlocked_ = false;
+  fluxInLen_ = 0;
+  t_.discardOutput();
+  watchdogArmed_ = true;
+  lastCmdUs_ = p_.micros();
 }
 
 // --------------------------------------------------------------------------- drive mechanics
@@ -370,7 +421,7 @@ void Device::execute() {
       fluxInLen_ = 0;
       fluxInOverflow_ = false;
       writeCue_ = a[0] != 0;
-      readStartUs_ = p_.micros();
+      readStartUs_ = inputUs_ = p_.micros();
       st_ = St::WriteRx;
       return;
     }
@@ -448,6 +499,7 @@ void Device::execute() {
         if (c == CMD_SINK_BYTES) out(&ssStatus_, 1);
         return;
       }
+      inputUs_ = p_.micros();
       st_ = c == CMD_SOURCE_BYTES ? St::SourceBytes : St::SinkBytes;
       return;
     }

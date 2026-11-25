@@ -1,0 +1,24 @@
+// pins.cpp - see pins.h.
+#include "pins.h"
+
+namespace pins {
+
+namespace {
+void output(gpio_num_t pin, int level) {
+  gpio_set_level(pin, level);  // latch the level first, so the pin never glitches the other way
+  gpio_config_t c = {};
+  c.pin_bit_mask = 1ULL << pin;
+  c.mode = GPIO_MODE_OUTPUT;
+  gpio_config(&c);
+  gpio_set_level(pin, level);
+}
+}  // namespace
+
+void idle() {
+  output(AMP_SD, 0);    // amplifier off: no hiss or pops until the sound driver runs
+  output(RFID_RST, 0);  // RC522 in hard power-down
+  output(RFID_SS, 1);   // deselected
+  output(SD_CS, 1);     // deselected
+}
+
+}  // namespace pins

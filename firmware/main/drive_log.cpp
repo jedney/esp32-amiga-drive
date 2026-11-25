@@ -1,7 +1,6 @@
 // drive_log.cpp - see drive_log.h.
 #include "drive_log.h"
 
-#include <Arduino.h>
 #include <string.h>
 
 #include "app.h"
@@ -99,8 +98,9 @@ void printStats() {
   CONSOLE.printf("host delays (SetParams): step %lu us, settle %lu ms, motor %lu ms, watchdog %lu ms\n",
                  (unsigned long)s.stepDelayUs, (unsigned long)s.settleMs, (unsigned long)s.motorDelayMs,
                  (unsigned long)s.watchdogMs);
-  CONSOLE.printf("controller: resets %lu  comms resets %lu  watchdog stops %lu\n", (unsigned long)s.resets,
-                 (unsigned long)s.commsResets, (unsigned long)s.watchdogs);
+  CONSOLE.printf("controller: resets %lu  comms resets %lu  watchdog stops %lu  abandoned (host gone) %lu\n",
+                 (unsigned long)s.resets, (unsigned long)s.commsResets, (unsigned long)s.watchdogs,
+                 (unsigned long)s.abandoned);
   CONSOLE.printf("storage: loads %lu (max %lu ms)  flushes %lu (%lu sectors, max %lu ms, total %lu ms)  "
                  "flush failures %lu\n",
                  (unsigned long)s.loads, (unsigned long)s.loadMsMax, (unsigned long)s.flushes,

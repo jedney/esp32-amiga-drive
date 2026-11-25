@@ -8,11 +8,18 @@
     insert <set>   eject any disk, insert disk 1 of the set
     BOOT button    eject, wait the gap, insert the next disk (wraps); hold 1.5 s = remove
 
-  Build: ESP-IDF 6.1 + Arduino-ESP32 3.3.12 component (see README):  idf.py -p COMx build flash monitor
+  Build: ESP-IDF 6.1 (see README):  idf.py -p COMx build flash monitor
   Target: ESP32-S3-WROOM-1 N16R8. Console on the UART/COM port, 115200 baud.
 */
-#include <Arduino.h>
+#include <dirent.h>
 #include <esp_app_desc.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include <algorithm>
+#include <string>
 
 #include "AdfDir.h"
 #include "app.h"
@@ -20,18 +27,19 @@
 #include "drive_log.h"
 #include "gw_device.h"
 #include "media.h"
+#include "pins.h"
 #include "status_led.h"
 
 // ------------------------------------------------------------------ benchmark
-static void benchFile(const String &path) {
+static void benchFile(const std::string &path) {
   static uint8_t buf[4096];
-  File f = media::fs().open(path, "r");
+  FILE *f = fopen(media::fullPath(path).c_str(), "rb");
   if (!f) { CONSOLE.println("cannot open"); return; }
   uint32_t t0 = millis(), total = 0;
-  int n;
-  while ((n = f.read(buf, sizeof buf)) > 0) total += n;
-  f.close();
-  uint32_t ms = max<uint32_t>(1, millis() - t0);
+  size_t n;
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) total += n;
+  fclose(f);
+  uint32_t ms = std::max<uint32_t>(1, millis() - t0);
   CONSOLE.printf("file read: %lu bytes in %lu ms = %.0f KB/s\n", (unsigned long)total,
                  (unsigned long)ms, total / 1.024 / ms);
 }
@@ -50,7 +58,7 @@ static void printStatus() {
   CONSOLE.printf("firmware %s   storage: flash %s   disk sets: %u from %s\n", esp_app_get_description()->version,
                  media::storageOk() ? "ok" : "FAILED", (unsigned)media::sets().sets.size(),
                  media::usingBuiltinList() ? "the built-in list" : "/disks.txt");
-  if (s.setName.length()) {
+  if (!s.setName.empty()) {
     CONSOLE.printf("set: %s  disk %d/%d", s.setName.c_str(), s.disk + 1, s.count);
     if (s.pendingDisk >= 0) CONSOLE.printf("  (inserting %d/%d after the gap)", s.pendingDisk + 1, s.count);
     CONSOLE.println();
@@ -62,9 +70,13 @@ static void printStatus() {
                  s.present ? (s.hd ? " (HD)" : " (DD)") : "", s.writeProtected ? "on" : "off",
                  s.diskChange ? "set" : "clear", (unsigned long)s.unsavedSectors);
   gw::Device::Status g = gwdev::status();
+  char unit[8];
+  snprintf(unit, sizeof unit, "%d", g.unit);
   CONSOLE.printf("drive: selected=%s  motor=%s  cyl=%d%s  head=%d  last flux status=%s\n",
-                 g.unit < 0 ? "none" : String(g.unit).c_str(), g.motor ? "on" : "off", g.cyl,
+                 g.unit < 0 ? "none" : unit, g.motor ? "on" : "off", g.cyl,
                  g.initialised ? "" : " (not yet calibrated)", g.head, ackName(g.lastFluxStatus));
+  CONSOLE.printf("host: %s (DTR %s)\n", gwdev::emulatorConnected() ? "emulator connected" : "no emulator",
+                 gwdev::hostDtr() ? "on" : "off");
   CONSOLE.printf("usb: %s  bus=%s  sample_freq=%lu Hz\n", gwdev::usbMounted() ? "mounted" : "not mounted",
                  g.bus == gw::BUS_IBMPC ? "IBM-PC" : g.bus == gw::BUS_SHUGART ? "Shugart" : "none",
                  (unsigned long)gw::SAMPLE_FREQ);
@@ -79,8 +91,8 @@ static void printStatus() {
 static bool adfRead(void *, uint32_t block, uint8_t *buf) { return media::readBlock(block, buf); }
 
 // Amiga names are Latin-1; terminals expect UTF-8. Pads to `width` characters.
-static String latin1ToUtf8(const std::string &s, size_t width = 0) {
-  String o;
+static std::string latin1ToUtf8(const std::string &s, size_t width = 0) {
+  std::string o;
   size_t chars = 0;
   for (unsigned char c : s) {
     if (c < 0x80) {
@@ -142,11 +154,17 @@ static void listSets() {
   for (const std::string &w : r.warnings) CONSOLE.printf("  ! %s\n", w.c_str());
 }
 
-static void listDir(const String &p) {
-  File d = media::fs().open(p);
-  if (!d || !d.isDirectory()) { CONSOLE.println("not a directory"); return; }
-  for (File e = d.openNextFile(); e; e = d.openNextFile())
-    CONSOLE.printf("  %s%s  %lu\n", e.name(), e.isDirectory() ? "/" : "", (unsigned long)e.size());
+static void listDir(const std::string &p) {
+  const std::string dir = media::fullPath(p == "/" ? "" : p);
+  DIR *d = opendir(dir.empty() ? media::mountPoint() : dir.c_str());
+  if (!d) { CONSOLE.println("not a directory"); return; }
+  while (struct dirent *e = readdir(d)) {
+    struct stat st = {};
+    stat((media::fullPath(p == "/" ? "" : p) + "/" + e->d_name).c_str(), &st);
+    const bool isDir = S_ISDIR(st.st_mode);
+    CONSOLE.printf("  %s%s  %lu\n", e->d_name, isDir ? "/" : "", (unsigned long)(isDir ? 0 : st.st_size));
+  }
+  closedir(d);
 }
 
 static void help() {
@@ -159,6 +177,7 @@ static void help() {
       "adf                volume name, free space and root directory of the inserted disk\n"
       "ls [dir]           list files in storage\n"
       "stats              event-log counters: steps, direction changes, motor run time, ...\n"
+      "usb                USB link, protocol and controller state (diagnostics)\n"
       "opt gap <ms>       time the drive stays empty between disks (default 1500)\n"
       "opt wp on|off      force every disk write-protected\n"
       "opt trace on|off|all  drive operations as [evt] lines (all: include the host's idle polling)\n"
@@ -169,28 +188,27 @@ static void help() {
       "bench file <path>  read speed of a file in storage");
 }
 
-static void handle(String line) {
-  line.trim();
-  if (!line.length()) return;
-  String rest;  // everything after the first word: set names may contain spaces
+static void handle(std::string line) {
+  line = trimmed(line);
+  if (line.empty()) return;
+  std::string rest;  // everything after the first word: set names may contain spaces
   {
-    int sp = line.indexOf(' ');
-    rest = sp < 0 ? "" : line.substring(sp + 1);
-    rest.trim();
+    const size_t sp = line.find(' ');
+    rest = sp == std::string::npos ? "" : trimmed(line.substr(sp + 1));
   }
-  String a[4];
+  std::string a[4];
   int n = 0;
-  while (line.length() && n < 4) {
-    int sp = line.indexOf(' ');
-    a[n++] = sp < 0 ? line : line.substring(0, sp);
-    line = sp < 0 ? "" : line.substring(sp + 1);
-    line.trim();
+  while (!line.empty() && n < 4) {
+    const size_t sp = line.find(' ');
+    a[n++] = sp == std::string::npos ? line : line.substr(0, sp);
+    line = sp == std::string::npos ? "" : trimmed(line.substr(sp + 1));
   }
-  const String &c = a[0];
+  const std::string &c = a[0];
 
   if (c == "help" || c == "?") help();
   else if (c == "status") printStatus();
   else if (c == "stats") eventlog::printStats();
+  else if (c == "usb") gwdev::printUsb();
   else if (c == "disks") listSets();
   else if (c == "reload") media::reload();
   else if (c == "ls") listDir(n > 1 ? a[1] : "/");
@@ -198,7 +216,7 @@ static void handle(String line) {
   else if (c == "remove") media::remove();
   else if (c == "next") media::next();
   else if (c == "opt" && n > 2 && a[1] == "gap") {
-    media::setGapMs(a[2].toInt());
+    media::setGapMs((uint32_t)atoi(a[2].c_str()));
     // FloppyBridge looks for a removed disk every 500 ms; a shorter empty spell can go unseen.
     if (media::gapMs() < 1000) CONSOLE.println("  ! gaps under ~1000 ms can be missed by FloppyBridge (it polls every 500 ms)");
     printStatus();
@@ -221,9 +239,9 @@ static void handle(String line) {
 }
 
 // ------------------------------------------------------------------ setup / loop
-void setup() {
-  CONSOLE.begin(115200);
-  delay(500);
+static void setup() {
+  pins::idle();
+  CONSOLE.begin();
   eventlog::begin();
   CONSOLE.printf("\nRetro Amiga Drive %s (Greaseweazle-compatible drive for FloppyBridge). Type 'help'.\n",
                  esp_app_get_description()->version);
@@ -236,17 +254,16 @@ void setup() {
   printStatus();
 }
 
-void loop() {
-  static String buf;
-  while (CONSOLE.available()) {
-    char ch = CONSOLE.read();
+static void loop() {
+  static std::string buf;
+  for (int ch; (ch = CONSOLE.read()) >= 0;) {
     if (ch == '\r') continue;
     if (ch == '\n') {
       CONSOLE.printf("> %s\n", buf.c_str());
       handle(buf);
-      buf = "";
-    } else if (buf.length() < 200) {
-      buf += ch;
+      buf.clear();
+    } else if (buf.size() < 200) {
+      buf += (char)ch;
     }
   }
 
@@ -268,3 +285,12 @@ void loop() {
   statusled::service();
   delay(2);
 }
+
+// The console, the button, the disk changer and the LED run in this task on core 1 (core 0
+// belongs to the Greaseweazle protocol task, which owns USB).
+static void mainTask(void *) {
+  setup();
+  for (;;) loop();
+}
+
+extern "C" void app_main() { xTaskCreatePinnedToCore(mainTask, "main", 8192, nullptr, 1, nullptr, 1); }

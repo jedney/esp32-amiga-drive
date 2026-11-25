@@ -1,5 +1,5 @@
 // GwProtocol.h - Greaseweazle-compatible floppy controller with one drive, as a host-testable
-// state machine. Plain C++17, no Arduino/ESP-IDF dependencies.
+// state machine. Plain C++17, no ESP-IDF dependencies.
 //
 // Behaviour follows Greaseweazle firmware v1.8 (Keir Fraser, Unlicense) as recorded in
 // docs/greaseweazle-protocol.md §3, with the deliberate deviations listed in §6 of that file.
@@ -53,6 +53,7 @@ struct Transport {
   virtual size_t write(const uint8_t *buf, size_t n) = 0;     // bytes accepted (may be < n)
   virtual void flush() = 0;                                   // send a partly filled packet
   virtual void clear() = 0;                                   // drop unread RX and unsent TX
+  virtual void discardOutput() = 0;                           // drop unsent TX only
 };
 
 // The one floppy drive's media (disk set, image, latch).
@@ -77,14 +78,15 @@ struct Platform {
 // Drive operations, for the event log and the sound hook.
 enum class Ev : uint8_t {
   Select, Deselect, Motor, Seek, Head, ReadFlux, WriteFlux, EraseFlux, NoClickStep, Reset,
-  BusType, Watchdog, CommsReset, Params
+  BusType, Watchdog, CommsReset, Params, Abandoned
 };
 // Fields per type (mirrors evlog::Type, which the firmware maps these to):
 //   Select/Deselect a=unit; Motor a=unit b=on; Seek a=from b=to c=steps d=step delay us
 //   e=duration us; Head a=head; ReadFlux a=cyl b=head c=revolutions x10 d=bytes e=duration us;
 //   WriteFlux a=cyl b=head c=status d=sectors decoded e=sectors changed (masks);
 //   EraseFlux a=cyl b=head d=ticks; NoClickStep a=cleared Disk Change; BusType a=bus;
-//   Params a=step delay us b=settle ms c=motor delay ms d=watchdog ms.
+//   Params a=step delay us b=settle ms c=motor delay ms d=watchdog ms; CommsReset a=1 bus reset;
+//   Abandoned a=0 output, 1 WriteFlux data, 2 SinkBytes data (see STALL_US).
 struct Event {
   Ev type;
   int32_t a = 0, b = 0, c = 0;
@@ -123,6 +125,9 @@ public:
   void process();
   // SET_LINE_CODING to 10000 baud. Safe to call from another task: handled in process().
   void requestCommsReset() { commsResetPending_ = true; }
+  // USB bus reset: as Greaseweazle's floppy_reset(), a comms reset that also stops the motors and
+  // deselects. Handled in process().
+  void requestBusReset() { busResetPending_ = true; }
   // True while a command is in progress or output is still queued.
   bool busy() const;
 
@@ -132,6 +137,9 @@ public:
     uint8_t lastFluxStatus;
     bool reading;  // streaming a ReadFlux from a turning disk (not an empty/no-disk read)
     bool writing;  // receiving a WriteFlux stream
+    uint32_t streamBytes;  // bytes of the current/last flux stream produced so far
+    uint32_t txPending;    // bytes queued in the protocol's own output buffer
+    uint32_t idleMs;       // since the last command
   };
   Status status() const;
   const Delays &delays() const { return delays_; }
@@ -141,6 +149,13 @@ public:
   void setJitter(bool on) { jitter_ = on; }
   bool jitter() const { return jitter_; }
 
+  // A host that stops taking output (a reply or stream), or stops sending the data of a WriteFlux
+  // or SinkBytes, for this long has gone: FloppyBridge itself gives up after 2.2 s. The output
+  // is dropped (or the write abandoned) and the drive waits for a command again, so the next
+  // session starts clean even without a "clear comms" (FloppyBridge never sends one). A real
+  // Greaseweazle waits forever (protocol doc section 6).
+  static constexpr uint32_t STALL_US = 3000000;
+
 private:
   enum class St : uint8_t { CmdWait, ReadStream, WriteRx, SourceBytes, SinkBytes };
 
@@ -148,7 +163,9 @@ private:
   void execute();
   void reply(uint8_t ack, const void *payload = nullptr, size_t n = 0);
   void quiesce();
-  void doCommsReset();
+  void doCommsReset(bool busReset);
+  void abandon(int what);
+  bool inputStalled() { return (uint32_t)(p_.micros() - inputUs_) >= STALL_US; }
   uint8_t select(int unit);
   uint8_t motor(int unit, bool on);
   uint8_t seek(int cyl);
@@ -187,6 +204,10 @@ private:
   uint8_t tx_[2048];
   size_t txLen_ = 0, txPos_ = 0;
   volatile bool commsResetPending_ = false;
+  volatile bool busResetPending_ = false;
+  bool outBlocked_ = false;    // pumpOut could write nothing at its last attempt...
+  uint32_t outBlockedUs_ = 0;  // ...since this time
+  uint32_t inputUs_ = 0;       // last data received in WriteRx / SinkBytes
   volatile bool jitter_ = false;
   bool watchdogArmed_ = false;
   uint32_t lastCmdUs_ = 0;
