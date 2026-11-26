@@ -101,16 +101,18 @@ private:
 // while still held, when it reaches longMs (and no short press follows it).
 class Button {
 public:
-  enum class Event { None, Short, Long };
-  explicit Button(uint32_t debounceMs = 50, uint32_t longMs = 1500)
-      : debounceMs_(debounceMs), longMs_(longMs) {}
+  // Short: released before longMs. Long: held longMs (fires once, while held). VeryLong: still
+  // held at veryLongMs (fires once, after Long). Neither hold gives a Short on release.
+  enum class Event { None, Short, Long, VeryLong };
+  explicit Button(uint32_t debounceMs = 50, uint32_t longMs = 1500, uint32_t veryLongMs = 10000)
+      : debounceMs_(debounceMs), longMs_(longMs), veryLongMs_(veryLongMs) {}
   // pressed = raw level (true = button down); call often.
   Event update(bool pressed, uint32_t now);
   bool down() const { return stable_; }
 
 private:
-  uint32_t debounceMs_, longMs_;
-  bool stable_ = false, raw_ = false, longFired_ = false;
+  uint32_t debounceMs_, longMs_, veryLongMs_;
+  bool stable_ = false, raw_ = false, longFired_ = false, veryLongFired_ = false;
   uint32_t rawSince_ = 0, pressedAt_ = 0;
 };
 

@@ -5,10 +5,12 @@
 #include <stdint.h>
 
 #include "GwProtocol.h"
+#include "app.h"
 
 namespace gwdev {
 
-// Starts USB (VID:PID 1209:4D69, product "Greaseweazle") and the protocol task.
+// Starts USB (VID:PID 1209:4D69, product "Greaseweazle") and the protocol task; registers the
+// drive.jitter setting and the `usb` command (call after settings::begin()).
 bool begin();
 
 // For the console.
@@ -19,8 +21,8 @@ bool hostDtr();
 // "Emulator connected": DTR raised and a command within EMULATOR_IDLE_MS.
 constexpr uint32_t EMULATOR_IDLE_MS = 5000;
 bool emulatorConnected();
-void printUsb();  // console "usb": link and controller state
-void setJitter(bool on);  // console "opt jitter"
+void printUsb(console::Out &out);  // console "usb": link and controller state
+void setJitter(bool on);  // setting drive.jitter
 bool jitter();
 
 }  // namespace gwdev

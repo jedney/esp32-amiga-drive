@@ -188,7 +188,7 @@ Button::Event Button::update(bool pressed, uint32_t now) {
     stable_ = raw_;
     if (stable_) {
       pressedAt_ = now;
-      longFired_ = false;
+      longFired_ = veryLongFired_ = false;
     } else if (!longFired_) {
       return Event::Short;
     }
@@ -196,6 +196,10 @@ Button::Event Button::update(bool pressed, uint32_t now) {
   if (stable_ && !longFired_ && (uint32_t)(now - pressedAt_) >= longMs_) {
     longFired_ = true;
     return Event::Long;
+  }
+  if (stable_ && longFired_ && !veryLongFired_ && (uint32_t)(now - pressedAt_) >= veryLongMs_) {
+    veryLongFired_ = true;
+    return Event::VeryLong;
   }
   return Event::None;
 }

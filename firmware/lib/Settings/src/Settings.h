@@ -1,0 +1,140 @@
+// Settings.h - the settings registry. A firmware module declares a setting once (key, type,
+// range, default, label, plain-language tip, ...) and the console (`set`/`get`/`reset`), the web
+// API and the web UI's forms all pick it up. Values persist through a Store (NVS on the drive, a
+// map in the tests). Plain C++17 + ArduinoJson, no ESP-IDF dependencies. Thread-safe.
+#pragma once
+#include <stdint.h>
+
+#include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace settings {
+
+enum class Type { Bool, Int, Enum, String, Text, Secret, StringList };
+const char *typeName(Type t);  // "bool", "int", "enum", "string", "text", "secret", "list"
+
+struct Option {
+  std::string value, label, tip;
+};
+
+struct Def {
+  std::string key;    // "drive.gapMs": group.name. At most MAX_KEY characters (an NVS key).
+  std::string group;  // "drive"
+  std::string label;  // "Eject gap"
+  std::string tip;    // plain language, for the web UI
+  Type type = Type::String;
+  std::string def;    // default, as text
+  int64_t min = 0, max = 0, step = 1;  // Int
+  std::string unit;                    // Int: "ms", "%"
+  std::vector<Option> options;         // Enum
+  size_t maxLen = 64;  // String, Secret, StringList item; Text (the whole text)
+  size_t minLen = 0;   // String, Secret: a shorter non-empty value is refused (0 = no minimum).
+                       // An empty value is refused too when minLen > 0, except for a Secret
+                       // (empty = not set).
+  // String, Secret and StringList items: the characters allowed, as the body of a regex
+  // character class ("a-z0-9.-"). Empty = any. The web UI uses "[<pattern>]*".
+  std::string pattern;
+  // String, Secret: the whole value; StringList: each item. Runs after the built-in checks and
+  // may rewrite the value into its canonical form (e.g. "192.168.1.7/24" -> "192.168.1.0/24").
+  // Returns false with *err (plain language) to refuse it. Must not touch the registry.
+  std::function<bool(std::string &value, std::string *err)> check;
+  bool restart = false;   // takes effect after a restart
+  bool session = false;   // not saved: back to the default after a restart (test aids)
+  bool advanced = false;  // hidden behind "Show advanced" in the UI
+  int order = 0;          // position within its group
+};
+
+struct Group {
+  std::string id, title, tip, icon;
+  int order = 0;
+};
+
+// Persistent key/value storage. Values are text.
+class Store {
+public:
+  virtual bool load(const std::string &key, std::string &value) = 0;  // false if not stored
+  virtual bool save(const std::string &key, const std::string &value) = 0;
+  virtual bool erase(const std::string &key) = 0;  // true if gone (also when it wasn't there)
+  virtual ~Store() = default;
+};
+
+constexpr size_t MAX_KEY = 15;  // NVS key limit
+
+// Result of fromJson().
+struct Report {
+  std::vector<std::string> applied;  // keys set
+  std::vector<std::string> unknown;  // keys skipped: no such setting
+  std::vector<std::string> errors;   // "key: message"
+  bool ok() const { return errors.empty(); }
+};
+
+class Registry {
+public:
+  // Called after a value is stored, outside the registry lock: (definition, new value).
+  using Callback = std::function<void(const Def &, const std::string &)>;
+
+  explicit Registry(Store *store = nullptr) : store_(store) {}
+  void setStore(Store *s);
+
+  void addGroup(const Group &g);
+  // Registers a setting and loads its stored value (unless session; an invalid stored value
+  // falls back to the default). False, with *err, for a bad definition: key too long or
+  // duplicate, a default that fails its own validation, ...
+  bool add(const Def &d, std::string *err = nullptr);
+
+  bool has(const std::string &key) const;
+  const Def *def(const std::string &key) const;  // stays valid: definitions are never removed
+  std::vector<Def> defs() const;                  // sorted by group order, order, key
+  std::vector<Group> groups() const;              // sorted by order
+
+  std::string get(const std::string &key) const;  // canonical text ("on"/"off", "1500", ...)
+  int64_t getInt(const std::string &key) const;
+  bool getBool(const std::string &key) const;
+  bool isSet(const std::string &key) const;      // a non-empty value (for secrets)
+  bool isDefault(const std::string &key) const;
+  std::vector<std::string> getList(const std::string &key) const;
+
+  // Validates, stores (unless session), then calls the change callbacks. On failure returns
+  // false and *err holds a plain-language message.
+  bool set(const std::string &key, const std::string &text, std::string *err = nullptr);
+  bool reset(const std::string &key, std::string *err = nullptr);  // back to the default
+  // Checks a value without setting it. *canonical receives the value as it would be stored.
+  bool validate(const std::string &key, const std::string &text, std::string *err,
+                std::string *canonical = nullptr) const;
+
+  // keyOrGroup: "drive.gapMs" for one setting, "drive" for every setting in the group.
+  // The callback also runs once now with the current value(s) if `now` is true.
+  void onChange(const std::string &keyOrGroup, Callback cb, bool now = false);
+
+  // A setting with `restart` changed since boot.
+  bool restartNeeded() const;
+
+  // {"groups":[...],"settings":[{key,group,label,tip,type,default,value,...}]}. Secrets show
+  // "value":{"set":true|false} unless includeSecrets.
+  std::string toJson(bool includeSecrets = false) const;
+  // {"key": value, ...}: values as JSON bool/number/string, StringList as an array or text.
+  // Unknown keys are skipped and reported; a secret given as {"set":...} is skipped. Every
+  // valid value is applied even if others fail.
+  Report fromJson(const std::string &json);
+
+private:
+  struct Entry {
+    Def def;
+    std::string value;
+  };
+  bool validateLocked(const Entry &e, const std::string &text, std::string *err, std::string *canonical) const;
+  bool apply(const std::string &key, const std::string *text, std::string *err);
+  void notify(const Def &d, const std::string &value);
+
+  mutable std::mutex mtx_;
+  Store *store_ = nullptr;
+  std::map<std::string, Entry> entries_;
+  std::map<std::string, Group> groups_;
+  std::vector<std::pair<std::string, Callback>> callbacks_;
+  bool restartNeeded_ = false;
+};
+
+}  // namespace settings

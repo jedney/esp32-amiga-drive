@@ -8,7 +8,7 @@ namespace button {
 
 namespace {
 constexpr gpio_num_t PIN = pins::BUTTON;
-diskset::Button deb(50, 1500);
+diskset::Button deb(50, 1500, 10000);
 }  // namespace
 
 void begin() {

@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "app.h"
+#include "console.h"
+#include "settings_nvs.h"
 #include "sound.h"
 
 namespace eventlog {
@@ -13,7 +15,7 @@ namespace {
 SemaphoreHandle_t mtx;
 evlog::Queue<128> queue;
 evlog::Stats counters;
-volatile Trace traceLevel = Trace::On;
+volatile Trace traceLevel = Trace::Off;
 
 // "on" hides the host's idle disk-change polling: select/deselect pairs and NoClickSteps that
 // cleared nothing. "all" prints everything. The counters always see every event.
@@ -29,9 +31,35 @@ struct Lock {
   ~Lock() { xSemaphoreGive(mtx); }
 };
 
+bool cmdStats(const console::Args &, console::Out &out) {
+  printStats(out);
+  return true;
+}
+
 }  // namespace
 
-void begin() { mtx = xSemaphoreCreateMutex(); }
+void begin() {
+  mtx = xSemaphoreCreateMutex();
+  settings::Registry &r = settings::registry();
+  r.addGroup({"log", "Log", "What the drive writes to its log.", "log", 80});
+  settings::Def d;
+  d.key = "log.trace";
+  d.label = "Drive operations in the log";
+  d.tip = "Write each drive operation (seek, read, write, disk change) to the log. "
+          "\"all\" also includes the emulator's constant checks for a disk.";
+  d.type = settings::Type::Enum;
+  d.def = "off";
+  d.options = {{"off", "Off", "Nothing."},
+               {"on", "On", "Every operation except the emulator's idle polling."},
+               {"all", "All", "Every operation, including idle polling."}};
+  d.advanced = true;
+  r.add(d);
+  r.onChange("log.trace", [](const settings::Def &, const std::string &v) {
+    setTrace(v == "all" ? Trace::All : v == "on" ? Trace::On : Trace::Off);
+  }, true);
+  console::add({"stats", "", "event-log counters: steps, direction changes, motor run time, ...",
+                "Counters of everything the drive has done since it started.", "drive", 0, cmdStats});
+}
 
 void post(evlog::Type type, int32_t a, int32_t b, int32_t c, uint32_t d, uint32_t e,
           const char *name, const char *detail, uint32_t ms) {
@@ -78,30 +106,30 @@ evlog::Stats stats() {
   return counters;
 }
 
-void printStats() {
+void printStats(console::Out &out) {
   evlog::Stats s = stats();
   const uint32_t now = millis();
-  CONSOLE.printf("events %lu   ejects %lu  inserts %lu  button %lu  dskchg set %lu / clear %lu\n",
+  out.printf("events %lu   ejects %lu  inserts %lu  button %lu  dskchg set %lu / clear %lu\n",
                  (unsigned long)s.events, (unsigned long)s.ejects, (unsigned long)s.inserts,
                  (unsigned long)s.buttonPresses, (unsigned long)s.dskchgSets, (unsigned long)s.dskchgClears);
-  CONSOLE.printf("head: cyl %d head %d  seeks %lu  steps %lu (in %lu, out %lu)  direction changes %lu\n",
+  out.printf("head: cyl %d head %d  seeks %lu  steps %lu (in %lu, out %lu)  direction changes %lu\n",
                  s.cylinder, s.head, (unsigned long)s.seeks, (unsigned long)s.steps, (unsigned long)s.stepsIn,
                  (unsigned long)s.stepsOut, (unsigned long)s.directionChanges);
-  CONSOLE.printf("      last step rate %lu steps/s (%lu us/step), time seeking %lu ms, noclick steps %lu\n",
+  out.printf("      last step rate %lu steps/s (%lu us/step), time seeking %lu ms, noclick steps %lu\n",
                  (unsigned long)s.stepsPerSecond(), (unsigned long)s.lastStepDelayUs,
                  (unsigned long)(s.seekTimeUs / 1000), (unsigned long)s.noClickSteps);
-  CONSOLE.printf("motor: %s  starts %lu  run time %lu s\n", s.motorOn ? "on" : "off",
+  out.printf("motor: %s  starts %lu  run time %lu s\n", s.motorOn ? "on" : "off",
                  (unsigned long)s.motorStarts, (unsigned long)(s.motorRunMs(now) / 1000));
-  CONSOLE.printf("flux: reads %lu (%lu KB, %lu ms streaming)  writes %lu (%lu sectors changed)  erases %lu\n",
+  out.printf("flux: reads %lu (%lu KB, %lu ms streaming)  writes %lu (%lu sectors changed)  erases %lu\n",
                  (unsigned long)s.reads, (unsigned long)(s.readBytes / 1024), (unsigned long)(s.readTimeUs / 1000),
                  (unsigned long)s.writes, (unsigned long)s.sectorsWritten, (unsigned long)s.erases);
-  CONSOLE.printf("host delays (SetParams): step %lu us, settle %lu ms, motor %lu ms, watchdog %lu ms\n",
+  out.printf("host delays (SetParams): step %lu us, settle %lu ms, motor %lu ms, watchdog %lu ms\n",
                  (unsigned long)s.stepDelayUs, (unsigned long)s.settleMs, (unsigned long)s.motorDelayMs,
                  (unsigned long)s.watchdogMs);
-  CONSOLE.printf("controller: resets %lu  comms resets %lu  watchdog stops %lu  abandoned (host gone) %lu\n",
+  out.printf("controller: resets %lu  comms resets %lu  watchdog stops %lu  abandoned (host gone) %lu\n",
                  (unsigned long)s.resets, (unsigned long)s.commsResets, (unsigned long)s.watchdogs,
                  (unsigned long)s.abandoned);
-  CONSOLE.printf("storage: loads %lu (max %lu ms)  flushes %lu (%lu sectors, max %lu ms, total %lu ms)  "
+  out.printf("storage: loads %lu (max %lu ms)  flushes %lu (%lu sectors, max %lu ms, total %lu ms)  "
                  "flush failures %lu\n",
                  (unsigned long)s.loads, (unsigned long)s.loadMsMax, (unsigned long)s.flushes,
                  (unsigned long)s.flushedSectors, (unsigned long)s.flushMsMax,

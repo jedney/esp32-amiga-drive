@@ -6,7 +6,8 @@
 namespace button {
 
 void begin();
-// Call often. Short = released before 1.5 s (next disk); Long = held 1.5 s (remove).
+// Call often. Short = released before 1.5 s (next disk); Long = held 1.5 s (remove);
+// VeryLong = still held at 10 s (setup network on).
 diskset::Button::Event poll();
 
 }  // namespace button

@@ -44,6 +44,7 @@ Exit code: 0 pass, 1 worst reply over the limit (or a timeout), 2 setup/protocol
 import argparse
 import json
 import math
+import os
 import random
 import struct
 import sys
@@ -79,8 +80,9 @@ class ProtocolError(Exception):
 
 
 class Probe:
-    def __init__(self, port):
+    def __init__(self, port, dump_dir=None):
         self.ser = serial.Serial(port, 9600, timeout=TIMEOUT_S, write_timeout=TIMEOUT_S)
+        self.dump_dir = dump_dir  # corrupt streams are saved here, for analysis
         self.samples = {}  # name -> list of seconds
         self.timeouts = 0
         self.errors = []
@@ -241,6 +243,11 @@ class Probe:
         if bad:
             self.errors.append(f"{self.elapsed()}: ReadFlux cyl {cyl} head {head}: {bad}")
             self.corrupt = getattr(self, "corrupt", 0) + 1
+            if self.dump_dir:
+                os.makedirs(self.dump_dir, exist_ok=True)
+                name = f"corrupt{self.corrupt:03d}_c{cyl}h{head}.bin"
+                with open(os.path.join(self.dump_dir, name), "wb") as f:
+                    f.write(stream)
         self.record("ReadFlux", last - t0)
         self.record("ReadFlux.ack", t_ack - t0)
         self.record("ReadFlux.gap", gap)
@@ -317,6 +324,7 @@ def main():
     ap.add_argument("--mode", choices=("ping", "read", "mixed"), default="mixed")
     ap.add_argument("--limit-ms", type=float, default=250)
     ap.add_argument("--json", metavar="FILE", help="also write the results as JSON")
+    ap.add_argument("--dump", metavar="DIR", help="save each corrupt flux stream in DIR")
     args = ap.parse_args()
 
     port = args.port or find_port()
@@ -325,7 +333,7 @@ def main():
         return 2
     fatal = None
     try:
-        probe = Probe(port)
+        probe = Probe(port, args.dump)
         probe.open()
         if args.mode != "ping":
             probe.setup_drive()

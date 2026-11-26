@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "esp_attr.h"
 #include "esp_intr_alloc.h"
 #include "esp_timer.h"
 #include "esp_private/usb_phy.h"
@@ -153,20 +154,31 @@ void prepare_rx(uint8_t epnr) {
 // task touches the controller, and this lock keeps the interrupt handler out while it does.
 portMUX_TYPE fifoMux = portMUX_INITIALIZER_UNLOCKED;
 
-void read_packet(uint32_t *p, uint32_t len) {
+// The FIFO code runs from IRAM, so a packet goes in or out in one short, fixed burst: from
+// flash it could stall part-way on an instruction-cache miss (the two cores share the cache, and
+// Wi-Fi code on core 1 evicts it). Added while chasing bulk IN packets lost during Wi-Fi scans
+// (protocol doc §6.1, still open); its effect isn't proven.
+IRAM_ATTR void read_packet(uint32_t *p, uint32_t len) {
+  volatile uint32_t *fifo = dfifo(0);
   for (uint32_t n = (len + 3) / 4; n--;) {
-    const uint32_t w = *dfifo(0);
+    const uint32_t w = *fifo;
     if (p) *p++ = w;
   }
 }
 
-void write_packet(const void *buf, uint8_t epnr, uint32_t len) {
+// Starts an IN transfer: transfer size, enable (as Greaseweazle: NAK cleared), then the data
+// into the FIFO, all in one uninterrupted burst, so the endpoint is never enabled for longer
+// than the fill itself takes (about a microsecond per packet).
+IRAM_ATTR void start_in(volatile OtgDiep &diep, uint32_t tsiz, const void *buf, uint8_t epnr, uint32_t len) {
   const uint8_t *p = (const uint8_t *)buf;
   volatile uint32_t *fifo = dfifo(epnr);
-  portENTER_CRITICAL(&fifoMux);  // a few microseconds for a whole transfer
+  portENTER_CRITICAL(&fifoMux);
+  diep.tsiz = tsiz;
+  diep.ctl |= DEPCTL_CNAK | DEPCTL_EPENA;
   for (uint32_t i = 0; i < len; i += 4) {
     uint32_t w = 0;
-    memcpy(&w, p + i, len - i < 4 ? len - i : 4);  // no assumption about alignment
+    const uint32_t k = len - i < 4 ? len - i : 4;  // no assumption about alignment
+    for (uint32_t j = 0; j < k; j++) w |= (uint32_t)p[i + j] << (8 * j);
     *fifo = w;
   }
   portEXIT_CRITICAL(&fifoMux);
@@ -254,6 +266,7 @@ struct {
   int64_t at;
 } txw;
 uint32_t txRecoveries = 0, txLeftovers = 0;
+uint32_t clearHaltsIn = 0, clearHaltsOut = 0;  // diagnostics: pipe resets by the host
 
 void handle_iepint(gwusb::Core &core, uint8_t epnr) {
   if (epnr == 3) ep3Seen |= otg_diep[3].intsts;
@@ -350,7 +363,9 @@ void Dwc2::describe(char *out, size_t n) {
            "  gintsts=%08lx gintmsk=%08lx gahbcfg=%08lx daint=%08lx\n"
            "  ep3 in: ready=%d ctl=%08lx tsiz=%08lx int=%08lx txfsts=%lu words; reloaded %lu, leftovers %lu\n"
            "  ep2 out: queued=%u active=%d ctl=%08lx tsiz=%08lx\n"
-           "  ep3 flags seen: %08lx  ghwcfg3=%08lx (FIFO RAM %lu words)",
+           "  ep3 flags seen: %08lx  ghwcfg3=%08lx (FIFO RAM %lu words)\n"
+           "  CLEAR_FEATURE(ENDPOINT_HALT) from the host: IN %lu, OUT %lu (a host resets a pipe after "
+           "transfer errors)",
            (unsigned long)dsts, (unsigned long)((dsts >> 8) & 0x3fff),
            (unsigned long)otgd->dctl,
            (unsigned long)otg->gintsts, (unsigned long)otg->gintmsk, (unsigned long)otg->gahbcfg,
@@ -360,7 +375,7 @@ void Dwc2::describe(char *out, size_t n) {
            (unsigned long)txRecoveries, (unsigned long)txLeftovers,
            (unsigned)(uint16_t)(rx.rxp - rx.rxc), (int)rx.rx_active, (unsigned long)otg_doep[2].ctl,
            (unsigned long)otg_doep[2].tsiz, (unsigned long)ep3Seen, (unsigned long)otg->_1[3],
-           (unsigned long)(otg->_1[3] >> 16));
+           (unsigned long)(otg->_1[3] >> 16), (unsigned long)clearHaltsIn, (unsigned long)clearHaltsOut);
 }
 
 bool Dwc2::process(gwusb::Core &core) {
@@ -475,9 +490,7 @@ void Dwc2::write(uint8_t epnr, const void *buf, uint32_t len) {
     txw.at = esp_timer_get_time();
     diep.intsts = DIEPINT_NAK | DIEPINT_ITTXFE;
   }
-  diep.tsiz = TSIZ_PKTCNT(pkts) | len;
-  diep.ctl |= DEPCTL_CNAK | DEPCTL_EPENA;
-  write_packet(buf, epnr, len);
+  start_in(diep, TSIZ_PKTCNT(pkts) | len, buf, epnr, len);
   eps[epnr].tx_ready = false;
 }
 
@@ -534,6 +547,8 @@ void Dwc2::clearHalt(uint8_t ep) {
   if (n >= NR_EP) return;
   // Clear STALL; for a non-control endpoint also restart the data toggle at DATA0.
   const uint32_t pid = n ? DEPCTL_SD0PID : 0;
+  if (ep & 0x80) clearHaltsIn++;
+  else clearHaltsOut++;
   if (ep & 0x80) otg_diep[n].ctl = (otg_diep[n].ctl & ~DEPCTL_STALL) | pid;
   else otg_doep[n].ctl = (otg_doep[n].ctl & ~DEPCTL_STALL) | pid;
 }

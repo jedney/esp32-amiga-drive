@@ -1,5 +1,6 @@
 // app.h - small platform helpers shared by the firmware modules in main/ (plain ESP-IDF).
 #pragma once
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -22,15 +23,33 @@ inline void delay(uint32_t ms) {
 // Busy-waits.
 inline void delayMicroseconds(uint32_t us) { esp_rom_delay_us(us); }
 
-// The console on the UART/COM port (UART0, 115200 baud). The native USB port belongs to the
-// Greaseweazle device. Safe to call from any task.
-class Console {
-public:
-  void begin();  // installs the UART driver (stdout and ESP_LOG go through it too)
+namespace console {
+// Where a console command writes its output: the UART console (CONSOLE), a web response buffer
+// (the web API), ... Implementations provide write(); printf/print/println format into it.
+struct Out {
+  virtual void write(const char *s, size_t n) = 0;
   int printf(const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+  int vprintf(const char *fmt, va_list ap);
   void print(const char *s);
   void println(const char *s = "");
   void println(const std::string &s) { println(s.c_str()); }
+  virtual ~Out() = default;
+};
+// Collects output in a string (e.g. for a web response).
+struct StringOut : Out {
+  std::string text;
+  void write(const char *s, size_t n) override { text.append(s, n); }
+};
+}  // namespace console
+
+// The console on the UART/COM port (UART0, 115200 baud). The native USB port belongs to the
+// Greaseweazle device. Safe to call from any task. Everything written to it also goes to the
+// log ring (main/logtee.*), and, while a console command runs for another Out (the web), to that
+// Out too when written from the command's task (so a module's own messages reach the caller).
+class Console : public console::Out {
+public:
+  void begin();  // installs the UART driver (stdout and ESP_LOG go through it too)
+  void write(const char *s, size_t n) override;
   int read();  // next received character, or -1
 };
 extern Console CONSOLE;

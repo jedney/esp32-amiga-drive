@@ -19,7 +19,7 @@ CONFIG_PARTITION_TABLE_FILENAME="partitions.csv"
 # Firmware update from the browser: a new image must mark itself valid, or the bootloader rolls back
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 
-# --- Wi-Fi, HTTP server, TLS (no network code yet; these only prepare the build)
+# --- Wi-Fi, HTTP server, TLS
 # IPv4 only
 CONFIG_LWIP_IPV6=n
 # Keep core 0 for the Greaseweazle protocol task, which owns USB
@@ -27,6 +27,10 @@ CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_LWIP_MAX_SOCKETS=16
+# 802.11r fast transition (FT-PSK): mesh home networks advertise it
+CONFIG_ESP_WIFI_11R_SUPPORT=y
+# mDNS (amigadrive.local) on core 1 too
+CONFIG_MDNS_TASK_AFFINITY_CPU1=y
 # HTTP server + WebSocket
 CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

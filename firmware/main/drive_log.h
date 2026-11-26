@@ -5,9 +5,11 @@
 #include <stdint.h>
 
 #include "EventLog.h"
+#include "app.h"
 
 namespace eventlog {
 
+// Registers the log.trace setting and the `stats` command: call after settings::begin().
 void begin();
 
 // ms = 0: stamp with the current time. Otherwise it is the operation's start time.
@@ -23,6 +25,6 @@ void setTrace(Trace t);
 Trace trace();
 
 evlog::Stats stats();
-void printStats();
+void printStats(console::Out &out);
 
 }  // namespace eventlog

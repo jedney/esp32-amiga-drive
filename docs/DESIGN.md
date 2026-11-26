@@ -19,9 +19,10 @@ The drive is an ESP32-S3 N16R8 that presents itself to an Amiga emulator as a **
 | Console `insert <set>` | Eject any disk. Insert disk 1 of the set. |
 | BOOT pressed (GPIO0), disk k of N in | Eject disk k. Hold "no disk" for the eject gap (default 1500 ms). Insert disk k+1, or disk 1 after disk N. With N = 1 the same disk goes back in (a forced disk change). Presses during the gap advance the pending disk. |
 | BOOT held 1.5 s, or console `remove` | Eject; the drive stays empty. |
+| BOOT held 10 s | The setup network comes on (§11). The disk was already removed at 1.5 s. The saved Wi-Fi network is kept for a restart or `wifi join`. |
 | BOOT pressed, no set | Ignored (console message). |
 
-The eject gap must exceed FloppyBridge's 500 ms poll, or a swap can go unseen; the console warns below 1000 ms. GPIO0 is a strapping pin: holding it during reset enters the ROM bootloader.
+The eject gap (setting `drive.gapMs`, 300–10000 ms) must exceed FloppyBridge's 500 ms poll, or a swap can go unseen; the console warns below 1000 ms. GPIO0 is a strapping pin: holding it during reset enters the ROM bootloader.
 
 **The emulated drive behaves like a real PC drive:**
 - **Disk change (pin 34, active low):** latched at power-up and on every eject. Cleared only by a step pulse while a disk is present (seek, recalibration, or Greaseweazle's `NoClickStep`). FloppyBridge polls this line.
@@ -62,9 +63,14 @@ savetest,!/images/test_b.adf
 | `lib/DiskSet` | `disks.txt` parser, the changer state machine (eject gap, disk-change latch), the button debouncer |
 | `main/pins.*` | The GPIO allocation (§10), and the idle levels for peripherals whose driver doesn't exist yet |
 | `main/button.*`, `main/status_led.*` | BOOT button (GPIO driver); WS2812 status LED on GPIO48 (`led_strip`, RMT) |
-| `lib/EventLog`, `main/drive_log.*`, `main/sound.*` | Event types, log lines, counters; the event queue; the `soundEvent()` hook |
-| `main/main.cpp` | Wiring, `app_main` (starts task `main` on core 1: console, button, changer, LED), the console commands |
-| `main/app.h`, `main/uart_console.cpp` | Platform helpers (`millis`, `delay`, string helpers) and `CONSOLE` on UART0 (115200 baud) through the ESP-IDF UART driver. The firmware is plain ESP-IDF; there is no Arduino layer. |
+| `lib/EventLog`, `main/drive_log.*`, `main/sound.*` | Event types, log lines, counters; the event queue and `stats`; the sound settings and the `soundEvent()` hook |
+| `lib/Settings`, `main/settings_nvs.*` | The settings registry (§8): schema, validation, JSON in and out; saved in NVS |
+| `main/console.*`, `main/drive_cmds.*` | The console command registry and the generic commands (`help`, `get`, `set`, `reset`, `log`); the drive and storage commands (`status`, `insert`, `adf`, `opt`, `ls`, ...) |
+| `lib/LogRing`, `main/logtee.*` | The log ring (§8): console, `[evt]` and ESP-IDF log lines in 64 KB of PSRAM |
+| `main/net.*`, `main/net_dns.*` | Wi-Fi (§11): the setup network, joining, fallback, mDNS, SNTP, the `wifi`/`net`/`ip` commands; the captive DNS task |
+| `lib/IpAllowlist`, `lib/WebUtil` | Who may open the admin page (§11); the captive DNS reply builder (`DnsReply.h`) |
+| `main/main.cpp` | Wiring, `app_main` (starts task `main` on core 1: console line reader, button, changer, LED) |
+| `main/app.h`, `main/uart_console.cpp` | Platform helpers (`millis`, `delay`, string helpers), `console::Out` (where command output goes) and `CONSOLE` on UART0 (115200 baud) through the ESP-IDF UART driver. The firmware is plain ESP-IDF; there is no Arduino layer. |
 
 **USB identity** (protocol doc §6): VID:PID 1209:4D69 (Greaseweazle's own), product string `Greaseweazle`, manufacturer `Retro Amiga Drive`, serial `GW` + chip MAC, device release 1.00, GetInfo = V4.1, firmware 1.8, `sample_freq` 24 MHz. The VID:PID belongs to the Greaseweazle project; it was approved for this project on 22 Nov 2026 and must be revisited before any distribution.
 
@@ -79,6 +85,7 @@ savetest,!/images/test_b.adf
 - **Endpoint halt:** CLEAR_FEATURE(ENDPOINT_HALT) and GET_STATUS(interface/endpoint) are answered (Greaseweazle STALLs them).
 - **FIFO RAM:** `GHWCFG3` reports 200 words; the top 56 of the 256 lines belong to the endpoint-information area unless `GDFIFOCFG` is reprogrammed. The driver sizes its FIFOs from `GHWCFG3` (RX 56 words, EP0–2 16 each, bulk IN 96).
 - **FIFO access is atomic.** A packet is written to a TX FIFO, or popped from the RX FIFO, inside a critical section, and the interrupt handler masks the USB interrupt at the CPU's interrupt controller rather than touching the USB controller. The DWC2 programming guide forbids other controller accesses in the middle of a FIFO packet; before this rule was kept, streams were now and then corrupted or stopped (protocol doc §6.1).
+- **The FIFO code runs from IRAM** (`read_packet`, `start_in`: transfer size, endpoint enable and fill in one critical section), so the two cores' shared instruction cache can't stall a packet part-way. It was added while chasing packets lost during Wi-Fi scans (protocol doc §6.1, still open); its effect isn't proven.
 - **Safety nets:** before a bulk IN packet is loaded, words left in its FIFO are flushed (they would corrupt the stream); a packet that the host has been polling for and not received for 20 ms is loaded again. Neither has triggered since FIFO access became atomic; `usb` counts both.
 - The console's `usb` command shows the link, the protocol state, stalled control requests and the controller's registers (read by the protocol task, which alone touches USB).
 
@@ -97,19 +104,66 @@ savetest,!/images/test_b.adf
 ## 7. Event log and sound hook
 Every drive operation is posted as an event: select, motor, seek, head, read/write/erase flux, NoClickStep, disk change, eject, insert, button, reset, bus type, watchdog, comms reset, params, load, flush.
 - Each post calls `soundEvent(type, a, b)` at once, in the task where it happened. It produces no output yet, and must stay cheap and non-blocking.
-- Events go to a queue that the main loop prints as `[evt]` lines (`opt trace on|off|all`), for example `[evt] 12345 ms  SEEK 0->79 (79 steps, 3.0 ms/step)`. Seek and read events carry their start time and duration.
+- Events go to a queue that the main loop prints as `[evt]` lines (setting `log.trace`, default off; `opt trace on|off|all`), for example `[evt] 12345 ms  SEEK 0->79 (79 steps, 3.0 ms/step)`. Seek and read events carry their start time and duration.
 - `stats` shows the counters: steps in/out, direction changes, step rate, motor run time, the host's SetParams delays, reads/writes, loads and saves.
 
-## 8. Console (UART0, 115200 baud)
+## 8. Console, settings and log
+
+### Console (UART0, 115200 baud)
+Commands are registered by the module that owns them (`console::add`, `main/console.h`): name, usage, a one-line help text, a plain-language tip for the web UI, a group (`drive`, `storage`, `network`, `settings`, `system`, `diagnostics`) and flags (`WEB`: offer it in the web UI; `DANGER`: ask first; `SLOW`: may take seconds). `help` is generated from the registry.
+- **Secrets are masked** wherever a command line is echoed or logged: a command may give a `redact` function, and `console::redacted(line)` applies it. `set <secret key> …` and `wifi join <ssid> <password>` show `********`. The UART echo (`> …`, also in the log ring) uses it.
+- `console::run(line, out)` runs one command at a time and writes to a `console::Out`: the UART console, or a string for the web.
+- While a command runs for another `Out`, anything its task prints to `CONSOLE` (a module's own messages, such as `insert`'s "no disk set") goes to that `Out` too.
+- Wrong arguments print `? usage: <command> <usage>`; an unknown command prints `? (type help)`.
 
 | Command | Action |
 |---|---|
 | `help`, `status`, `disks`, `reload`, `ls [dir]` | Status: firmware version, set, disk k/N, cylinder, head, motor, selected unit, disk change, write protect, unsaved sectors, last flux status, sample_freq |
 | `insert <set>`, `next`, `remove` | `next` = press BOOT; `remove` = hold BOOT |
 | `adf` | Volume name, DOS type, free space and root directory of the inserted disk, from its PSRAM copy |
-| `opt gap <ms>`, `opt wp on\|off`, `opt trace on\|off\|all`, `opt jitter on\|off` | Eject gap, force write-protect, event lines, read jitter |
+| `get [key\|group]`, `set <key> <value>`, `reset <key>` | Settings (below). Secrets show only `set`/`not set`. |
+| `opt gap <ms>`, `opt wp on\|off`, `opt trace on\|off\|all`, `opt jitter on\|off` | Short forms of `set drive.gapMs`, `drive.forceWp`, `log.trace`, `drive.jitter`; each then prints `status` |
+| `log [n]` | The last n lines of the log ring (default 20): sequence number, time, source, text |
 | `stats`, `sync`, `newdisk <path>`, `seed [force]`, `bench file <path>` | Counters, save now, create an empty 880 KB image, restore the writable test disks, file read speed |
 | `usb` | USB link, protocol state and controller registers (diagnostics) |
+| `wifi`, `wifi scan`, `wifi join <ssid> [pass]`, `wifi forget`, `wifi ap on\|off`, `net allow [add\|remove <range>\|reset]`, `ip` | Network (§11) |
+| `hw sd`, `hw sdbench [kHz [force]]`, `hw rfid [s]`, `hw beep` | **Temporary** bring-up tests (`main/hwtest.cpp`, to be replaced by the real drivers): SD card mount + write/read-back/delete; SD timing of the four Deluxe Paint images (`force` sets the clock even if the card refuses high-speed mode: out of spec, measurement only); RC522 version + two different card UIDs; 3 s amplifier tone with a volume slide. Each ends `HWTEST <name> PASS\|FAIL` and returns its pins to `pins::idle()`. |
+
+### Settings
+A module declares each setting once (`lib/Settings`) in its `begin()`: a key `group.name` of at most 15 characters, the type, default, range or options, a label, a plain-language tip and flags. The console, and later the web API and the web UI's forms, all use the same registry.
+- **Types:** bool, int (range, step, unit), enum, string (minimum and maximum length, allowed characters), text, secret, list. A string or list setting may also have a `check` function, which can refuse a value or rewrite it into its canonical form (an IPv4 address; a range with its host bits cleared).
+- **Validation** comes first and gives plain-language errors ("Eject gap must be between 300 and 10000 ms."). Then the value is saved, and the owning module's change callback runs (outside the registry lock). Setting an unchanged value writes nothing.
+- **Stored in NVS** (namespace `ard`), one blob per setting under its own key; NVS commits each write atomically. `settings::begin()` initialises NVS, and erases it if its format is unusable.
+- **Session** settings are not saved: they return to their default at every restart (test aids).
+- **Secrets** (API keys, the Wi-Fi password) are never printed or sent: `get` and the JSON report only whether one is set. Setting one empty clears it.
+- **JSON** (ArduinoJson 7): `toJson()` gives the groups and every setting with its schema and value; `fromJson()` applies `{key: value}` and reports unknown keys and errors.
+
+| Key | Type | Default | Saved | What |
+|---|---|---|---|---|
+| `drive.gapMs` | int 300–10000 ms | 1500 | yes | Eject gap |
+| `drive.forceWp` | bool | off | session | Treat every disk as write-protected |
+| `drive.jitter` | bool | off | session | Read jitter (±1 tick) |
+| `log.trace` | off / on / all | off | yes | Drive operations as `[evt]` lines |
+| `sound.volume` | int 0–100 % | 60 | yes | Volume (nothing plays yet) |
+| `sound.mute`; `sound.motor`, `sound.step`, `sound.insert`, `sound.eject` | bool | off; on | yes | Mute; per-sound switches |
+| `wifi.ssid`, `wifi.pass` | string ≤ 32; secret ≤ 64 | "" | yes | The home network (group `wifi`) |
+| `wifi.host` | string 1–32, `a-z 0-9 -` | `amigadrive` | yes | DHCP host name and mDNS name (`amigadrive.local`) |
+| `wifi.ipMode`; `wifi.ip`, `wifi.mask`, `wifi.gw`, `wifi.dns` | dhcp / static; IPv4 or empty | dhcp; "" | yes | Fixed address (advanced) |
+| `ap.ssid`, `ap.pass` | string 1–32; string 8–63 | `AmigaRetroDrive`, `amigaretrodrive` | yes | The setup network (group `wifi`). The password is a plain string: its default is printed in the README. |
+| `ap.mode`, `ap.channel` | auto / always; int 1–13 | auto; 6 | yes | When the setup network is on; its channel (advanced) |
+| `net.allow` | list of IPv4 ranges | the RFC 1918 ranges | yes | Who may open the admin page (group `net`) |
+| `time.zone` | enum of IANA names (24 zones) | `Pacific/Auckland` | yes | Mapped to a POSIX TZ rule (group `time`) |
+
+Changing `wifi.ssid`, `wifi.pass` or the address settings re-joins 2 s after the last change; `ap.*` restarts the setup network; `wifi.host` applies at once.
+
+`sound.cpp` caches the sound settings in atomics, so `soundEvent()`, which runs in the USB protocol task, never touches NVS.
+
+### Log ring
+Everything written to `CONSOLE`, every `[evt]` line and every ESP-IDF log line (through `esp_log_set_vprintf`) is also kept in a 64 KB ring in PSRAM (`lib/LogRing`, `main/logtee.*`), for the `log` command and the web UI. The UART shows everything as before.
+- Each line has a sequence number (1, 2, 3, … with no gaps), the time in ms, a source (`console`, `evt`, `sys`, `web`) and a level (`E`/`W`/`I`/`D`/`V` for ESP-IDF lines). The oldest lines drop first; a reader asking for lines already dropped is told there is a gap.
+- Console output is split into lines per task. The `log` command's own output is not copied into the ring.
+- The ring's mutex is held only to copy a line. A line that can't get it within 20 ms is dropped from the ring (never from the UART), so the USB protocol task is never held up. ESP-IDF lines are formatted into one static buffer; a line that arrives while another task is using it is dropped from the ring.
+- `logtee::onLine()` registers listeners (the web UI's live log); they run with the ring locked and may only copy.
 
 ## 9. Status LED (WS2812, GPIO48)
 Updated every loop pass (~2 ms), with no hold time.
@@ -129,13 +183,41 @@ All allocations are in `main/pins.h`; modules take their pins from there.
 |---|---|---|
 | BOOT button | 0 | Input, pull-up, active low. Strapping pin: held at reset, it enters the ROM bootloader. |
 | Status LED (WS2812) | 48 | 1 pixel, `led_strip` over RMT |
-| I2S amplifier (MAX98357A) | LRC 42, BCLK 41, DOUT 40 | No driver yet |
+| I2S amplifier (MAX98357A) | LRC 42, BCLK 41, DOUT 40 | Bring-up test only (`hw beep`) |
 | Amplifier shutdown (SD) | 39 | High = on, low = shutdown. Held **low** at boot until the sound driver exists. A GPIO high (3.3 V, above the 1.4 V threshold) also selects the **left** I2S channel only, so the sound driver puts its mono audio in the left slot (or both). |
-| RFID (RC522), SPI3, ≤ 10 MHz | SS 4, SCK 5, MOSI 6, MISO 7 | No driver yet. SS held **high** (deselected) at boot. |
+| RFID (RC522), SPI3, ≤ 10 MHz | SS 4, SCK 5, MOSI 6, MISO 7 | Bring-up test only (`hw rfid`). SS held **high** (deselected) at boot. |
 | RFID IRQ | 15 | Optional, active low. Left as an input. |
 | RFID RST | 16 | Held **low** (hard power-down) at boot until the RFID driver exists |
-| SD card, SPI2_HOST (FSPI), own bus | CS 10, MOSI 11, SCK 12, MISO 13 | No driver yet. All four on their IO_MUX pins (no GPIO matrix), so the clock can reach 40 MHz; 20 MHz by default. `quadwp_io_num` and `quadhd_io_num` = −1. CS held **high** at boot. |
+| SD card, SPI2_HOST (FSPI), own bus | CS 10, MOSI 11, SCK 12, MISO 13 | Bring-up test only (`hw sd`). **Interim:** SPI at 40 MHz (forced: the card won't enter high-speed mode over SPI); moving to 4-bit SDMMC (DAT1 14, DAT2 9 proposed) when the 4-bit breakout arrives (plan 08 §D). All four on their IO_MUX pins (no GPIO matrix), so the clock can reach 40 MHz; 20 MHz by default. `quadwp_io_num` and `quadhd_io_num` = −1. CS held **high** at boot. |
 | Native USB | D− 19, D+ 20 | Fixed in hardware (Greaseweazle emulation) |
 | Console UART0 (via CH343) | TX 43, RX 44 | 115200 baud |
 
 `pins::idle()` runs first in `setup()`. Before it, during reset and the ROM bootloader (~0.5 s), these pins float. Not available: 26–32 (flash) and 33–37 (octal PSRAM). Free: 1, 2, 8, 9, 14, 17, 18, 21, 38, 47. Strapping pins 3, 45 and 46 are unused. GPIO 15/16 are the XTAL_32K pins; there is no 32 kHz crystal, so don't enable an RTC-crystal option. GPIO 39–42 are the JTAG pads, unused because JTAG would be over USB, and the native USB port runs our own stack.
+
+## 11. Network (Wi-Fi, IPv4 only)
+`main/net.*` drives ESP-IDF's `esp_wifi`/`esp_netif` directly. The drive works without a network: Wi-Fi starts last, and nothing on the USB path waits for it.
+
+**Threads.** The Wi-Fi and IP event handlers run on ESP-IDF's default event loop task, which IDF pins to **core 0** (beside the protocol task) at a higher priority; they only queue the event. The `net` task (core 1, priority 2) owns the state machine and every `esp_wifi` call except the scan, and publishes a status copy under a mutex. The Wi-Fi task, lwIP, mDNS and the captive DNS task run on core 1; Wi-Fi's interrupt is allocated on core 1, because `net::begin()` runs in task `main` there.
+
+| State | Entered when | Behaviour |
+|---|---|---|
+| setup | No saved network (`wifi.ssid` empty); `wifi forget`; BOOT held 10 s or `wifi ap on` (forced: the saved network is kept) | Setup network only, captive DNS on, mDNS off |
+| joining | A network is saved (at boot, `wifi join`, a changed Wi-Fi setting, `wifi ap off`), or the connection drops | Station connecting, retried every 1.5 s. The setup network stays on if it was on. |
+| connected | An IPv4 address (DHCP, or the fixed one) | mDNS and SNTP start. The setup network turns off at once after a boot-time join, or 60 s after a join made while it was on or had a device on it (so the page there can show the new address). `ap.mode` = always keeps it on. |
+| fallback | A join hasn't worked within 30 s | Setup network on, the reason logged ("Wrong password", "Network not found", "No IP address from the router", …). The saved network is tried again every 120 s; not while a device is on the setup network, because a scan takes the radio off its channel. |
+
+**Setup network** (decision D2): SSID `ap.ssid` (`AmigaRetroDrive`), WPA2-PSK `ap.pass` (`amigaretrodrive`), channel `ap.channel` (6; it follows the home network's channel while both are up), at most 4 devices. Address 1.2.3.4/24, gateway 1.2.3.4, DHCP leases 1.2.3.10–1.2.3.60, DNS 1.2.3.4, DHCP option 114 (captive-portal URI) `http://1.2.3.4/`. 1.2.3.4 is a public address, harmless on an isolated network with no uplink.
+
+**Captive DNS** (`main/net_dns.*`, packet builder `lib/WebUtil` `DnsReply.h`): while the setup network is up, a UDP server bound to 1.2.3.4:53 answers every A query with 1.2.3.4 (TTL 60). AAAA and other types get NOERROR with no answers; malformed packets are dropped. Only the first question of a query is answered.
+
+**Station.** WPA2 or better when a password is set (an open network with the same name isn't joined), WPA3 and 802.11r (FT-PSK, common on mesh systems) supported, the strongest access point chosen. DHCP host name and mDNS name `wifi.host`. Power save is off (USB-powered; a responsive web page). The driver's own log is limited to warnings; the `wifi:` lines report every state change. **Passwords are never logged** (console echo masked: §8).
+
+**mDNS** (`espressif/mdns`): `<wifi.host>.local`, service `_http._tcp` port 80 with TXT `path=/`, from the first connection; stopped in setup mode.
+
+**Time.** SNTP (`pool.ntp.org`) from the first connection. `time.zone` (an IANA name, mapped to a POSIX rule) is applied with `setenv("TZ")`/`tzset()` at boot and on change. The clock counts as valid from year 2026. `net::setTimeFromClient()` sets it from a browser's clock only while it isn't valid (decision D14).
+
+**IPv4 only:** `CONFIG_LWIP_IPV6=n`; the drive has no IPv6 address (`ping -6 amigadrive.local` fails).
+
+**Allowlist** (`lib/IpAllowlist`, setting `net.allow`): ranges `a.b.c.d/n` (or one address); host bits are cleared on entry (`192.168.1.7/24` → `192.168.1.0/24`). Default: the RFC 1918 ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`. The setup network `1.2.3.0/24` and loopback are always allowed and aren't in the editable list, so an empty list means "only devices on the setup network". `wouldLockOut()` tells the UI when a change would shut out the browser making it. The web server enforces it.
+
+**Console:** `wifi` (status), `wifi scan` (blocks about 2 s; networks de-duplicated by name, strongest first), `wifi scantest <s>` (scans back to back in a task of its own and prints a summary: the Wi-Fi load for USB test L1-W), `wifi join <ssid> [password]` (a name with spaces in "quotes"; the password is the rest of the line), `wifi forget`, `wifi ap on|off`, `net allow`, `net allow add|remove <range>`, `net allow reset` (the last resort if the web page is locked out), `ip`. `status` ends with the Wi-Fi line and the clock.

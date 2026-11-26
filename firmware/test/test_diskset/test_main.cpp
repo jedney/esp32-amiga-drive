@@ -292,6 +292,34 @@ void test_button_long_press_fires_once_and_no_short() {
   TEST_ASSERT_TRUE(ev[0] == Button::Event::Long);
 }
 
+void test_button_very_long_press_after_long() {
+  Button b;
+  auto ev = run(b, {{100, true}, {12000, false}}, 13000);
+  TEST_ASSERT_EQUAL_UINT32(2, ev.size());
+  TEST_ASSERT_TRUE(ev[0] == Button::Event::Long);
+  TEST_ASSERT_TRUE(ev[1] == Button::Event::VeryLong);
+}
+
+void test_button_very_long_timing_and_repeat() {
+  Button b(50, 1500, 10000);
+  // Released at 9.9 s: Long only.
+  auto ev = run(b, {{100, true}, {10000, false}}, 11000);
+  TEST_ASSERT_EQUAL_UINT32(1, ev.size());
+  TEST_ASSERT_TRUE(ev[0] == Button::Event::Long);
+  // The next hold fires both again; VeryLong comes 10 s after the debounced press.
+  bool sawLong = false, sawVeryLong = false;
+  for (uint32_t t = 11000; t <= 23000; t++) {
+    Button::Event e = b.update(t >= 11100, t);
+    if (e == Button::Event::Long) sawLong = true;
+    if (e == Button::Event::VeryLong) {
+      TEST_ASSERT_EQUAL_UINT32(11150 + 10000, t);
+      sawVeryLong = true;
+    }
+  }
+  TEST_ASSERT_TRUE(sawLong);
+  TEST_ASSERT_TRUE(sawVeryLong);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_parse_example);
@@ -311,5 +339,7 @@ int main(int, char **) {
   RUN_TEST(test_button_short_press_with_bounce);
   RUN_TEST(test_button_glitch_ignored);
   RUN_TEST(test_button_long_press_fires_once_and_no_short);
+  RUN_TEST(test_button_very_long_press_after_long);
+  RUN_TEST(test_button_very_long_timing_and_repeat);
   return UNITY_END();
 }

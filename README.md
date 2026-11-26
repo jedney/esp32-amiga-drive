@@ -39,6 +39,15 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 **BOOT button (GPIO0):**
 - Press: eject the disk, wait 1.5 s with the drive empty so the Amiga notices, then insert the next disk of the set. It wraps from the last disk back to the first.
 - Hold for 1.5 s: remove the disk.
+- Hold for 10 s: turn on the setup network (below). Your saved Wi-Fi is kept and used again after a restart.
+- Holding BOOT while the board resets starts the chip's own bootloader instead (for flashing).
+
+**Wi-Fi** (IPv4 only). The web admin page is coming; these are the network basics it will use.
+- **First setup:** until the drive has joined your network, it runs its own setup network: **`AmigaRetroDrive`**, password **`amigaretrodrive`**. Join it with a phone or PC and the admin page is at **<http://1.2.3.4>**. Phones may say "no internet": that's expected.
+- **Join your network** from the console: `wifi join MyNetwork mypassword` (put a name with spaces in "quotes"). The password is never shown or logged. The drive is then at **<http://amigadrive.local>**, sets its clock from the internet, and turns the setup network off (60 s later, so a page open on it can show the new address).
+- If your network can't be reached (wrong password, router off), the setup network comes back within 30 s, and the drive tries your network again every 2 minutes.
+- `wifi` shows the state, `wifi scan` lists networks, `wifi forget` clears the saved network, `ip` shows the addresses.
+- **Who may open the admin page:** devices on your home network (the private ranges 10.x, 172.16–31.x, 192.168.x) and on the setup network. `net allow` shows the list; `net allow add <range>`, `net allow remove <range>`; `net allow reset` restores the defaults if you lock yourself out.
 
 **Status LED (WS2812 on GPIO48):**
 
@@ -50,7 +59,7 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 | Red (dim) | Changes not yet saved to flash: don't unplug |
 | Off | No disk |
 
-**Console** (UART port, 115200 baud). Type `help` for the full list.
+**Console** (UART port, 115200 baud). Type `help` for the full list, generated from the commands the firmware has.
 
 | Command | What it does |
 |---|---|
@@ -58,10 +67,14 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 | `next` / `remove` | Same as pressing / holding BOOT |
 | `status` | Firmware version, set, disk k/N, cylinder, head, motor, disk change, write protect, unsaved sectors |
 | `disks` / `adf` | List the sets / show the inserted disk's volume name and root directory |
-| `opt trace on\|off\|all` | Print each drive operation (`[evt]` lines) |
-| `opt gap <ms>`, `opt wp on\|off`, `opt jitter on\|off` | Eject gap, force write protection, add read jitter |
+| `get [key\|group]`, `set <key> <value>`, `reset <key>` | Show and change settings (eject gap, sound, ...). Most are saved and kept after a restart; `get` marks the ones that last only until the next restart. |
+| `opt trace on\|off\|all` | Print each drive operation (`[evt]` lines); short for `set log.trace ...` |
+| `opt gap <ms>`, `opt wp on\|off`, `opt jitter on\|off` | Eject gap, force write protection, add read jitter (short for `set drive.gapMs`, `drive.forceWp`, `drive.jitter`) |
+| `log [n]` | The last n lines the drive printed, including `[evt]` lines and ESP-IDF messages |
 | `stats`, `sync` | Drive counters / save written sectors to flash now |
 | `newdisk <path>`, `seed [force]` | Create an empty image file / restore the writable TEST_A and TEST_B |
+| `wifi`, `wifi scan`, `wifi join <ssid> [password]`, `wifi forget`, `wifi ap on\|off` | Wi-Fi status and setup (above) |
+| `net allow …`, `ip` | Who may open the admin page; the drive's addresses |
 
 **Adding disks:**
 - Put `.adf` files in `data/images/`, list them in `data/disks.txt`, and run `spiffs-flash`. `tools/make_test_media.py` regenerates `data/disks.txt`, so add new sets to its `DISKS_TXT` list too.
@@ -73,19 +86,19 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 | `firmware/` | The ESP-IDF project. Run `idf.py`, `pio` and the tools from here. |
 | `firmware/version.txt` | Firmware version (read by ESP-IDF; shown by the banner and `status`) |
 | `firmware/CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv`, `dependencies.lock` | N16R8 flash/PSRAM, two 3 MB app slots (OTA) + 9.9 MB LittleFS, the `spiffs-flash` image target, pinned component versions |
-| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (disk sets, images, PSRAM write-back cache), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound hook), `main.cpp` (console). `idf_component.yml` pins the dependencies. |
-| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `EventLog`, `BuiltinMedia` |
+| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (disk sets, images, PSRAM write-back cache), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
+| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply) |
 | `firmware/include/builtin_media.h` | Test disks TEST_A–D compiled into the firmware (generated) |
 | `firmware/data/` | What `spiffs-flash` puts on the drive: `disks.txt`, `images/` |
 | `firmware/diskimages/` | Optional ADFs linked into the firmware as `embedded:<name>` |
 | `firmware/testdisks/` | Reference copies of TEST_A–D |
 | `firmware/platformio.ini`, `firmware/test/` | Host unit tests only: `pio test -e native` |
 | `firmware/tools/make_test_media.py` | Regenerates the test disks, `builtin_media.h` and `data/disks.txt` |
-| `firmware/tools/latency_probe.py` | Measures how fast the drive answers Greaseweazle commands over USB (test L1) |
+| `firmware/tools/latency_probe.py` | Measures how fast the drive answers Greaseweazle commands over USB, and checks every stream (tests L1, L2; `--dump` saves corrupt streams) |
 | `hardware/case/`, `hardware/floppy/` | A1011 reference model at 1:1, and the printed floppy disk parts (STL, via Git LFS) |
 | `docs/` | Design, protocol findings, test plan |
 ## Notes
-- **Versions:** plain ESP-IDF 6.1.0 (no Arduino), with the `joltwallet/littlefs` and `espressif/led_strip` registry components.
+- **Versions:** plain ESP-IDF 6.1.0 (no Arduino), with the `joltwallet/littlefs`, `espressif/led_strip`, `bblanchon/arduinojson` (ArduinoJson 7: header-only, MIT, no Arduino dependency) and `espressif/mdns` registry components.
 - **USB stack:** a port of the Greaseweazle firmware's own USB stack (`firmware/lib/GwUsb`, `firmware/main/usb_dwc2.*`), not TinyUSB. It enumerates exactly like a real Greaseweazle, and one task owns the controller. The ESP32-S3's USB FIFO RAM is 200 words, not the 256 often assumed; see protocol doc §6.1.
 - **USB identity:** the drive uses Greaseweazle's own VID:PID and the product string `Greaseweazle`, so FloppyBridge's auto-detect finds it with no configuration. Revisit this before any distribution (protocol doc §6).
 - **Writes:** inserted images are held in PSRAM. Changes are saved to flash 1.5 s after the Amiga stops writing (a save takes 2–8 s), because writing to flash directly is too slow for FloppyBridge's 2.2 s timeout. A power cut while the LED is dim red loses those changes; the image file itself is never left half-written.

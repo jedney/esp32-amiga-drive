@@ -47,10 +47,14 @@ endif()
 
 idf_component_register(
     SRCS "main.cpp" "media.cpp" "button.cpp" "gw_device.cpp" "drive_log.cpp" "sound.cpp" "status_led.cpp" "pins.cpp"
-         "usb_dwc2.cpp" "uart_console.cpp"
+         "usb_dwc2.cpp" "uart_console.cpp" "hwtest.cpp" "console.cpp" "drive_cmds.cpp" "logtee.cpp" "settings_nvs.cpp"
+         "net.cpp" "net_dns.cpp"
     INCLUDE_DIRS "." "../include"
-    REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia joltwallet__littlefs espressif__led_strip
+    REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia Settings LogRing IpAllowlist WebUtil
+             joltwallet__littlefs espressif__led_strip nvs_flash log
              esp_app_format esp_hw_support esp_timer esp_driver_uart esp_driver_gpio esp_rom
+             esp_driver_spi esp_driver_sdspi esp_driver_i2s fatfs sdmmc
+             esp_wifi esp_netif esp_event lwip espressif__mdns
     EMBED_FILES ${EMBED_FILES_LIST})
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_include_directories(${COMPONENT_LIB} PRIVATE ${EMBED_DIR})

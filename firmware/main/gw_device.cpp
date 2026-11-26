@@ -14,6 +14,8 @@
 
 #include "GwUsb.h"
 #include "app.h"
+#include "console.h"
+#include "settings_nvs.h"
 #include "drive_log.h"
 #include "media.h"
 #include "usb_dwc2.h"
@@ -141,6 +143,31 @@ uint8_t *psram(size_t n) {
 
 }  // namespace
 
+namespace {
+bool cmdUsb(const console::Args &, console::Out &out) {
+  printUsb(out);
+  return true;
+}
+
+void registerSettingsAndCommands() {
+  settings::Registry &r = settings::registry();
+  settings::Def d;
+  d.key = "drive.jitter";
+  d.label = "Read jitter";
+  d.tip = "Move each recorded transition by up to 42 ns when the emulator reads, like a real drive. "
+          "A test aid; only until the next restart.";
+  d.type = settings::Type::Bool;
+  d.def = "off";
+  d.session = true;
+  d.advanced = true;
+  d.order = 4;
+  r.add(d);
+  r.onChange("drive.jitter", [](const settings::Def &, const std::string &v) { setJitter(v == "on"); }, true);
+  console::add({"usb", "", "USB link, protocol and controller state",
+                "Technical details of the USB connection to the computer.", "diagnostics", 0, cmdUsb});
+}
+}  // namespace
+
 bool begin() {
   gw::Buffers b{psram(TRACK_BITS), TRACK_BITS, psram(SECTORS), SECTORS,
                 psram(FLUX_IN),    FLUX_IN,    psram(PLL_BITS), PLL_BITS};
@@ -177,6 +204,7 @@ bool begin() {
   }
   CONSOLE.printf("Greaseweazle-compatible device on native USB: %04X:%04X serial %s, %lu Hz\n",
                  identity.vid, identity.pid, serial, (unsigned long)gw::SAMPLE_FREQ);
+  registerSettingsAndCommands();
   return true;
 }
 
@@ -192,7 +220,7 @@ bool emulatorConnected() {
   return usbMounted() && hostDtr() && dev && dev->status().idleMs < EMULATOR_IDLE_MS;
 }
 
-void printUsb() {
+void printUsb(console::Out &out) {
   if (!link) return;
   const gw::Device::Status g = dev->status();
   snapReady = false;
@@ -200,10 +228,10 @@ void printUsb() {
   for (int i = 0; i < 200 && !snapReady; i++) delay(1);
   const char *hwState = snapReady ? snap : "(no answer from the USB task within 200 ms)";
   const uint8_t *st = core->lastStalledRequest();
-  CONSOLE.printf("control requests stalled: %lu (last setup: %02x %02x %02x%02x %02x%02x %02x%02x)\n",
+  out.printf("control requests stalled: %lu (last setup: %02x %02x %02x%02x %02x%02x %02x%02x)\n",
                  (unsigned long)core->stalledRequests(), st[0], st[1], st[3], st[2], st[5], st[4],
                  st[7], st[6]);
-  CONSOLE.printf("link: %s  baud %lu  queued for the host %u bytes\n"
+  out.printf("link: %s  baud %lu  queued for the host %u bytes\n"
                  "protocol: %s  stream bytes %lu  output buffer %lu bytes\n"
                  "controller: %s\n",
                  link->configured() ? "configured" : "not configured",
