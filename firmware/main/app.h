@@ -40,6 +40,20 @@ struct StringOut : Out {
   std::string text;
   void write(const char *s, size_t n) override { text.append(s, n); }
 };
+// The same, up to `cap` bytes (the web console); the rest is dropped and `truncated` set.
+struct CappedOut : Out {
+  std::string text;
+  size_t cap;
+  bool truncated = false;
+  explicit CappedOut(size_t capBytes) : cap(capBytes) {}
+  void write(const char *s, size_t n) override {
+    if (text.size() + n > cap) {
+      n = text.size() < cap ? cap - text.size() : 0;
+      truncated = true;
+    }
+    text.append(s, n);
+  }
+};
 }  // namespace console
 
 // The console on the UART/COM port (UART0, 115200 baud). The native USB port belongs to the

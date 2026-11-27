@@ -16,6 +16,18 @@ SemaphoreHandle_t mtx;
 evlog::Queue<128> queue;
 evlog::Stats counters;
 volatile Trace traceLevel = Trace::Off;
+uint32_t lastRead[MAP_TRACKS], lastWrite[MAP_TRACKS];  // millis() | 1, 0 = never (under mtx)
+constexpr int MAX_LISTENERS = 4;
+Listener listeners[MAX_LISTENERS];
+int nListeners = 0;
+
+void noteTrack(const evlog::Event &e) {
+  using T = evlog::Type;
+  if (e.type != T::ReadFlux && e.type != T::WriteFlux) return;
+  const int t = e.a * 2 + e.b;
+  if (e.a < 0 || e.b < 0 || e.b > 1 || t >= MAP_TRACKS) return;
+  (e.type == T::ReadFlux ? lastRead : lastWrite)[t] = millis() | 1;
+}
 
 // "on" hides the host's idle disk-change polling: select/deselect pairs and NoClickSteps that
 // cleared nothing. "all" prints everything. The counters always see every event.
@@ -74,7 +86,26 @@ void post(evlog::Type type, int32_t a, int32_t b, int32_t c, uint32_t d, uint32_
   if (!mtx) return;
   Lock l;
   counters.apply(ev);
+  noteTrack(ev);
   queue.push(ev);  // counted as dropped if the console can't keep up
+}
+
+void trackAges(uint8_t read[MAP_TRACKS], uint8_t write[MAP_TRACKS], uint8_t cap) {
+  const uint32_t now = millis();
+  auto age = [&](uint32_t t) -> uint8_t {
+    if (!t) return cap;
+    const uint32_t s = (now - t) / 1000;
+    return s >= cap ? cap : (uint8_t)s;
+  };
+  Lock l;
+  for (int i = 0; i < MAP_TRACKS; i++) {
+    read[i] = age(lastRead[i]);
+    write[i] = age(lastWrite[i]);
+  }
+}
+
+void addListener(Listener fn) {
+  if (fn && nListeners < MAX_LISTENERS) listeners[nListeners++] = fn;
 }
 
 void service() {
@@ -91,6 +122,7 @@ void service() {
       }
     }
     if (dropped && traceLevel != Trace::Off) CONSOLE.printf("[evt] (%lu events not printed: log queue full)\n", (unsigned long)dropped);
+    for (int k = 0; k < nListeners; k++) listeners[k](ev);
     if (!shown(ev)) continue;
     char line[160];
     evlog::format(ev, line, sizeof line);

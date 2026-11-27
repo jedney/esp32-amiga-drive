@@ -11,5 +11,7 @@ namespace statusled {
 
 void begin();
 void service();
+// What it shows now: "off", "blue", "green", "red" or "saving" (red 1%: not yet saved).
+const char *colourName();
 
 }  // namespace statusled

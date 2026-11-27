@@ -1,0 +1,304 @@
+{
+ "commands": [
+  {
+   "name": "help",
+   "usage": "",
+   "help": "this list (also ?)",
+   "tip": "List every console command.",
+   "group": "system",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "get",
+   "usage": "[key|group]",
+   "help": "show settings: all, one group, or one in full",
+   "tip": "Show the drive's settings and their values.",
+   "group": "settings",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "set",
+   "usage": "<key> <value>",
+   "help": "change a setting (saved unless marked 'until restart')",
+   "tip": "Change a setting. Most are saved and kept after a restart.",
+   "group": "settings",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "reset",
+   "usage": "<key>",
+   "help": "put a setting back to its default",
+   "tip": "Put one setting back to its default value.",
+   "group": "settings",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "log",
+   "usage": "[n]",
+   "help": "the last n lines (default 20) of the log: console, [evt] and system lines",
+   "tip": "Recent messages from the drive.",
+   "group": "system",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "stats",
+   "usage": "",
+   "help": "event-log counters: steps, direction changes, motor run time, ...",
+   "tip": "Counters of everything the drive has done since it started.",
+   "group": "drive",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "insert",
+   "usage": "<set> [disk]",
+   "help": "eject any disk, insert disk 1 (or the disk given) of the set",
+   "tip": "Put a collection's first disk (or the disk you name) in the drive.",
+   "group": "drive",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "next",
+   "usage": "",
+   "help": "same as pressing BOOT: next disk of the set, after the eject gap",
+   "tip": "Change to the next disk of the collection, like pressing the button.",
+   "group": "drive",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "remove",
+   "usage": "",
+   "help": "eject; the drive stays empty (same as holding BOOT 1.5 s)",
+   "tip": "Eject the disk and leave the drive empty.",
+   "group": "drive",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "status",
+   "usage": "",
+   "help": "set, disk k/N, cylinder, head, motor, selected unit, disk change, write protect, ...",
+   "tip": "What the drive is doing right now.",
+   "group": "drive",
+   "flags": {
+    "web": true,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "disks",
+   "usage": "",
+   "help": "list the disk sets",
+   "tip": "List the collections the drive knows.",
+   "group": "drive",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "reload",
+   "usage": "",
+   "help": "re-read /disks.txt",
+   "tip": "Read the list of collections again.",
+   "group": "drive",
+   "flags": {
+    "web": true,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "adf",
+   "usage": "",
+   "help": "volume name, free space and root directory of the inserted disk",
+   "tip": "Show the name, free space and files of the disk in the drive.",
+   "group": "drive",
+   "flags": {
+    "web": true,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "opt",
+   "usage": "gap|wp|trace|jitter <value>",
+   "help": "short forms of set drive.gapMs, drive.forceWp, log.trace, drive.jitter",
+   "tip": "Change a drive option.",
+   "group": "drive",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "ls",
+   "usage": "[dir]",
+   "help": "list files in storage",
+   "tip": "List the files stored on the drive.",
+   "group": "storage",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "newdisk",
+   "usage": "<path>",
+   "help": "create an empty 880 KB image file (e.g. to 'gw write' an ADF onto)",
+   "tip": "Create an empty disk image file.",
+   "group": "storage",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "sync",
+   "usage": "",
+   "help": "save written sectors to the image file now (normally 1.5 s after the last write)",
+   "tip": "Save the Amiga's changes to storage now.",
+   "group": "storage",
+   "flags": {
+    "web": true,
+    "danger": false,
+    "slow": true
+   }
+  },
+  {
+   "name": "seed",
+   "usage": "[force]",
+   "help": "create (or restore) /images/test_a.adf and test_b.adf",
+   "tip": "Create the two writable test disks, or put them back as new.",
+   "group": "storage",
+   "flags": {
+    "web": true,
+    "danger": true,
+    "slow": true
+   }
+  },
+  {
+   "name": "bench",
+   "usage": "file <path>",
+   "help": "read speed of a file in storage",
+   "tip": "Measure how fast a stored file can be read.",
+   "group": "diagnostics",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": true
+   }
+  },
+  {
+   "name": "usb",
+   "usage": "[pace <0..2000|legacy> | batch <1..6> | packet <63|64>]",
+   "help": "USB state and saved packet size",
+   "tip": "Packet size is kept after a restart; pacing and batch tests are temporary. Close the emulator before changing packet size.",
+   "group": "diagnostics",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "hw",
+   "usage": "sd|sdbench [kHz [force]]|rfid [s]|beep",
+   "help": "bring-up tests (temporary): SD card, SD timing (default 20000 kHz), RFID reader (two cards), amplifier",
+   "tip": "Hardware bring-up tests.",
+   "group": "diagnostics",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": true
+   }
+  },
+  {
+   "name": "wifi",
+   "usage": "[scan | scantest <s> | join <ssid> [pass] | forget | ap on|off]",
+   "help": "Wi-Fi status; scan; join a network (\"quote\" names with spaces); forget it; force the setup network",
+   "tip": "Wi-Fi status, and joining or leaving your Wi-Fi network.",
+   "group": "network",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "net",
+   "usage": "allow [add <range> | remove <range> | reset]",
+   "help": "who may open the admin page: list, add or remove a range (192.168.1.0/24), restore the defaults",
+   "tip": "Which computers and phones can open the admin page.",
+   "group": "network",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "ip",
+   "usage": "",
+   "help": "the drive's IPv4 addresses",
+   "tip": "The drive's network addresses.",
+   "group": "network",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  },
+  {
+   "name": "web",
+   "usage": "",
+   "help": "the admin web server: requests, refusals, workers, WebSocket clients",
+   "tip": "The state of the drive's web page server.",
+   "group": "network",
+   "flags": {
+    "web": false,
+    "danger": false,
+    "slow": false
+   }
+  }
+ ]
+}

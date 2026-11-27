@@ -1,0 +1,551 @@
+#!/usr/bin/env python3
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W17).
+
+    py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
+    .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
+    .venv\\Scripts\\python tools/webtest.py --host 10.0.0.221 --loop 120     # W1-W7 again and again
+
+Each check prints PASS or FAIL with the reason; the exit code is the number of failures.
+W8 changes the allowlist through the UART console (--uart; DTR/RTS held low so the board doesn't
+reset) and always restores it. --loop repeats W1-W7 for that many seconds (web load for the USB
+latency test, TEST_PLAN L1-Web) and prints a summary.
+"""
+import argparse
+import json
+import socket
+import sys
+import time
+import traceback
+
+import requests
+import websocket
+
+TIMEOUT = 10
+
+
+class Fail(Exception):
+    pass
+
+
+def check(cond, why):
+    if not cond:
+        raise Fail(why)
+
+
+class T:
+    def __init__(self, host, uart):
+        self.host = host
+        self.base = f"http://{host}"
+        self.uart = uart
+        self.s = requests.Session()
+
+    # ------------------------------------------------------------ helpers
+    def get(self, path, **kw):
+        return self.s.get(self.base + path, timeout=TIMEOUT, **kw)
+
+    def send(self, method, path, body=None, headers=None, ard=True):
+        h = {"Content-Type": "application/json"}
+        if ard:
+            h["X-ARD"] = "1"
+        h.update(headers or {})
+        data = body if isinstance(body, (str, bytes)) or body is None else json.dumps(body)
+        return self.s.request(method, self.base + path, data=data, headers=h, timeout=60)
+
+    def ws(self, timeout=5):
+        return websocket.create_connection(f"ws://{self.host}/ws", timeout=timeout)
+
+    def setting(self, key):
+        for s in self.get("/api/settings").json()["settings"]:
+            if s["key"] == key:
+                return s
+        raise Fail(f"no setting {key}")
+
+    @staticmethod
+    def error_shape(r, status, code=None):
+        check(r.status_code == status, f"expected {status}, got {r.status_code}: {r.text[:200]}")
+        check(r.headers.get("Content-Type", "").startswith("application/json"), "error isn't JSON")
+        j = r.json()
+        check("error" in j and "message" in j, f"error without error/message: {j}")
+        if code:
+            check(j["error"] == code, f"error code {j['error']!r}, expected {code!r}")
+        return j
+
+    # ------------------------------------------------------------ checks
+    def W1(self):
+        """GET /api/info"""
+        r = self.get("/api/info")
+        check(r.status_code == 200, f"status {r.status_code}")
+        j = r.json()
+        for k in ("name", "fw", "idf", "chip", "mac", "serial", "uptimeS", "timeValid", "buildDate", "partitions"):
+            check(k in j, f"missing {k}")
+        check(j["name"] == "Retro Amiga Drive", "wrong name")
+        check(j["serial"].startswith("GW"), "serial isn't GW + MAC")
+        return f"firmware {j['fw']}, up {j['uptimeS']} s, partition {j['partitions']['running']}"
+
+    def W2(self):
+        """index.html: gzip, ETag, 304; a client-side route gets index.html"""
+        r = self.get("/", headers={"Accept-Encoding": "gzip"})
+        check(r.status_code == 200, f"status {r.status_code}")
+        check(r.headers.get("Content-Encoding") == "gzip", "not gzip")
+        etag = r.headers.get("ETag", "")
+        check(etag.startswith('"') and len(etag) == 18, f"ETag {etag!r}")
+        check(r.headers.get("Cache-Control") == "no-store", "index.html should be no-store")
+        check(b"Retro Amiga Drive" in r.content, "not the page")
+        r2 = self.get("/", headers={"If-None-Match": etag})
+        check(r2.status_code == 304, f"If-None-Match gave {r2.status_code}")
+        r3 = self.get("/drive/df0")
+        check(r3.status_code == 200 and r3.headers.get("ETag") == etag, "a client route didn't get index.html")
+        return f"ETag {etag}, 304 on revalidation"
+
+    def W3(self):
+        """guards: X-ARD, Origin, Host, Content-Type, preflight"""
+        r = self.send("POST", "/api/time", {"epochMs": 0}, ard=False)
+        self.error_shape(r, 403, "forbidden")
+        r = self.send("POST", "/api/time", {"epochMs": 0}, headers={"Origin": "http://evil.example"})
+        self.error_shape(r, 403, "forbidden")
+        r = self.send("POST", "/api/time", {"epochMs": 0}, headers={"Origin": "null"})
+        self.error_shape(r, 403, "forbidden")
+        r = self.send("POST", "/api/time", {"epochMs": 0}, headers={"Origin": f"http://{self.host}"})
+        check(r.status_code == 200, f"own Origin refused: {r.status_code} {r.text[:120]}")
+        r = self.send("POST", "/api/time", "epochMs=0", headers={"Content-Type": "application/x-www-form-urlencoded"})
+        self.error_shape(r, 415)
+        r = self.s.options(self.base + "/api/time", headers={"Origin": "http://evil.example",
+                           "Access-Control-Request-Method": "POST"}, timeout=TIMEOUT)
+        check(r.status_code == 403 and "Access-Control-Allow-Origin" not in r.headers, "preflight not refused")
+        info = self.get("/api/net").json()
+        on_ap = self.host == "1.2.3.4"
+        r = self.get("/api/info", headers={"Host": "evil.example"}, allow_redirects=False)
+        if on_ap:
+            check(r.status_code == 302 and r.headers.get("Location") == "http://1.2.3.4/", f"AP: {r.status_code}")
+        else:
+            self.error_shape(r, 421, "wrong_host")
+        return f"X-ARD, Origin, Content-Type, preflight refused; wrong Host {r.status_code} ({info['state']})"
+
+    def W4(self):
+        """settings PATCH: plain error, all-or-nothing, a valid change, restore"""
+        before = self.setting("drive.gapMs")["value"]
+        r = self.send("PATCH", "/api/settings", {"drive.gapMs": 50})
+        j = self.error_shape(r, 400, "invalid")
+        check("drive.gapMs" in j.get("detail", {}), "no detail for the key")
+        msg = j["detail"]["drive.gapMs"]
+        check("between" in msg, f"message {msg!r}")
+        new = 2000 if before != 2000 else 2500
+        r = self.send("PATCH", "/api/settings", {"drive.gapMs": new, "log.trace": "loud"})
+        self.error_shape(r, 400, "invalid")
+        check(self.setting("drive.gapMs")["value"] == before, "a refused PATCH changed something")
+        r = self.send("PATCH", "/api/settings", {"no.such": 1})
+        self.error_shape(r, 400, "invalid")
+        try:
+            r = self.send("PATCH", "/api/settings", {"drive.gapMs": new})
+            check(r.status_code == 200, f"valid PATCH: {r.status_code} {r.text[:120]}")
+            check(r.json()["changed"] == ["drive.gapMs"], f"changed {r.json()}")
+            check(self.setting("drive.gapMs")["value"] == new, "value not changed")
+            secret = self.setting("wifi.pass")
+            check(secret["value"] in ({"set": True}, {"set": False}), f"secret shown: {secret['value']}")
+        finally:
+            self.send("PATCH", "/api/settings", {"drive.gapMs": before})
+        check(self.setting("drive.gapMs")["value"] == before, "not restored")
+        return f"'{msg}'; {before} -> {new} -> {before}"
+
+    def W5(self):
+        """POST /api/console status"""
+        r = self.send("POST", "/api/console", {"line": "status"})
+        check(r.status_code == 200, f"status {r.status_code}")
+        j = r.json()
+        check(j["ok"] and "firmware" in j["text"], f"reply {j}")
+        r = self.send("POST", "/api/console", {"line": "nosuchcommand"})
+        check(r.status_code == 200 and not r.json()["ok"], "an unknown command reported ok")
+        return j["text"].splitlines()[0]
+
+    def W6(self):
+        """WebSocket: hello, state within 1 s, log lines within 2 s of a command"""
+        w = self.ws()
+        try:
+            t0 = time.time()
+            hello = json.loads(w.recv())
+            check(hello.get("t") == "hello" and "fw" in hello, f"first message {hello}")
+            w.send(json.dumps({"t": "sub", "topics": ["state", "log"]}))
+            got_state = None
+            while time.time() - t0 < 1.5:
+                m = json.loads(w.recv())
+                if m["t"] == "state":
+                    got_state = m
+                    break
+            check(got_state and "drive" in got_state["d"], "no state with drive within 1 s")
+            t_state = time.time() - t0
+            w.send(json.dumps({"t": "cmd", "id": 7, "line": "ip"}))
+            t1 = time.time()
+            got_log = got_out = False
+            while time.time() - t1 < 2 and not (got_log and got_out):
+                m = json.loads(w.recv())
+                if m["t"] == "log" and any(l["src"] == "web" and l["text"] == "> ip" for l in m["lines"]):
+                    got_log = True
+                if m["t"] == "cmdout" and m["id"] == 7:
+                    got_out = m["ok"] and "IPv4" in m["text"]
+            check(got_out, "no cmdout for the command")
+            check(got_log, "the command's log line didn't arrive within 2 s")
+            w.send(json.dumps({"t": "ping"}))
+            while True:
+                m = json.loads(w.recv())
+                if m["t"] == "pong":
+                    break
+            return f"state after {t_state * 1000:.0f} ms, log line and cmdout after {(time.time() - t1) * 1000:.0f} ms"
+        finally:
+            w.close()
+
+    def W7(self):
+        """GET /api/log: the since cursor and the gap flag"""
+        j = self.get("/api/log?since=0&max=2048").json()
+        check(j["lines"], "no lines")
+        seqs = [l["seq"] for l in j["lines"]]
+        check(seqs == sorted(seqs) and j["last"] == seqs[-1], "cursor doesn't match the lines")
+        cursor = j["newest"]  # from now on (with log.trace all the ring turns over quickly)
+        self.send("POST", "/api/console", {"line": "help"})  # logs "> help" (src web)
+        lines, gap = [], False
+        for _ in range(20):  # page through to the newest line
+            j2 = self.get(f"/api/log?since={cursor}").json()
+            check(all(l["seq"] > cursor for l in j2["lines"]), "lines at or before the cursor")
+            lines += j2["lines"]
+            gap |= j2["gap"]
+            cursor = j2["last"]
+            if j2["last"] >= j2["newest"] or any(l["src"] == "web" for l in j2["lines"]):
+                break
+        check(any(l["src"] == "web" for l in lines), "the console line isn't in the log")
+        check(not gap, "gap without dropped lines")
+        j3 = self.get(f"/api/log?since={j2['last']}").json()
+        check(j3["last"] >= j2["last"], "cursor went back")
+        j4 = self.get(f"/api/log?since={j2['newest'] + 100000}&max=512").json()
+        check(j4["gap"] and j4["lines"], "a cursor from before a restart didn't start again with gap")
+        return f"{len(j['lines'])} lines to seq {j['last']}, newest {j2['newest']}; gap on a stale cursor"
+
+    def W8(self):
+        """allowlist: a range without this PC closes the connection; net allow reset restores"""
+        if not self.uart:
+            raise Fail("needs --uart COMx")
+        import serial
+
+        before = self.setting("net.allow")["value"]
+        me = self.get("/api/net").json()["callerIp"]
+        u = serial.Serial()
+        u.port, u.baudrate, u.timeout, u.dtr, u.rts = self.uart, 115200, 0.2, False, False
+        u.open()
+
+        def uart(line, wait=0.8):
+            u.reset_input_buffer()
+            u.write((line + "\n").encode())
+            time.sleep(wait)
+            return u.read(4096).decode("utf-8", "replace")
+
+        try:
+            out = uart("set net.allow 192.0.2.0/24")
+            check("192.0.2.0/24" in out, f"UART set failed: {out!r}")
+            time.sleep(0.3)
+            refused = False
+            try:
+                s = requests.Session()  # a new connection
+                s.get(self.base + "/api/info", timeout=5)
+            except requests.exceptions.ConnectionError:
+                refused = True
+            check(refused, f"{me} still got a response")
+        finally:
+            uart("net allow reset")
+            time.sleep(0.3)
+            self.s = requests.Session()
+            if before != self.setting("net.allow")["value"]:
+                self.send("PATCH", "/api/settings", {"net.allow": before})
+            u.close()
+        r = self.get("/api/info")
+        check(r.status_code == 200, "no access after net allow reset")
+        return f"{me} refused (connection closed), allowed again after reset"
+
+    def W9(self):
+        """unknown /api path: JSON 404; wrong method: 405"""
+        self.error_shape(self.get("/api/x"), 404, "not_found")
+        self.error_shape(self.send("DELETE", "/api/info"), 405)
+        return "404 and 405 as JSON"
+
+    def W10(self):
+        """five WebSocket clients: the fifth is refused with 1013"""
+        # Pages already open elsewhere (a browser on the admin page) hold slots too: count them.
+        import re
+        text = self.send("POST", "/api/console", {"line": "web"}).json()["text"]
+        m = re.search(r"WebSocket clients (\d+) of 4", text)
+        others = int(m.group(1)) if m else 0
+        check(others < 4, f"{others} other WebSocket clients are connected: close the admin page and retry")
+        conns = []
+        try:
+            for _ in range(4 - others):
+                w = self.ws()
+                check(json.loads(w.recv())["t"] == "hello", "no hello")
+                conns.append(w)
+            w = self.ws()
+            conns.append(w)
+            op, frame = w.recv_data_frame(True)
+            check(op == websocket.ABNF.OPCODE_CLOSE, f"fifth got opcode {op}")
+            code = int.from_bytes(frame.data[:2], "big") if len(frame.data) >= 2 else None
+            check(code == 1013, f"close code {code}")
+            return (f"fifth closed with 1013 ({frame.data[2:].decode(errors='replace')})"
+                    + (f"; {others} already connected elsewhere" if others else ""))
+        finally:
+            for w in conns:
+                try:
+                    w.close()
+                except Exception:
+                    pass
+            time.sleep(0.5)
+
+
+    def W11(self):
+        """developer origin: WebSocket Origin rule, CORS only with web.devOrigin set"""
+        dev = "http://localhost:8080"
+        pre = {"Origin": dev, "Access-Control-Request-Method": "PATCH", "Access-Control-Request-Headers": "x-ard"}
+
+        def ws_with(origin):
+            try:
+                w = websocket.create_connection(f"ws://{self.host}/ws", timeout=5, origin=origin)
+            except websocket.WebSocketBadStatusException as e:
+                return e.status_code
+            ok = json.loads(w.recv())["t"] == "hello"
+            w.close()
+            return 101 if ok else 0
+
+        check(ws_with(f"http://{self.host}") == 101, "own origin refused")
+        check(ws_with("http://evil.example") == 403, "a foreign origin got a WebSocket")
+        check(ws_with(dev) == 403, "the dev origin got a WebSocket while web.devOrigin is empty")
+        r = self.s.options(self.base + "/api/settings", headers=pre, timeout=TIMEOUT)
+        check(r.status_code == 403, "preflight answered without web.devOrigin")
+        try:
+            check(self.send("PATCH", "/api/settings", {"web.devOrigin": dev}).status_code == 200, "can't set it")
+            r = self.s.options(self.base + "/api/settings", headers=pre, timeout=TIMEOUT)
+            check(r.status_code == 204 and r.headers.get("Access-Control-Allow-Origin") == dev, f"preflight {r.status_code}")
+            check("X-ARD" in r.headers.get("Access-Control-Allow-Headers", ""), "X-ARD not allowed")
+            r = self.send("POST", "/api/console", {"line": "ip"}, headers={"Origin": dev})
+            check(r.status_code == 200 and r.headers.get("Access-Control-Allow-Origin") == dev, "dev POST")
+            check(ws_with(dev) == 101, "the dev origin was refused a WebSocket")
+            check(ws_with("http://evil.example") == 403, "a foreign origin got a WebSocket")
+        finally:
+            self.send("PATCH", "/api/settings", {"web.devOrigin": None})
+        check(self.setting("web.devOrigin")["value"] == "", "not reset")
+        return "refused, then accepted with CORS headers while set, refused again after reset"
+
+
+    def W12(self):
+        """the web UI: index.html's files, app.js's modules and every page module in /api/ui are served (200, gzip)"""
+        import re
+        index = self.get("/").text
+        paths = set(re.findall(r'(?:href|src)="(/[^"?#]+)"', index))
+        app = self.get("/app.js").text
+        paths |= {"/" + m for m in re.findall(r"""(?:import|from)\s+'\./([^']+)'""", app)}
+        ui = self.get("/api/ui").json()
+        check(ui["pages"], "/api/ui lists no pages")
+        for p in ui["pages"]:
+            for k in ("id", "title", "tip", "icon", "module", "order"):
+                check(p.get(k) not in (None, ""), f"page {p.get('id')}: no {k}")
+            paths.add("/" + p["module"])
+        for path in sorted(paths):
+            r = self.get(path, headers={"Accept-Encoding": "gzip"})
+            check(r.status_code == 200, f"{path}: status {r.status_code}")
+            check(r.headers.get("Content-Encoding") == "gzip", f"{path}: not gzip")
+            check(r.headers.get("ETag"), f"{path}: no ETag")
+            if path.endswith(".js"):
+                check(r.headers.get("Content-Type", "").startswith("text/javascript"), f"{path}: type {r.headers.get('Content-Type')}")
+                check(b"<!doctype html>" not in r.content[:200].lower(), f"{path}: got index.html (missing file)")
+        drive = self.get("/api/state").json()["drive"]
+        check(isinstance(drive.get("volume"), str), "drive state has no volume name")
+        return f"{len(paths)} files, pages {', '.join(p['id'] for p in ui['pages'])}; DF0 volume {drive['volume']!r}"
+
+
+    # ------------------------------------------------------------ the drive (DF0)
+    def drive_state(self):
+        return self.get("/api/state").json()["drive"]
+
+    def insert(self, set_, disk=0):
+        r = self.send("POST", "/api/drive/insert", {"set": set_, "disk": disk})
+        check(r.status_code == 200, f"insert {set_} {disk}: {r.status_code} {r.text[:200]}")
+
+    def wait_drive(self, cond, timeout=8):
+        end = time.time() + timeout
+        while time.time() < end:
+            d = self.drive_state()
+            if cond(d):
+                return d
+            time.sleep(0.25)
+        raise Fail(f"drive state never matched: {d}")
+
+    def restore_drive(self):
+        first = self.get("/api/sets").json()["sets"][0]["name"]
+        self.insert(first)
+        self.wait_drive(lambda d: d["set"] == first and d["present"])
+
+    def W13(self):
+        """insert a set's chosen disk via the API: the WebSocket's drive state shows the gap, then the disk"""
+        sets = {s["name"]: s for s in self.get("/api/sets").json()["sets"]}
+        multi = next((n for n, s in sets.items() if len(s["disks"]) >= 3), None)
+        check(multi, "no set with 3 or more disks")
+        j = self.error_shape(self.send("POST", "/api/drive/insert", {"set": "nosuchset"}), 400, "invalid")
+        check("no collection called 'nosuchset'" in j["message"], f"message {j['message']!r}")
+        j = self.error_shape(self.send("POST", "/api/drive/insert", {"set": multi, "disk": 99}), 400, "invalid")
+        check("has" in j["message"], f"message {j['message']!r}")
+        self.restore_drive()
+        w = self.ws()
+        try:
+            hello = json.loads(w.recv())
+            check(hello["t"] == "hello", "no hello")
+            w.send(json.dumps({"t": "sub", "topics": ["state"]}))
+            t0 = time.time()
+            self.insert(multi, 3)
+            saw_gap = got = None
+            while time.time() - t0 < 8 and not got:
+                m = json.loads(w.recv())
+                d = m.get("d", {}).get("drive") if m["t"] == "state" else None
+                if not d:
+                    continue
+                if d["pending"] == 3 and not d["present"] and d["gapMs"] > 0:
+                    saw_gap = d["gapMs"]
+                if d["set"] == multi and d["disk"] == 3 and d["present"]:
+                    got = time.time() - t0
+            check(saw_gap, "never saw the eject gap counting down")
+            check(got, "disk 3 never arrived in the drive state")
+            return f"{multi} disk 3 in after {got:.1f} s (gap seen at {saw_gap} ms left); plain errors for a bad set and disk"
+        finally:
+            w.close()
+            self.restore_drive()
+
+    def W14(self):
+        """GET /api/drive/dir: gamea shows volume TEST_A and README"""
+        try:
+            self.insert("gamea")
+            self.wait_drive(lambda d: d["set"] == "gamea" and d["present"])
+            j = self.get("/api/drive/dir").json()
+            check(j["present"] and j["ok"], f"dir {j}")
+            check(j["volume"] == "TEST_A", f"volume {j['volume']!r}")
+            names = [e["name"] for e in j["entries"]]
+            check("README" in names, f"entries {names}")
+            check(j["bitmapValid"] and 0 < j["freeBlocks"] < j["totalBlocks"], f"free {j['freeBlocks']} of {j['totalBlocks']}")
+            self.send("POST", "/api/drive/eject")
+            self.wait_drive(lambda d: not d["present"] and not d["set"])
+            j = self.get("/api/drive/dir").json()
+            check(not j["present"] and "entries" not in j, f"empty drive dir {j}")
+            return f"TEST_A, {names}, {j and 'empty after eject'}"
+        finally:
+            self.restore_drive()
+
+    def W15(self):
+        """sync, stats, sets, next (409 without a collection)"""
+        j = self.send("POST", "/api/drive/sync").json()
+        check(j["saved"] is True, f"sync {j}")
+        st = self.get("/api/drive/stats").json()
+        for k in ("inserts", "ejects", "reads", "writes", "flushes", "motorRunS"):
+            check(isinstance(st.get(k), int), f"stats without {k}")
+        sets = self.get("/api/sets").json()
+        names = [s["name"] for s in sets["sets"]]
+        check("gamea" in names and sets["current"], f"sets {names}, current {sets['current']!r}")
+        try:
+            self.send("POST", "/api/drive/eject")
+            self.wait_drive(lambda d: not d["set"])
+            self.error_shape(self.send("POST", "/api/drive/next"), 409, "no_set")
+            self.restore_drive()
+            before = self.drive_state()
+            r = self.send("POST", "/api/drive/next")
+            check(r.status_code == 200, f"next {r.status_code}")
+            if before["count"] > 1:
+                self.wait_drive(lambda d: d["disk"] == before["disk"] % before["count"] + 1 and d["present"])
+        finally:
+            self.restore_drive()
+        return f"saved; {st['inserts']} inserts, {st['reads']} reads; {len(names)} sets; next 409 when empty"
+
+    def W16(self):
+        """toasts: a WebSocket subscribed to toast hears the insert and the eject"""
+        w = self.ws()
+        try:
+            json.loads(w.recv())
+            w.send(json.dumps({"t": "sub", "topics": ["toast"]}))
+            time.sleep(0.3)
+            self.insert("gamea")
+            self.wait_drive(lambda d: d["set"] == "gamea" and d["present"])
+            self.send("POST", "/api/drive/eject")
+            got, t0 = [], time.time()
+            while time.time() - t0 < 5 and len(got) < 2:
+                try:
+                    m = json.loads(w.recv())
+                except websocket.WebSocketTimeoutException:
+                    break
+                if m["t"] == "toast":
+                    got.append(m["text"])
+            check(any("gamea is in" in t for t in got), f"toasts {got}")
+            check(any("Disk ejected" in t for t in got), f"toasts {got}")
+            return " | ".join(got)
+        finally:
+            w.close()
+            self.restore_drive()
+
+    def W17(self):
+        """pages and live data: DF0 and Console in /api/ui, the tracks provider, ui.wizardDone"""
+        ids = [p["id"] for p in self.get("/api/ui").json()["pages"]]
+        check(ids[:1] == ["drive"] and "console" in ids, f"pages {ids}")
+        st = self.get("/api/state").json()
+        tr = st.get("tracks", {})
+        check(len(tr.get("read", [])) == 160 and len(tr.get("write", [])) == 160, "tracks provider")
+        check(all(0 <= v <= 60 for v in tr["read"] + tr["write"]), "track ages out of 0..60")
+        d = st["drive"]
+        for k in ("gapMs", "unit", "bus"):
+            check(k in d, f"drive state without {k}")
+        check(isinstance(st["sys"].get("psramMin"), int), "sys without psramMin")
+        s = self.setting("ui.wizardDone")
+        check(s["type"] == "bool" and s.get("advanced"), f"ui.wizardDone {s}")
+        return f"pages {ids}; tracks 2 x 160; wizardDone {s['value']}"
+
+
+ALL = [f"W{i}" for i in range(1, 18)]
+LOOP = [f"W{i}" for i in range(1, 8)]
+
+
+def run(t, name, quiet=False):
+    fn = getattr(t, name)
+    t0 = time.time()
+    try:
+        detail = fn()
+        if not quiet:
+            print(f"PASS {name} {fn.__doc__}: {detail} ({time.time() - t0:.1f} s)")
+        return True
+    except Fail as e:
+        print(f"FAIL {name} {fn.__doc__}: {e}")
+    except Exception as e:  # a crash is a failure too
+        print(f"FAIL {name} {fn.__doc__}: {type(e).__name__}: {e}")
+        if not quiet:
+            traceback.print_exc()
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--host", default="amigadrive.local")
+    ap.add_argument("--only", help="comma-separated checks, e.g. W3,W4")
+    ap.add_argument("--uart", default="COM15", help="the UART console port, for W8")
+    ap.add_argument("--loop", type=float, help="repeat W1-W7 for this many seconds")
+    a = ap.parse_args()
+    host = a.host
+    if host.endswith(".local"):  # resolve once: Windows mDNS lookups are slow
+        try:
+            host = socket.gethostbyname(host)
+        except OSError:
+            pass
+    t = T(host, a.uart)
+    names = a.only.upper().split(",") if a.only else (LOOP if a.loop else ALL)
+    failures = 0
+    if a.loop:
+        end, rounds = time.time() + a.loop, 0
+        while time.time() < end:
+            for n in names:
+                failures += not run(t, n, quiet=True)
+            rounds += 1
+        print(f"loop: {rounds} rounds of {','.join(names)} in {a.loop:.0f} s, {failures} failures")
+    else:
+        for n in names:
+            failures += not run(t, n)
+        print(f"{len(names) - failures}/{len(names)} passed")
+    sys.exit(failures)
+
+
+if __name__ == "__main__":
+    main()

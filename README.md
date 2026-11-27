@@ -42,9 +42,27 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 - Hold for 10 s: turn on the setup network (below). Your saved Wi-Fi is kept and used again after a restart.
 - Holding BOOT while the board resets starts the chip's own bootloader instead (for flashing).
 
-**Wi-Fi** (IPv4 only). The web admin page is coming; these are the network basics it will use.
-- **First setup:** until the drive has joined your network, it runs its own setup network: **`AmigaRetroDrive`**, password **`amigaretrodrive`**. Join it with a phone or PC and the admin page is at **<http://1.2.3.4>**. Phones may say "no internet": that's expected.
-- **Join your network** from the console: `wifi join MyNetwork mypassword` (put a name with spaces in "quotes"). The password is never shown or logged. The drive is then at **<http://amigadrive.local>**, sets its clock from the internet, and turns the setup network off (60 s later, so a page open on it can show the new address).
+You can also change disks from the admin page's **DF0:** page (below): Next disk, choose any disk of the collection, Eject, or Insert another collection.
+
+**Admin page.** The drive serves its own admin page, in the colours of Amiga Workbench 1.3 with the Topaz font (or Workbench 3.1 or high contrast: Settings > Appearance). It works offline and on a phone.
+
+<!-- Screenshot: add docs/img/admin-page.png (the Settings page on a desktop browser) and link it here. -->
+
+- The **screen bar** shows what's in DF0: next to a floppy that lights up like the drive's LED, the USB link to the computer (a USB plug while a computer is connected, a computer while WinUAE or Amiberry is using the drive), the Wi-Fi signal, and a crossed-out power symbol while the drive is still saving a disk the Amiga wrote to: don't switch it off then.
+- **DF0:** the disk in the drive (collection, disk k of N, volume name, write protection) and buttons to change it: **Next disk**, **Choose disk**, **Eject**, **Insert…** a collection, and **Save now** while the Amiga's changes aren't saved yet. Below: whether an emulator is using the drive, the head and motor, a map of the disk's 160 tracks that lights green for reads and red for writes, the files on the disk with its free space, and the drive's counters. Messages pop up when a disk goes in or out.
+- **Console:** the drive's log as it happens (filter by source, level or text; pause, clear, download; choose whether every drive operation is logged), and a command line like the AmigaShell's (`1>`; ↑/↓ for earlier commands, Tab to complete), with buttons for common actions and a searchable list of every command.
+- **Settings:** every setting of the drive, in tabs (Drive, Sound, Wi-Fi, Network access, Time, USB, Log, Admin page). Changes save as you make them; "Show advanced settings" shows the rest. **Wi-Fi** scans for networks and joins one; **Network access** edits who may open the page and warns before a change would lock you out.
+- **About:** the firmware version, the drive's health, the licences, **Restart** and **Run setup again**.
+- **First setup:** a phone or computer on the drive's setup network is walked through joining your Wi-Fi, and told the drive's new address.
+- **Every button and setting explains itself:** hold the mouse over it, or press `?` in the top right and tap anything.
+- If the drive goes away (unplugged, restarting), a Guru Meditation band says so until it's back; then the page reloads itself, so a firmware update brings its new page at once.
+- Hold the mouse over the disk's name in the screen bar to see every disk of the collection, with `>` at the one in the drive.
+- More pages (your disk library, RFID tags, labels, storage, backups and updates) come with the features they belong to.
+
+**Wi-Fi** (IPv4 only).
+- **Open the admin page:** <http://amigadrive.local> once the drive is on your network (or its address, shown by `ip`), or <http://1.2.3.4> from a device on the setup network.
+- **First setup:** until the drive has joined your network, it runs its own setup network: **`RetroAmigaDrive`**, password **`retroamigadrive`**. Join it with a phone or PC and the admin page is at **<http://1.2.3.4>**. Phones may say "no internet": that's expected.
+- **Join your network** on the admin page (the first-setup steps, or Settings > Wi-Fi), or from the console: `wifi join MyNetwork mypassword` (put a name with spaces in "quotes"). The password is never shown or logged. The drive is then at **<http://amigadrive.local>**, sets its clock from the internet, and turns the setup network off (60 s later, so a page open on it can show the new address).
 - If your network can't be reached (wrong password, router off), the setup network comes back within 30 s, and the drive tries your network again every 2 minutes.
 - `wifi` shows the state, `wifi scan` lists networks, `wifi forget` clears the saved network, `ip` shows the addresses.
 - **Who may open the admin page:** devices on your home network (the private ranges 10.x, 172.16–31.x, 192.168.x) and on the setup network. `net allow` shows the list; `net allow add <range>`, `net allow remove <range>`; `net allow reset` restores the defaults if you lock yourself out.
@@ -63,9 +81,9 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 
 | Command | What it does |
 |---|---|
-| `insert <set>` | Eject any disk and insert disk 1 of the set |
+| `insert <set> [disk]` | Eject any disk and insert disk 1 (or the disk given) of the set |
 | `next` / `remove` | Same as pressing / holding BOOT |
-| `status` | Firmware version, set, disk k/N, cylinder, head, motor, disk change, write protect, unsaved sectors |
+| `status` | Firmware version, set, disk k/N, volume name, cylinder, head, motor, disk change, write protect, unsaved sectors |
 | `disks` / `adf` | List the sets / show the inserted disk's volume name and root directory |
 | `get [key\|group]`, `set <key> <value>`, `reset <key>` | Show and change settings (eject gap, sound, ...). Most are saved and kept after a restart; `get` marks the ones that last only until the next restart. |
 | `opt trace on\|off\|all` | Print each drive operation (`[evt]` lines); short for `set log.trace ...` |
@@ -75,6 +93,7 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 | `newdisk <path>`, `seed [force]` | Create an empty image file / restore the writable TEST_A and TEST_B |
 | `wifi`, `wifi scan`, `wifi join <ssid> [password]`, `wifi forget`, `wifi ap on\|off` | Wi-Fi status and setup (above) |
 | `net allow …`, `ip` | Who may open the admin page; the drive's addresses |
+| `web` | The admin page server: requests, refused connections, WebSocket clients |
 
 **Adding disks:**
 - Put `.adf` files in `data/images/`, list them in `data/disks.txt`, and run `spiffs-flash`. `tools/make_test_media.py` regenerates `data/disks.txt`, so add new sets to its `DISKS_TXT` list too.
@@ -86,8 +105,9 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 | `firmware/` | The ESP-IDF project. Run `idf.py`, `pio` and the tools from here. |
 | `firmware/version.txt` | Firmware version (read by ESP-IDF; shown by the banner and `status`) |
 | `firmware/CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv`, `dependencies.lock` | N16R8 flash/PSRAM, two 3 MB app slots (OTA) + 9.9 MB LittleFS, the `spiffs-flash` image target, pinned component versions |
-| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (disk sets, images, PSRAM write-back cache), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
-| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply) |
+| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (disk sets, images, PSRAM write-back cache), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `web.*` + `web_ws.*` + `webui.*` + `api_*.cpp` (the admin web server, its WebSocket hub, menu manifest and JSON API; `api_drive.cpp` the DF0 page's API and disk toasts), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
+| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply; URL, route and Host/Origin checks for the web server) |
+| `firmware/web/` | The admin web page (ES modules, custom elements, CSS; no framework), packed into the firmware at build time (`tools/pack_web.py`, which runs the tooltip check `tools/check_web.py`). How to extend it: `docs/WEB_UI.md` |
 | `firmware/include/builtin_media.h` | Test disks TEST_A–D compiled into the firmware (generated) |
 | `firmware/data/` | What `spiffs-flash` puts on the drive: `disks.txt`, `images/` |
 | `firmware/diskimages/` | Optional ADFs linked into the firmware as `embedded:<name>` |
@@ -95,11 +115,19 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 | `firmware/platformio.ini`, `firmware/test/` | Host unit tests only: `pio test -e native` |
 | `firmware/tools/make_test_media.py` | Regenerates the test disks, `builtin_media.h` and `data/disks.txt` |
 | `firmware/tools/latency_probe.py` | Measures how fast the drive answers Greaseweazle commands over USB, and checks every stream (tests L1, L2; `--dump` saves corrupt streams) |
+| `firmware/tools/webtest.py`, `webdev.py` | Checks the web API and UI files on the board (W1–W12); serves `web/` from disk for UI work, against the drive or mock data |
+| `firmware/tools/make_icons.py`, `icons.txt` | The web UI's 16 × 16 pixel-art icons |
+| `firmware/tools/usb_check.ps1`, `usb_trace.ps1`, `usb_trace_analyse.py` | Independent SourceBytes/flux integrity checker; elevated Windows USB metadata capture and exact received/cancelled byte accounting |
+| `docs/web-api.md` | The web API: guards, errors, endpoints, WebSocket messages |
+| `docs/WEB_UI.md` | The web UI: adding a setting, command, live data or page; themes; components; tips |
+| `docs/usb-packet-loss.md` | Issue #1: current diagnosis, default firmware workaround, saved compatibility override, validation and limitations |
 | `hardware/case/`, `hardware/floppy/` | A1011 reference model at 1:1, and the printed floppy disk parts (STL, via Git LFS) |
 | `docs/` | Design, protocol findings, test plan |
 ## Notes
 - **Versions:** plain ESP-IDF 6.1.0 (no Arduino), with the `joltwallet/littlefs`, `espressif/led_strip`, `bblanchon/arduinojson` (ArduinoJson 7: header-only, MIT, no Arduino dependency) and `espressif/mdns` registry components.
 - **USB stack:** a port of the Greaseweazle firmware's own USB stack (`firmware/lib/GwUsb`, `firmware/main/usb_dwc2.*`), not TinyUSB. It enumerates exactly like a real Greaseweazle, and one task owns the controller. The ESP32-S3's USB FIFO RAM is 200 words, not the 256 often assumed; see protocol doc §6.1.
+- **USB packet loss — resolved for the default configuration:** Windows `usbser.sys` can discard received bytes when receive-buffer flow control cancels a partly filled USB read ([Issue #1](https://github.com/jedney/esp32-amiga-drive/issues/1)). **Current firmware 0.52 defaults to 63-byte payloads**, with the endpoint maximum still 64 and the Greaseweazle serial bytes unchanged. No pacing gaps are inserted in this mode. The transport passed **over 1.1 GB** of checks on 0.49, including scans/ping and delayed readers; 0.52 adds verified saved-setting behaviour and fresh integrity checks. Timing delays and a ZLP after every full packet both failed. See the [diagnosis, evidence and compatibility limits](docs/usb-packet-loss.md). This is a firmware workaround; Windows and the optional full-64 mode are not repaired.
+- **Saved USB compatibility setting (0.52):** 63-byte payloads are the default. From the UART console, `usb packet 64` switches to full 64-byte payloads and saves the choice across restarts; `usb packet 63` switches back and saves it. Close the emulator before changing it. `get usb.packet` shows the selection, and `reset usb.packet` restores the 63-byte default. This fallback remains available for other hosts; 64-byte mode can still encounter the diagnosed Windows loss.
 - **USB identity:** the drive uses Greaseweazle's own VID:PID and the product string `Greaseweazle`, so FloppyBridge's auto-detect finds it with no configuration. Revisit this before any distribution (protocol doc §6).
 - **Writes:** inserted images are held in PSRAM. Changes are saved to flash 1.5 s after the Amiga stops writing (a save takes 2–8 s), because writing to flash directly is too slow for FloppyBridge's 2.2 s timeout. A power cut while the LED is dim red loses those changes; the image file itself is never left half-written.
 - **LittleFS image:** `spiffs-flash` uses `littlefs-python` at the version `joltwallet/littlefs` pins. That package has no Windows wheel for Python 3.15, which is the IDF's Python here. So the build runs it in `build/littlefs_venv`, made from Python 3.13 (`py install 3.13`, or pass `-DLITTLEFS_PYTHON=<python>`).

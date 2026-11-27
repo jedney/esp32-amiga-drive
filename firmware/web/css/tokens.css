@@ -1,0 +1,85 @@
+/* Theme tokens. The theme is data-theme on <html> (kept in localStorage by the Appearance
+   settings): wb13 (Workbench 1.3, the default), wb31 (Workbench 3.1), contrast. Pages and
+   components use these properties only, never colours of their own. docs/WEB_UI.md lists them. */
+@layer tokens {
+  :root, [data-theme="wb13"] {
+    --screen: #0055AA;       /* background */
+    --pen-text: #FFFFFF;
+    --pen-shine: #FFFFFF;    /* bevel light */
+    --pen-shadow: #000022;   /* bevel dark */
+    --pen-fill: #FF8800;     /* active title bar, selection: fills and accents, never small text on blue */
+    --window: #0055AA;
+    --fill-text: #000022;    /* text on --pen-fill */
+    --bar: #FFFFFF;          /* the screen title bar */
+    --bar-text: #0055AA;
+    --muted: #C8D8F0;
+    --field: #0055AA;
+    --tip-bg: #FFFFFF;
+    --tip-text: #000022;
+    --danger: #DD0000;
+    --danger-text: #FFFFFF;
+    --backdrop: rgb(0 0 34 / 0.35);
+  }
+  [data-theme="wb31"] {
+    --screen: #AAAAAA;
+    --pen-text: #000000;
+    --pen-shine: #FFFFFF;
+    --pen-shadow: #000000;
+    --pen-fill: #6688BB;
+    --window: #AAAAAA;
+    --fill-text: #000000;
+    --bar: #FFFFFF;
+    --bar-text: #000000;
+    --muted: #333333;
+    --field: #AAAAAA;
+    --tip-bg: #FFFFFF;
+    --tip-text: #000000;
+    --danger: #BB0000;
+    --danger-text: #FFFFFF;
+    --backdrop: rgb(0 0 0 / 0.25);
+  }
+  [data-theme="contrast"] {
+    --screen: #000000;
+    --pen-text: #FFFFFF;
+    --pen-shine: #FFFFFF;
+    --pen-shadow: #FFFFFF;
+    --pen-fill: #FFFF00;
+    --window: #000000;
+    --fill-text: #000000;
+    --bar: #000000;
+    --bar-text: #FFFFFF;
+    --muted: #DDDDDD;
+    --field: #000000;
+    --tip-bg: #FFFFFF;
+    --tip-text: #000000;
+    --danger: #FF4444;
+    --danger-text: #000000;
+    --backdrop: rgb(0 0 0 / 0.6);
+  }
+  :root {
+    /* Drive status, as the drive's LED. */
+    --read: #00CC00;
+    --write: #DD0000;
+    --idle: #0066FF;
+    /* Icon pens (img/icons.svg). */
+    --ic-k: var(--pen-shadow);
+    --ic-w: var(--pen-shine);
+    --ic-o: var(--pen-fill);
+    --ic-b: var(--screen);
+    --ic-r: var(--danger);
+    /* Bevels: light top-left, dark bottom-right (out); the reverse (in). */
+    --bw: 2px;
+    --bevel-out: inset var(--bw) var(--bw) 0 var(--pen-shine), inset calc(-1 * var(--bw)) calc(-1 * var(--bw)) 0 var(--pen-shadow);
+    --bevel-in: inset var(--bw) var(--bw) 0 var(--pen-shadow), inset calc(-1 * var(--bw)) calc(-1 * var(--bw)) 0 var(--pen-shine);
+    --font: "Topaz Unicode", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+    --font-size: 16px;   /* Topaz is drawn on an 8 x 16 grid: crisp at 16 px */
+    --line: 20px;
+    --gutter: 16px;
+    --radius: 0;
+  }
+  [data-font="plain"] {
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-size: 15px;
+    --line: 21px;
+  }
+}

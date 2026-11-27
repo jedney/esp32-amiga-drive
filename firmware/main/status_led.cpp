@@ -40,6 +40,16 @@ void show(Colour c) {
 
 }  // namespace
 
+const char *colourName() {
+  switch (shown) {
+    case Colour::Red: return "red";
+    case Colour::Saving: return "saving";
+    case Colour::Green: return "green";
+    case Colour::Blue: return "blue";
+    default: return "off";
+  }
+}
+
 void begin() {
   led_strip_config_t cfg = {};
   cfg.strip_gpio_num = PIN;

@@ -13,3 +13,4 @@
 # Other binaries: no line-ending conversion or text diffs.
 *.png binary
 *.jpg binary
+*.woff2 binary

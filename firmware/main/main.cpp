@@ -17,8 +17,11 @@
 */
 #include <esp_app_desc.h>
 
+#include <assert.h>
+
 #include <string>
 
+#include "api.h"
 #include "app.h"
 #include "button.h"
 #include "console.h"
@@ -33,6 +36,7 @@
 #include "settings_nvs.h"
 #include "sound.h"
 #include "status_led.h"
+#include "web.h"
 
 // ------------------------------------------------------------------ setup / loop
 static void setup() {
@@ -52,6 +56,12 @@ static void setup() {
   statusled::begin();
   hwtest::begin();
   net::begin();  // Wi-Fi last: the drive works without it
+  api::begin();  // the web API's routes and live-state providers
+  web::begin();  // the admin web page server and its WebSocket hub
+  // The web UI shows every setting's label and tip, so the registry refuses one without them. A
+  // refusal is a programming error: say which, then stop here, where the bench sees it at once.
+  for (const std::string &r : settings::registry().rejected()) CONSOLE.printf("  ! settings: %s\n", r.c_str());
+  assert(settings::registry().rejected().empty() && "a setting or settings group was refused");
   // The first set is in the drive at power-up.
   if (!media::sets().sets.empty()) media::insert(media::sets().sets[0].name.c_str());
   drivecmds::printStatus(CONSOLE);
@@ -88,6 +98,7 @@ static void loop() {
   }
 
   media::poll();
+  gwdev::logHostChanges();
   eventlog::service();
   statusled::service();
   delay(2);

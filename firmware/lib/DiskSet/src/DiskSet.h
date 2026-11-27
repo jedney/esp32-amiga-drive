@@ -39,6 +39,11 @@ ParseResult parse(const char *text);
 // Index of the set with this name (case-insensitive, surrounding spaces ignored), or -1.
 int findSet(const ParseResult &r, const char *name);
 
+// Splits "insert <set> [disk]": the disk number (1-based) is the last word if it is a number
+// and the whole text isn't itself a set name (a set may be called "Lemmings 2"). Returns the set
+// index (or -1) and sets *disk to the 1-based disk number given, 0 if none.
+int findSetAndDisk(const ParseResult &r, const std::string &text, int *disk);
+
 // builtin: and embedded: images live in program flash, so they are always write-protected.
 bool isProgramImage(const std::string &path);
 
@@ -58,9 +63,10 @@ public:
   void setGapMs(uint32_t ms) { gapMs_ = ms; }
   uint32_t gapMs() const { return gapMs_; }
 
-  // Console "insert <set>": eject any disk, then insert disk 1 (after the gap if a disk was in,
-  // so the host sees the change; at once if the drive was empty).
-  void insertSet(int set, int count, uint32_t now);
+  // Console "insert <set> [disk]": eject any disk, then insert disk startDisk (0-based; after the
+  // gap if a disk was in, so the host sees the change; at once if the drive was empty).
+  // A startDisk outside 0..count-1 inserts disk 1.
+  void insertSet(int set, int count, uint32_t now, int startDisk = 0);
   // Console "remove" / long press: eject; the drive stays empty and no set is selected.
   void remove(uint32_t now);
   // BOOT / "next": eject disk k, hold empty for the gap, insert k+1 (wrapping; N = 1 re-inserts).
@@ -79,6 +85,8 @@ public:
   bool inserted() const { return inserted_; }
   bool pending() const { return pending_; }
   int pendingDisk() const { return pending_ ? pendingDisk_ : -1; }
+  // Time left before the pending disk goes in (0 when nothing is pending).
+  uint32_t gapRemaining(uint32_t now) const;
 
   // Disk-change line (pin 34, active low): latched at power-up and on every eject; cleared only
   // by a head-step pulse while a disk is present (Seek with movement, recalibration, NoClickStep).

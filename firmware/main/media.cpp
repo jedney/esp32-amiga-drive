@@ -476,23 +476,48 @@ void reload() {
     changer.remove(millis());
     handleEvents();
   }
-  parsed = diskset::parse(builtinList ? BUILTIN_DISKS_TXT : text.c_str());
+  diskset::ParseResult fresh = diskset::parse(builtinList ? BUILTIN_DISKS_TXT : text.c_str());
+  {
+    Lock l;  // status() reads the list from other tasks
+    parsed = std::move(fresh);
+  }
   CONSOLE.printf("disk sets: %u from %s\n", (unsigned)parsed.sets.size(),
                  builtinList ? "the built-in list" : "/disks.txt");
   for (const std::string &w : parsed.warnings) CONSOLE.printf("  ! disks.txt %s\n", w.c_str());
 }
 
 const diskset::ParseResult &sets() { return parsed; }
+diskset::ParseResult setsCopy() { Lock l; return parsed; }
 bool usingBuiltinList() { return builtinList; }
 
-bool insert(const char *name) {
+bool insert(const char *text) {
   Lock l;
-  int s = diskset::findSet(parsed, name);
+  int disk = 0;
+  const int s = diskset::findSetAndDisk(parsed, text ? text : "", &disk);
   if (s < 0) {
-    CONSOLE.printf("  ! no disk set '%s' (type 'disks')\n", name);
+    CONSOLE.printf("  ! no disk set '%s' (type 'disks')\n", text ? text : "");
     return false;
   }
-  changer.insertSet(s, (int)parsed.sets[s].disks.size(), millis());
+  return insert(parsed.sets[s].name, disk, nullptr);
+}
+
+bool insert(const std::string &name, int disk, std::string *err) {
+  Lock l;
+  const int s = diskset::findSet(parsed, name.c_str());
+  std::string why;
+  if (s < 0) {
+    why = "There's no collection called '" + name + "'.";
+  } else {
+    const int n = (int)parsed.sets[s].disks.size();
+    if (disk < 0 || disk > n)
+      why = "The collection '" + parsed.sets[s].name + "' has " + std::to_string(n) + (n == 1 ? " disk." : " disks.");
+  }
+  if (!why.empty()) {
+    if (err) *err = why;
+    else CONSOLE.printf("  ! %s\n", why.c_str());
+    return false;
+  }
+  changer.insertSet(s, (int)parsed.sets[s].disks.size(), millis(), disk > 0 ? disk - 1 : 0);
   handleEvents();
   return true;
 }
@@ -504,10 +529,11 @@ void remove() {
   handleEvents();
 }
 
-bool next() {
+bool next(std::string *err) {
   Lock l;
   if (!changer.next(millis())) {
-    CONSOLE.println("  no disk set inserted - BOOT ignored");
+    if (err) *err = "There's no collection in the drive. Insert one first.";
+    else CONSOLE.println("  no disk set inserted - BOOT ignored");
     return false;
   }
   handleEvents();
@@ -528,9 +554,14 @@ bool forceWp() { return forceWp_; }
 Status status() {
   Lock l;
   Status s;
-  if (changer.set() >= 0) s.setName = setName(changer.set());
+  if (changer.set() >= 0) {
+    s.setName = setName(changer.set());
+    if (changer.set() < (int)parsed.sets.size())
+      for (const diskset::DiskRef &d : parsed.sets[changer.set()].disks) s.disks.push_back(d.path);
+  }
   s.disk = changer.disk();
   s.pendingDisk = changer.pendingDisk();
+  s.gapRemainingMs = changer.gapRemaining(millis());
   s.count = changer.count();
   s.present = present();
   s.writeProtected = writeProtected();

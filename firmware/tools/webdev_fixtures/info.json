@@ -1,0 +1,16 @@
+{
+ "name": "Retro Amiga Drive",
+ "fw": "0.55",
+ "idf": "v6.1",
+ "chip": "ESP32-S3 rev 0.2, 2 cores",
+ "mac": "02:00:00:00:00:01",
+ "serial": "GW020000000001",
+ "uptimeS": 16,
+ "time": "2026-11-27T04:06:14Z",
+ "timeValid": true,
+ "buildDate": "Nov 27 2026 17:05:14",
+ "partitions": {
+  "running": "app0",
+  "next": "app1"
+ }
+}

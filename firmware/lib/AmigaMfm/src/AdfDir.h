@@ -48,4 +48,11 @@ Info read(ReadBlock rb, void *ctx, uint32_t totalBlocks);
 // "OFS", "FFS", "OFS-INTL", "FFS-INTL", "OFS-DC", "FFS-DC" (dircache), or "?".
 const char *dosTypeName(uint8_t flags);
 
+// The volume name only: one block read (the root block), so it is cheap enough to poll.
+// False (and `name` empty) when the root block is missing or its checksum is wrong.
+bool volumeName(ReadBlock rb, void *ctx, uint32_t totalBlocks, std::string &name);
+
+// Amiga names are Latin-1; JSON and terminals want UTF-8.
+std::string latin1ToUtf8(const std::string &s);
+
 }  // namespace adfdir

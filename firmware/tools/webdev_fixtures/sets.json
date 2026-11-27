@@ -1,0 +1,98 @@
+{
+ "source": "disks.txt",
+ "current": "dpaint",
+ "sets": [
+  {
+   "name": "dpaint",
+   "disks": [
+    {
+     "path": "/images/dp5.2_1.adf",
+     "readOnly": false
+    },
+    {
+     "path": "/images/dp5.2_2.adf",
+     "readOnly": false
+    },
+    {
+     "path": "/images/dp5.2_3.adf",
+     "readOnly": false
+    },
+    {
+     "path": "/images/dp5.2_4.adf",
+     "readOnly": false
+    }
+   ]
+  },
+  {
+   "name": "gamea",
+   "disks": [
+    {
+     "path": "builtin:test_a.adf",
+     "readOnly": true
+    }
+   ]
+  },
+  {
+   "name": "gameb",
+   "disks": [
+    {
+     "path": "builtin:test_b.adf",
+     "readOnly": true
+    }
+   ]
+  },
+  {
+   "name": "twodisk",
+   "disks": [
+    {
+     "path": "builtin:test_c.adf",
+     "readOnly": true
+    },
+    {
+     "path": "builtin:test_d.adf",
+     "readOnly": true
+    }
+   ]
+  },
+  {
+   "name": "fourdisk",
+   "disks": [
+    {
+     "path": "builtin:test_a.adf",
+     "readOnly": true
+    },
+    {
+     "path": "builtin:test_b.adf",
+     "readOnly": true
+    },
+    {
+     "path": "builtin:test_c.adf",
+     "readOnly": true
+    },
+    {
+     "path": "builtin:test_d.adf",
+     "readOnly": true
+    }
+   ]
+  },
+  {
+   "name": "filea",
+   "disks": [
+    {
+     "path": "/images/test_a.adf",
+     "readOnly": false
+    }
+   ]
+  },
+  {
+   "name": "savetest",
+   "disks": [
+    {
+     "path": "/images/test_b.adf",
+     "readOnly": false
+    }
+   ]
+  }
+ ],
+ "warnings": []
+}

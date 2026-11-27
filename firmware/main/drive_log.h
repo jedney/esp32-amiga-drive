@@ -27,4 +27,14 @@ Trace trace();
 evlog::Stats stats();
 void printStats(console::Out &out);
 
+// Track activity (the web page's track map): for each track (cylinder * 2 + head, 0..159), the
+// seconds since it was last read and written, capped at `cap` (cap also means never).
+constexpr int MAP_TRACKS = 160;
+void trackAges(uint8_t read[MAP_TRACKS], uint8_t write[MAP_TRACKS], uint8_t cap = 60);
+
+// Called from the loop task (in service()) for every event, whatever the trace level. Keep it
+// quick: queue the work (a web toast, say), never block. Register at start-up.
+using Listener = void (*)(const evlog::Event &e);
+void addListener(Listener fn);
+
 }  // namespace eventlog

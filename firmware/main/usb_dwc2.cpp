@@ -82,6 +82,16 @@ constexpr uint32_t TSIZ_PKTCNT(uint32_t x) { return x << 19; }
 
 constexpr int NR_EP = 4;           // EP0, notification IN 1, bulk OUT 2, bulk IN 3
 constexpr uint32_t MPS = 64;       // Full Speed
+// Full-64 compatibility/diagnostic mode only: gaps reduced Windows cancellation loss (#1),
+// but failed stalled-reader tests. The default 63-byte short packets need no such gaps.
+constexpr uint32_t BULK_READ_BYTES = 4096, BULK_READ_GAP_MS = 2;
+// Retained to compare the rejected timing mitigations with short-packet mode.
+int32_t paceUs = 1250;
+uint32_t paceCount = 0, paceMin = UINT32_MAX, paceMax = 0;
+uint64_t paceTotal = 0;
+uint32_t packetLimit = 1;
+uint32_t packetBytes = 63;  // default; saved usb.packet is applied by the USB task before connect
+uint32_t txBoundaryCrossings = 0;
 // FIFO RAM: the size is read from GHWCFG3 (200 words, 800 bytes, on the ESP32-S3; not the 256
 // that some ports assume: going past the end wedges the endpoint). RX gets 56 words (two packets
 // plus status entries), EP0-2 16 words each, and the bulk IN endpoint the rest, in whole packets
@@ -100,6 +110,8 @@ struct Ep {
   uint16_t rxc, rxp, rx_nr;
   bool rx_active, tx_ready;
 } eps[NR_EP];
+uint32_t bulkBurst = 0;
+uint32_t txStreamOffset = 0;
 
 inline RxBuf &rxAt(Ep &ep, uint16_t idx) { return ep.rx[idx & (ep.rx_nr - 1)]; }
 
@@ -156,8 +168,9 @@ portMUX_TYPE fifoMux = portMUX_INITIALIZER_UNLOCKED;
 
 // The FIFO code runs from IRAM, so a packet goes in or out in one short, fixed burst: from
 // flash it could stall part-way on an instruction-cache miss (the two cores share the cache, and
-// Wi-Fi code on core 1 evicts it). Added while chasing bulk IN packets lost during Wi-Fi scans
-// (protocol doc §6.1, still open); its effect isn't proven.
+// Wi-Fi code on core 1 evicts it). Retained hardening from the packet-loss investigation;
+// the captured Windows cancellation was resolved by short payloads, not this IRAM change.
+// See docs/usb-packet-loss.md for the diagnosis, evidence and saved compatibility override.
 IRAM_ATTR void read_packet(uint32_t *p, uint32_t len) {
   volatile uint32_t *fifo = dfifo(0);
   for (uint32_t n = (len + 3) / 4; n--;) {
@@ -213,6 +226,8 @@ void handle_reset(gwusb::Core &core) {
   otgd->dcfg &= ~DCFG_DAD(0x7f);  // address 0
   ep0_out_start();
   memset(eps, 0, sizeof eps);
+  bulkBurst = 0;
+  txStreamOffset = 0;
   core.busReset();
 }
 
@@ -264,15 +279,31 @@ struct {
   uint32_t data[512 / 4];  // the whole transfer (up to the bulk IN FIFO, 384 bytes)
   uint32_t len;
   int64_t at;
+  uint32_t pid, offset;
 } txw;
 uint32_t txRecoveries = 0, txLeftovers = 0;
 uint32_t clearHaltsIn = 0, clearHaltsOut = 0;  // diagnostics: pipe resets by the host
+uint32_t txDone = 0, txPidErrors = 0, txEarlyDone = 0, txDuplicateDone = 0;
+uint32_t firstTxAnomaly = UINT32_MAX;
 
 void handle_iepint(gwusb::Core &core, uint8_t epnr) {
   if (epnr == 3) ep3Seen |= otg_diep[3].intsts;
   const uint32_t iepint = otg_diep[epnr].intsts & otgd->diepmsk;
   otg_diep[epnr].intsts = iepint;
   if (iepint & DIEPINT_XFRC) {
+    if (epnr == gwusb::EP_TX) {
+      const uint32_t ctl = otg_diep[epnr].ctl, tsiz = otg_diep[epnr].tsiz;
+      const uint32_t pkts = txw.len ? (txw.len + MPS - 1) / MPS : 1;
+      const bool pidError = ((ctl >> 16) & 1) != (txw.pid ^ (pkts & 1));
+      const bool early = (ctl & DEPCTL_EPENA) || ((tsiz >> 19) & 0x3ff);
+      const bool duplicate = eps[epnr].tx_ready;
+      txDone++;
+      txPidErrors += pidError;
+      txEarlyDone += early;
+      txDuplicateDone += duplicate;
+      if ((pidError || early || duplicate) && firstTxAnomaly == UINT32_MAX)
+        firstTxAnomaly = txw.offset;
+    }
     eps[epnr].tx_ready = true;
     if (epnr == 0) core.ep0TxDone();
   }
@@ -355,6 +386,24 @@ bool Dwc2::begin(TaskHandle_t notify) {
 
 void Dwc2::enableInterrupt() { esp_intr_enable(intrHandle); }
 
+void Dwc2::setPacingUs(int32_t us) {
+  paceUs = us < PACE_LEGACY ? PACE_LEGACY : us > 2000 ? 2000 : us;
+  bulkBurst = 0;
+  paceCount = paceMax = 0;
+  paceMin = UINT32_MAX;
+  paceTotal = 0;
+  txDone = txPidErrors = txEarlyDone = txDuplicateDone = 0;
+  firstTxAnomaly = UINT32_MAX;
+  txBoundaryCrossings = 0;
+}
+
+void Dwc2::setPacketLimit(uint32_t packets) { packetLimit = packets < 1 ? 1 : packets > 6 ? 6 : packets; }
+
+void Dwc2::setPacketBytes(uint32_t bytes) {
+  packetBytes = bytes == 63 ? 63 : 64;
+  bulkBurst = txStreamOffset = 0;
+}
+
 void Dwc2::describe(char *out, size_t n) {
   const Ep &rx = eps[gwusb::EP_RX];
   const uint32_t dsts = otgd->dsts;
@@ -365,7 +414,10 @@ void Dwc2::describe(char *out, size_t n) {
            "  ep2 out: queued=%u active=%d ctl=%08lx tsiz=%08lx\n"
            "  ep3 flags seen: %08lx  ghwcfg3=%08lx (FIFO RAM %lu words)\n"
            "  CLEAR_FEATURE(ENDPOINT_HALT) from the host: IN %lu, OUT %lu (a host resets a pipe after "
-           "transfer errors)",
+           "transfer errors)\n"
+           "  IN completions %lu: PID errors %lu, early %lu, duplicate %lu, first anomaly offset %lu\n"
+           "  pacing %ld (-1=two ticks 0..2000=us): %lu gaps, actual min/mean/max %lu/%llu/%lu us\n"
+           "  bulk IN payload limit %lu bytes (descriptor MPS 64), transfer limit %lu packets; unguarded boundary crossings %lu",
            (unsigned long)dsts, (unsigned long)((dsts >> 8) & 0x3fff),
            (unsigned long)otgd->dctl,
            (unsigned long)otg->gintsts, (unsigned long)otg->gintmsk, (unsigned long)otg->gahbcfg,
@@ -375,7 +427,13 @@ void Dwc2::describe(char *out, size_t n) {
            (unsigned long)txRecoveries, (unsigned long)txLeftovers,
            (unsigned)(uint16_t)(rx.rxp - rx.rxc), (int)rx.rx_active, (unsigned long)otg_doep[2].ctl,
            (unsigned long)otg_doep[2].tsiz, (unsigned long)ep3Seen, (unsigned long)otg->_1[3],
-           (unsigned long)(otg->_1[3] >> 16), (unsigned long)clearHaltsIn, (unsigned long)clearHaltsOut);
+           (unsigned long)(otg->_1[3] >> 16), (unsigned long)clearHaltsIn, (unsigned long)clearHaltsOut,
+           (unsigned long)txDone, (unsigned long)txPidErrors, (unsigned long)txEarlyDone,
+           (unsigned long)txDuplicateDone, (unsigned long)firstTxAnomaly,
+           (long)paceUs, (unsigned long)paceCount,
+           (unsigned long)(paceCount ? paceMin : 0),
+           (unsigned long long)(paceCount ? paceTotal / paceCount : 0), (unsigned long)paceMax,
+           (unsigned long)packetBytes, (unsigned long)packetLimit, (unsigned long)txBoundaryCrossings);
 }
 
 bool Dwc2::process(gwusb::Core &core) {
@@ -463,22 +521,57 @@ void Dwc2::read(uint8_t epnr, void *buf, uint32_t len) {
 
 bool Dwc2::txReady(uint8_t epnr) { return eps[epnr].tx_ready; }
 
-// One packet per transfer, as Greaseweazle. Transfers of up to 6 packets (FIFO-sized) are ~37 %
-// faster and passed one 15-minute soak, but lost one 64-byte packet in 397 MB in the next
-// (protocol doc section 6.1); until that is understood, data integrity wins. Set MULTI_PACKET to
-// try them again.
-constexpr bool MULTI_PACKET = false;
+// Batching is a diagnostic control, initially one packet as Greaseweazle. Every transfer must
+// stop at the pacing boundary, including when its FIFO-sized batch doesn't divide 4096.
 uint32_t Dwc2::txMax(uint8_t epnr) {
-  if (!MULTI_PACKET || epnr != gwusb::EP_TX) return MPS;
-  return txWords[epnr] * 4 - (txWords[epnr] * 4) % MPS;
+  if (epnr != gwusb::EP_TX) return MPS;
+  if (packetBytes < MPS) return packetBytes;
+  uint32_t bytes = txWords[epnr] * 4 - (txWords[epnr] * 4) % MPS;
+  if (bytes > packetLimit * MPS) bytes = packetLimit * MPS;
+  const uint32_t left = bulkBurst < BULK_READ_BYTES ? BULK_READ_BYTES - bulkBurst : BULK_READ_BYTES;
+  return bytes < left ? bytes : left;
 }
 
 void Dwc2::write(uint8_t epnr, const void *buf, uint32_t len) {
   volatile OtgDiep &diep = otg_diep[epnr];
-  if (len > txMax(epnr)) len = txMax(epnr);
+  // Reloads retain the original packetization even if a diagnostic limit changed meanwhile.
+  const bool recovery = epnr == gwusb::EP_TX && buf == txw.data;
+  if (!recovery && len > txMax(epnr)) len = txMax(epnr);
   const uint32_t mps = epnr == 0 ? MPS : (diep.ctl & 0x7ff);
   const uint32_t pkts = len == 0 ? 1 : (len + mps - 1) / mps;
   if (epnr == gwusb::EP_TX) {
+    // A recovery reload is the same packet, not new stream data. Count only original writes.
+    if (buf != txw.data) {
+      if (bulkBurst >= BULK_READ_BYTES) {
+        if (paceUs != 0) {
+          const int64_t before = esp_timer_get_time();
+          if (paceUs == PACE_LEGACY) {
+            vTaskDelay(pdMS_TO_TICKS(BULK_READ_GAP_MS));
+          } else {
+            // Yield for the whole scheduler ticks, then wait only the remainder. A one-tick
+            // sleep alone can be almost zero; the deadline guarantees the requested gap.
+            const TickType_t ticks = pdMS_TO_TICKS((uint32_t)paceUs / 1000);
+            if (ticks) vTaskDelay(ticks);
+            const int64_t remaining = paceUs - (esp_timer_get_time() - before);
+            if (remaining > 0) esp_rom_delay_us((uint32_t)remaining);
+          }
+          const uint32_t elapsed = (uint32_t)(esp_timer_get_time() - before);
+          paceCount++;
+          paceTotal += elapsed;
+          if (elapsed < paceMin) paceMin = elapsed;
+          if (elapsed > paceMax) paceMax = elapsed;
+        }
+        bulkBurst = 0;
+      }
+      txw.offset = txStreamOffset;
+      if (len % MPS || !len) txStreamOffset = 0;
+      else txStreamOffset += len;
+      if (len % MPS || !len) bulkBurst = 0;  // a short packet ends the host read
+      else {
+        if (bulkBurst + len > BULK_READ_BYTES) txBoundaryCrossings++;
+        bulkBurst += len;
+      }
+    }
     // The FIFO must be empty between packets. If words were left behind, sending them ahead of
     // this packet would corrupt the stream: drop them.
     if ((diep.txfsts & 0xffff) != txWords[epnr]) {
@@ -490,9 +583,12 @@ void Dwc2::write(uint8_t epnr, const void *buf, uint32_t len) {
     txw.at = esp_timer_get_time();
     diep.intsts = DIEPINT_NAK | DIEPINT_ITTXFE;
   }
+  if (epnr == gwusb::EP_TX) txw.pid = (diep.ctl >> 16) & 1;
   start_in(diep, TSIZ_PKTCNT(pkts) | len, buf, epnr, len);
   eps[epnr].tx_ready = false;
 }
+
+bool Dwc2::suspended() const { return otgd->dsts & 1u; }  // DSTS.SUSPSTS
 
 void Dwc2::service() {
   // Safety net. Before FIFO access was made atomic, the controller now and then kept NAKing the
@@ -540,6 +636,10 @@ void Dwc2::abortTx(uint8_t epnr) {
   flush_tx_fifo(epnr);
   diep.tsiz = 0;
   eps[epnr].tx_ready = true;
+  if (epnr == gwusb::EP_TX) {
+    bulkBurst = 0;
+    txStreamOffset = 0;
+  }
 }
 
 void Dwc2::clearHalt(uint8_t ep) {

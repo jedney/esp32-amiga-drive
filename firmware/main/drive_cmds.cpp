@@ -207,14 +207,21 @@ void printStatus(Out &out) {
              media::usingBuiltinList() ? "the built-in list" : "/disks.txt");
   if (!s.setName.empty()) {
     out.printf("set: %s  disk %d/%d", s.setName.c_str(), s.disk + 1, s.count);
-    if (s.pendingDisk >= 0) out.printf("  (inserting %d/%d after the gap)", s.pendingDisk + 1, s.count);
+    if (s.pendingDisk >= 0)
+      out.printf("  (inserting %d/%d in %lu ms)", s.pendingDisk + 1, s.count, (unsigned long)s.gapRemainingMs);
     out.println();
   } else {
     out.println("set: none");
   }
-  out.printf("disk: %s  %s%s  write-protect=%s  disk-change=%s  unsaved sectors=%lu\n",
+  std::string vol;
+  if (s.present) {
+    const uint32_t nb = media::blocks();
+    if (nb && adfdir::volumeName(adfRead, nullptr, nb, vol)) vol = "  volume \"" + adfdir::latin1ToUtf8(vol) + "\"";
+    else vol.clear();
+  }
+  out.printf("disk: %s  %s%s%s  write-protect=%s  disk-change=%s  unsaved sectors=%lu\n",
              s.present ? "present" : s.loading ? "loading" : "none", s.path.c_str(),
-             s.present ? (s.hd ? " (HD)" : " (DD)") : "", s.writeProtected ? "on" : "off",
+             s.present ? (s.hd ? " (HD)" : " (DD)") : "", vol.c_str(), s.writeProtected ? "on" : "off",
              s.diskChange ? "set" : "clear", (unsigned long)s.unsavedSectors);
   gw::Device::Status g = gwdev::status();
   char unit[8];
@@ -236,16 +243,17 @@ void printStatus(Out &out) {
 
 void begin() {
   using namespace console;
-  add({"insert", "<set>", "eject any disk, insert disk 1 of the set", "Put the first disk of a collection in the drive.",
-       "drive", WEB, cmdInsert});
+  add({"insert", "<set> [disk]", "eject any disk, insert disk 1 (or the disk given) of the set",
+       "Put a collection's first disk (or the disk you name) in the drive.",
+       "drive", 0, cmdInsert});
   add({"next", "", "same as pressing BOOT: next disk of the set, after the eject gap",
-       "Change to the next disk of the collection, like pressing the button.", "drive", WEB, cmdNext});
+       "Change to the next disk of the collection, like pressing the button.", "drive", 0, cmdNext});
   add({"remove", "", "eject; the drive stays empty (same as holding BOOT 1.5 s)", "Eject the disk and leave the drive empty.",
-       "drive", WEB, cmdRemove});
+       "drive", 0, cmdRemove});
   add({"status", "", "set, disk k/N, cylinder, head, motor, selected unit, disk change, write protect, ...",
        "What the drive is doing right now.", "drive", WEB, cmdStatus});
   add({"disks", "", "list the disk sets", "List the collections the drive knows.", "drive", 0, cmdDisks});
-  add({"reload", "", "re-read /disks.txt", "Read the list of collections again.", "drive", 0, cmdReload});
+  add({"reload", "", "re-read /disks.txt", "Read the list of collections again.", "drive", WEB, cmdReload});
   add({"adf", "", "volume name, free space and root directory of the inserted disk",
        "Show the name, free space and files of the disk in the drive.", "drive", WEB, cmdAdf});
   add({"opt", "gap|wp|trace|jitter <value>", "short forms of set drive.gapMs, drive.forceWp, log.trace, drive.jitter",
@@ -256,7 +264,7 @@ void begin() {
   add({"sync", "", "save written sectors to the image file now (normally 1.5 s after the last write)",
        "Save the Amiga's changes to storage now.", "storage", WEB | SLOW, cmdSync});
   add({"seed", "[force]", "create (or restore) /images/test_a.adf and test_b.adf",
-       "Create the two writable test disks, or put them back as new.", "storage", DANGER | SLOW, cmdSeed});
+       "Create the two writable test disks, or put them back as new.", "storage", WEB | DANGER | SLOW, cmdSeed});
   add({"bench", "file <path>", "read speed of a file in storage", "Measure how fast a stored file can be read.",
        "diagnostics", SLOW, cmdBench});
 }

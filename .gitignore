@@ -8,6 +8,7 @@ sdkconfig.old
 # --- Python
 __pycache__/
 *.pyc
+.venv/
 
 # --- Editors / OS
 .vscode/.browse.c_cpp.db*
@@ -27,3 +28,6 @@ firmware/data/images/*
 !firmware/data/images/test_b.adf
 firmware/diskimages/*
 !firmware/diskimages/README.md
+
+# --- Local scratch (investigation output, data awaiting import)
+temp/

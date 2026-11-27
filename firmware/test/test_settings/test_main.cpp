@@ -55,6 +55,7 @@ static Def boolDef(const char *key, const char *def, bool session = false) {
   Def d;
   d.key = key;
   d.label = key;
+  d.tip = "A switch.";
   d.type = Type::Bool;
   d.def = def;
   d.session = session;
@@ -65,6 +66,7 @@ static Def traceDef() {
   Def d;
   d.key = "log.trace";
   d.label = "Trace";
+  d.tip = "What goes in the log.";
   d.type = Type::Enum;
   d.def = "off";
   d.options = {{"off", "Off", ""}, {"on", "On", ""}, {"all", "All", ""}};
@@ -75,6 +77,7 @@ static Def secretDef() {
   Def d;
   d.key = "label.apiKey";
   d.label = "OpenAI API key";
+  d.tip = "Your OpenAI key.";
   d.type = Type::Secret;
   d.maxLen = 200;
   return d;
@@ -84,6 +87,7 @@ static Def listDef() {
   Def d;
   d.key = "net.allow";
   d.label = "Allowed addresses";
+  d.tip = "Who can open the page.";
   d.type = Type::StringList;
   d.def = "10.0.0.0/8\n192.168.0.0/16";
   d.maxLen = 18;
@@ -113,6 +117,7 @@ static void test_validation_messages() {
   Def s;
   s.key = "net.host";
   s.label = "Host name";
+  s.tip = "The drive's name.";
   s.type = Type::String;
   s.def = "amiga";
   s.maxLen = 8;
@@ -295,10 +300,37 @@ static void test_from_json() {
   TEST_ASSERT_FALSE(rep.ok());
 }
 
+static void test_from_json_all_or_nothing() {
+  Registry r;
+  r.add(gapDef());
+  r.add(boolDef("sound.mute", "off"));
+  r.add(traceDef());
+  // One bad value: nothing changes, and each problem is reported by key.
+  Report rep = r.fromJson(R"({"drive.gapMs":3000,"sound.mute":true,"log.trace":"loud","drive.gapMs2":1})", true);
+  TEST_ASSERT_FALSE(rep.ok());
+  TEST_ASSERT_EQUAL(0, rep.applied.size());
+  TEST_ASSERT_EQUAL(2, rep.invalid.size());
+  TEST_ASSERT_EQUAL_STRING("log.trace", rep.invalid[0].first.c_str());
+  TEST_ASSERT_EQUAL_STRING("Trace must be one of: off, on, all.", rep.invalid[0].second.c_str());
+  TEST_ASSERT_EQUAL_STRING("drive.gapMs2", rep.invalid[1].first.c_str());
+  TEST_ASSERT_EQUAL_INT64(1500, r.getInt("drive.gapMs"));
+  TEST_ASSERT_FALSE(r.getBool("sound.mute"));
+  rep = r.fromJson(R"({"drive.gapMs":50})", true);
+  TEST_ASSERT_EQUAL_STRING("Eject gap must be between 300 and 10000 ms.", rep.invalid[0].second.c_str());
+  rep = r.fromJson(R"({"sound.mute":[1]})", true);
+  TEST_ASSERT_FALSE(rep.ok());
+  // All good: all applied.
+  rep = r.fromJson(R"({"drive.gapMs":3000,"sound.mute":true,"log.trace":null})", true);
+  TEST_ASSERT_TRUE(rep.ok());
+  TEST_ASSERT_EQUAL(3, rep.applied.size());
+  TEST_ASSERT_EQUAL_INT64(3000, r.getInt("drive.gapMs"));
+  TEST_ASSERT_TRUE(r.getBool("sound.mute"));
+}
+
 static void test_to_json_schema() {
   Registry r;
   r.addGroup({"drive", "Drive", "How the drive behaves.", "disk", 1});
-  r.addGroup({"log", "Log", "", "", 0});
+  r.addGroup({"log", "Log", "What goes in the log.", "", 0});
   r.add(gapDef());
   r.add(traceDef());
   JsonDocument doc;
@@ -329,6 +361,30 @@ static void test_key_length() {
   TEST_ASSERT_FALSE(r.has("drive.bad"));
 }
 
+// The web UI shows every setting's label and tip, so a definition without them is refused, and
+// every refusal is kept for the firmware's boot check.
+static void test_tip_required_and_rejections_listed() {
+  Registry r;
+  std::string err;
+  TEST_ASSERT_TRUE(r.rejected().empty());
+  Def d = boolDef("sound.beep", "off");
+  d.tip.clear();
+  TEST_ASSERT_FALSE(r.add(d, &err));
+  TEST_ASSERT_TRUE(err.find("tip") != std::string::npos);
+  d = boolDef("sound.beep", "off");
+  d.label.clear();
+  TEST_ASSERT_FALSE(r.add(d));
+  TEST_ASSERT_FALSE(r.has("sound.beep"));
+  TEST_ASSERT_FALSE(r.addGroup({"sound", "Sound", "", "speaker", 1}));
+  TEST_ASSERT_TRUE(r.addGroup({"sound", "Sound", "The drive's sounds.", "speaker", 1}));
+  TEST_ASSERT_TRUE(r.add(boolDef("sound.beep", "off")));
+  TEST_ASSERT_FALSE(r.add(boolDef("sound.beep", "off")));  // duplicate (refused with the lock held)
+  const auto rej = r.rejected();
+  TEST_ASSERT_EQUAL(4, rej.size());
+  TEST_ASSERT_TRUE(rej[2].find("group sound") == 0);
+  TEST_ASSERT_TRUE(rej[3].find("already registered") != std::string::npos);
+}
+
 static void test_callbacks_after_save() {
   MapStore st;
   Registry r(&st);
@@ -354,6 +410,12 @@ static void test_callbacks_after_save() {
   int now = 0;
   r.onChange("drive.gapMs", [&](const Def &, const std::string &v) { now = atoi(v.c_str()); }, true);
   TEST_ASSERT_EQUAL(2000, now);  // ran once at registration
+
+  int any = 0;
+  r.onChange("*", [&](const Def &, const std::string &) { any++; });
+  r.set("drive.gapMs", "2500");
+  r.set("drive.forceWp", "off");
+  TEST_ASSERT_EQUAL(2, any);  // "*": every setting
 }
 
 static void test_min_length_and_check() {
@@ -361,8 +423,9 @@ static void test_min_length_and_check() {
   Def p;
   p.key = "ap.pass";
   p.label = "Setup network password";
+  p.tip = "The setup network's password.";
   p.type = Type::String;
-  p.def = "amigaretrodrive";
+  p.def = "retroamigadrive";
   p.minLen = 8;
   p.maxLen = 63;
   TEST_ASSERT_TRUE(r.add(p));
@@ -407,8 +470,10 @@ int main() {
   RUN_TEST(test_restart_flag);
   RUN_TEST(test_store_round_trip);
   RUN_TEST(test_from_json);
+  RUN_TEST(test_from_json_all_or_nothing);
   RUN_TEST(test_to_json_schema);
   RUN_TEST(test_key_length);
+  RUN_TEST(test_tip_required_and_rejections_listed);
   RUN_TEST(test_callbacks_after_save);
   RUN_TEST(test_min_length_and_check);
   return UNITY_END();

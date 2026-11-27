@@ -26,6 +26,10 @@ CONFIG_LWIP_IPV6=n
 CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# malloc() of more than 4 KB goes to PSRAM (default 16 KB): JSON documents and responses of the web
+# API left the internal heap at 16 KB free; at 4 KB it stays near 40 KB. Code that needs internal
+# or DMA memory asks for it with heap_caps_malloc().
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 CONFIG_LWIP_MAX_SOCKETS=16
 # 802.11r fast transition (FT-PSK): mesh home networks advertise it
 CONFIG_ESP_WIFI_11R_SUPPORT=y
@@ -43,3 +47,6 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
+# WebSocket guards: Host/Origin checked before the handshake, the client limit after it
+CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
+CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y

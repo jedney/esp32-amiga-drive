@@ -1,0 +1,168 @@
+{
+ "lines": [
+  {
+   "seq": 1,
+   "ms": 67,
+   "src": "console",
+   "lvl": "I",
+   "text": ""
+  },
+  {
+   "seq": 2,
+   "ms": 67,
+   "src": "console",
+   "lvl": "I",
+   "text": "Retro Amiga Drive 0.54 (Greaseweazle-compatible drive for FloppyBridge). Type 'help'."
+  },
+  {
+   "seq": 3,
+   "ms": 91,
+   "src": "console",
+   "lvl": "I",
+   "text": "disk sets: 7 from /disks.txt"
+  },
+  {
+   "seq": 4,
+   "ms": 121,
+   "src": "console",
+   "lvl": "I",
+   "text": "Greaseweazle-compatible device on native USB: 1209:4D69 serial GW020000000001, 24000000 Hz"
+  },
+  {
+   "seq": 5,
+   "ms": 131,
+   "src": "sys",
+   "lvl": "I",
+   "text": "I (1055) pp: pp rom version: e7ae62f"
+  },
+  {
+   "seq": 6,
+   "ms": 132,
+   "src": "sys",
+   "lvl": "I",
+   "text": "I (1057) net80211: net80211 rom version: e7ae62f"
+  },
+  {
+   "seq": 7,
+   "ms": 141,
+   "src": "sys",
+   "lvl": "I",
+   "text": "I (1066) phy_init: phy_version 712,87e8c20e,Apr 13 2026,18:51:10"
+  },
+  {
+   "seq": 8,
+   "ms": 179,
+   "src": "console",
+   "lvl": "I",
+   "text": "wifi: joining \"HomeNetwork\""
+  },
+  {
+   "seq": 9,
+   "ms": 180,
+   "src": "sys",
+   "lvl": "I",
+   "text": "I (1104) temperature_sensor: Range [-10°C ~ 80°C], error < 1°C"
+  },
+  {
+   "seq": 10,
+   "ms": 186,
+   "src": "console",
+   "lvl": "I",
+   "text": "web: admin page on port 80 (1 files, 3 KB packed)"
+  },
+  {
+   "seq": 11,
+   "ms": 186,
+   "src": "console",
+   "lvl": "I",
+   "text": "firmware 0.54   storage: flash ok   disk sets: 7 from /disks.txt"
+  },
+  {
+   "seq": 12,
+   "ms": 187,
+   "src": "console",
+   "lvl": "I",
+   "text": "set: dpaint  disk 1/4"
+  },
+  {
+   "seq": 13,
+   "ms": 187,
+   "src": "console",
+   "lvl": "I",
+   "text": "disk: loading    write-protect=on  disk-change=set  unsaved sectors=0"
+  },
+  {
+   "seq": 14,
+   "ms": 187,
+   "src": "console",
+   "lvl": "I",
+   "text": "drive: selected=none  motor=off  cyl=0 (not yet calibrated)  head=0  last flux status=Okay"
+  },
+  {
+   "seq": 15,
+   "ms": 187,
+   "src": "console",
+   "lvl": "I",
+   "text": "host: no emulator (DTR off)"
+  },
+  {
+   "seq": 16,
+   "ms": 187,
+   "src": "console",
+   "lvl": "I",
+   "text": "usb: not mounted  bus=none  sample_freq=24000000 Hz"
+  },
+  {
+   "seq": 17,
+   "ms": 187,
+   "src": "console",
+   "lvl": "I",
+   "text": "opt: gap=1500 ms  wp=off  trace=off  jitter=off"
+  },
+  {
+   "seq": 18,
+   "ms": 187,
+   "src": "console",
+   "lvl": "I",
+   "text": "wifi: joining \"HomeNetwork\"  ap: off"
+  },
+  {
+   "seq": 19,
+   "ms": 187,
+   "src": "console",
+   "lvl": "I",
+   "text": "time: not set (set from the internet once the drive is on your Wi-Fi)"
+  },
+  {
+   "seq": 20,
+   "ms": 4715,
+   "src": "sys",
+   "lvl": "I",
+   "text": "I (5639) esp_netif_handlers: sta ip: 192.168.1.50, mask: 255.255.255.0, gw: 192.168.1.1"
+  },
+  {
+   "seq": 21,
+   "ms": 4719,
+   "src": "sys",
+   "lvl": "I",
+   "text": "I (5643) mdns_mem: mDNS task will be created from internal RAM"
+  },
+  {
+   "seq": 22,
+   "ms": 4722,
+   "src": "console",
+   "lvl": "I",
+   "text": "wifi: joined \"HomeNetwork\" as 192.168.1.50 (amigadrive.local)"
+  },
+  {
+   "seq": 23,
+   "ms": 9722,
+   "src": "console",
+   "lvl": "I",
+   "text": "time: set from pool.ntp.org: 2026-11-27 17:06:07 NZDT"
+  }
+ ],
+ "last": 23,
+ "newest": 23,
+ "gap": false
+}

@@ -21,6 +21,13 @@ What counts towards the limit ("reply" figures)
   - ReadFlux.gap: the longest silence inside a flux stream.
   ReadFlux and Seek full times are reported too. Any 2.2 s timeout is a failure.
 
+Packet-loss regression
+  Issue #1 is resolved for the default 63-byte USB payload mode; see docs/usb-packet-loss.md.
+  Firmware 0.52 retains a saved UART override, `usb packet 64`, for other hosts. Record
+  `get usb.packet` before changing it for diagnostics and restore the selection afterwards.
+  Full-64 can still reproduce the Windows receive-cancellation loss. This probe checks flux;
+  usb_check.ps1 independently checks seeded SourceBytes and delayed-reader behaviour too.
+
 Modes
   ping   loop GetInfo(0)
   read   SetBusType(IBM-PC), Select 0, Motor 0 on, then loop Seek (random cylinder 0-79),
@@ -325,7 +332,13 @@ def main():
     ap.add_argument("--limit-ms", type=float, default=250)
     ap.add_argument("--json", metavar="FILE", help="also write the results as JSON")
     ap.add_argument("--dump", metavar="DIR", help="save each corrupt flux stream in DIR")
+    ap.add_argument("--progress", type=float, default=0, metavar="SECONDS",
+                    help="print periodic integrity totals (0 disables progress)")
+    ap.add_argument("--stop-on-error", action="store_true",
+                    help="end the soak after the first timeout or corrupt stream")
     args = ap.parse_args()
+    if args.progress < 0:
+        ap.error("--progress must be non-negative")
 
     port = args.port or find_port()
     if not port:
@@ -340,6 +353,7 @@ def main():
         print(f"{port}: {probe.identity}; mode {args.mode} for {args.seconds:g} s")
         end = time.perf_counter() + args.seconds
         probe.start = time.perf_counter()
+        next_report = probe.start + args.progress
         i = 0
         try:
             while time.perf_counter() < end:
@@ -348,6 +362,13 @@ def main():
                 else:
                     probe.read_track()
                 i += 1
+                if args.stop_on_error and (probe.timeouts or getattr(probe, "corrupt", 0)):
+                    break
+                if args.progress and time.perf_counter() >= next_report:
+                    print(f"{probe.elapsed()}: {len(probe.samples.get('ReadFlux', []))} reads, "
+                          f"{getattr(probe, 'flux_bytes', 0) / 1e6:.1f} MB, "
+                          f"{probe.timeouts} timeouts, {getattr(probe, 'corrupt', 0)} corrupt", flush=True)
+                    next_report = time.perf_counter() + args.progress
         except KeyboardInterrupt:
             # Let a flux stream in progress finish before closing the port, so the drive is
             # left waiting for a command rather than halfway through a transfer.
@@ -360,6 +381,7 @@ def main():
         return 2
 
     stats = summarise(probe.samples)
+    actual_seconds = time.perf_counter() - probe.start
     reply = [v["max_ms"] for k, v in stats.items() if k not in NOT_REPLY]
     worst = max(reply) if reply else 0.0
     ok = probe.timeouts == 0 and worst < args.limit_ms and not fatal and not getattr(probe, "corrupt", 0)
@@ -383,6 +405,7 @@ def main():
         with open(args.json, "w") as f:
             json.dump({"port": port, "identity": probe.identity, "mode": args.mode,
                        "seconds": args.seconds, "limit_ms": args.limit_ms, "stats": stats,
+                       "actual_seconds": actual_seconds, "flux_bytes": getattr(probe, "flux_bytes", 0),
                        "timeouts": probe.timeouts, "corrupt": getattr(probe, "corrupt", 0),
                        "errors": probe.errors,
                        "worst_reply_ms": worst, "fatal": fatal, "pass": ok}, f, indent=2)

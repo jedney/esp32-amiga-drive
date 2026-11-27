@@ -1,0 +1,173 @@
+@layer base {
+  @font-face {
+    font-family: "Topaz Unicode";
+    src: url("/fonts/topaz-unicode-regular.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Topaz Unicode";
+    src: url("/fonts/topaz-unicode-bold.woff2") format("woff2");
+    font-weight: 700;
+    font-display: swap;
+  }
+
+  html {
+    background: var(--screen);
+    color: var(--pen-text);
+    font: var(--font-size)/var(--line) var(--font);
+    scrollbar-color: var(--pen-fill) var(--window);
+  }
+  html:not([data-font="plain"]) {
+    -webkit-font-smoothing: none;  /* keep the pixel font crisp (macOS) */
+    font-smooth: never;
+    font-synthesis: none;
+  }
+  body {
+    min-height: 100dvh;
+    background: var(--screen);
+    container: shell / inline-size;
+  }
+  h1, h2, h3 { font-size: 1em; font-weight: 700; text-wrap: balance; }
+  p, li, dd { text-wrap: pretty; }
+  a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+  a:hover { color: var(--pen-fill); }
+  :focus-visible { outline: 2px solid var(--pen-fill); outline-offset: 2px; }
+  ::selection { background: var(--pen-fill); color: var(--fill-text); }
+  code, kbd, samp, pre { font-family: var(--font); font-size: 1em; }
+  .icon { width: 32px; height: 32px; flex: none; image-rendering: pixelated; }
+  .icon.small { width: 16px; height: 16px; }
+  .muted { color: var(--muted); }
+  .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* ---------------------------------------------------------------- the shell */
+  #shell {
+    display: grid;
+    grid-template: "bar bar" auto "menu page" 1fr / 11rem minmax(0, 1fr);
+    min-height: 100dvh;
+  }
+  #screenbar {
+    grid-area: bar;
+    position: sticky; top: 0; z-index: 10;
+    display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap;
+    min-height: 28px;
+    padding: 2px 8px;
+    background: var(--bar);
+    color: var(--bar-text);
+    border-bottom: var(--bw) solid var(--pen-shadow);
+  }
+  #screenbar .brand { font-weight: 700; white-space: nowrap; margin-right: auto; }
+  #chips { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    min-height: 24px; padding: 0 6px;
+    color: inherit; white-space: nowrap;
+    -webkit-touch-callout: none;
+  }
+  .chip[data-href] { cursor: pointer; }
+  .chip[data-href]:hover { background: var(--pen-fill); color: var(--fill-text); }
+  .chip:has(> .icon:only-child) { padding: 0 4px; }  /* icon-only chips: USB, unsaved changes */
+  .bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 14px; }
+  .bars i { display: block; width: 3px; background: currentColor; opacity: 0.25; }
+  .bars i:nth-child(1) { height: 4px; } .bars i:nth-child(2) { height: 7px; }
+  .bars i:nth-child(3) { height: 10px; } .bars i:nth-child(4) { height: 14px; }
+  .bars[data-n="1"] i:nth-child(-n+1), .bars[data-n="2"] i:nth-child(-n+2),
+  .bars[data-n="3"] i:nth-child(-n+3), .bars[data-n="4"] i { opacity: 1; }
+  #help-toggle {
+    width: 24px; height: 24px; font-weight: 700;
+    box-shadow: var(--bevel-out);
+    background: var(--bar); color: var(--bar-text);
+  }
+  #help-toggle[aria-pressed="true"] { box-shadow: var(--bevel-in); background: var(--pen-fill); color: var(--fill-text); }
+
+  #menu {
+    grid-area: menu;
+    display: flex; flex-direction: column; gap: 4px;
+    padding: var(--gutter) 8px;
+    align-self: start;
+    position: sticky; top: 32px;
+  }
+  .menu-item {
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    padding: 6px 4px; text-align: center; text-decoration: none;
+    -webkit-touch-callout: none;
+  }
+  .menu-item span { padding: 0 4px; }
+  .menu-item:hover { color: inherit; }
+  .menu-item:hover span { outline: 1px dotted currentColor; }
+  .menu-item[aria-current="page"] span { background: var(--pen-fill); color: var(--fill-text); }
+  .menu-item[aria-current="page"] .icon { filter: drop-shadow(2px 2px 0 var(--pen-shadow)); }
+  #menu .more { display: none; }
+
+  #page { grid-area: page; min-width: 0; padding: var(--gutter); }
+  #page > ard-window { max-width: 64rem; }
+
+  /* Narrow screens: the menu becomes a bottom bar; pages past the fourth go into "More". */
+  @container shell (width < 640px) {
+    #shell { grid-template: "bar" auto "page" 1fr "menu" auto / minmax(0, 1fr); }
+    #screenbar .brand { display: none; }
+    #chips { margin-right: auto; }
+    #menu {
+      position: sticky; bottom: 0; top: auto; z-index: 10;
+      flex-direction: row; justify-content: space-around; gap: 0;
+      padding: 4px 4px max(4px, env(safe-area-inset-bottom));
+      background: var(--window);
+      box-shadow: inset 0 var(--bw) 0 var(--pen-shine);
+    }
+    #menu .menu-item { flex: 1 1 0; min-width: 0; padding: 2px; }
+    #menu .menu-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #menu:has(.menu-item:nth-child(6 of .menu-item)) .menu-item[data-id]:nth-child(n+5 of .menu-item[data-id]) { display: none; }  /* five or more pages: four, then More */
+    #menu:has(.menu-item:nth-child(6 of .menu-item)) .more { display: flex; }
+    #page { padding: 8px; }
+  }
+
+  /* ---------------------------------------------------------------- Guru Meditation */
+  #guru {
+    position: fixed; inset: 0 0 auto; z-index: 1000;
+    padding: 12px var(--gutter);
+    background: #000; color: #FF0000;
+    border: 6px solid #FF0000;
+    text-align: center; font-weight: 700;
+    animation: guru-blink 1.6s steps(1) infinite;
+  }
+  #guru p + p { margin-top: 4px; }
+  @keyframes guru-blink { 50% { border-color: #000; } }
+  @media (prefers-reduced-motion: reduce) { #guru { animation: none; } }
+
+  /* ---------------------------------------------------------------- busy pointer */
+  html.busy, html.busy * { cursor: url("/img/busy.svg") 4 2, progress !important; }
+
+  /* ---------------------------------------------------------------- help mode */
+  html[data-help="on"] :is([data-tip], [tip]):not(#help-toggle) {
+    outline: 2px dashed var(--pen-fill); outline-offset: 1px; cursor: help;
+  }
+  [data-tip], [tip] { -webkit-touch-callout: none; }
+
+  /* ---------------------------------------------------------------- the tip */
+  #tip {
+    margin: 0; inset: auto;
+    max-width: min(34ch, calc(100vw - 16px));
+    padding: 4px 8px;
+    background: var(--tip-bg); color: var(--tip-text);
+    border: 2px solid var(--pen-fill);
+    box-shadow: 3px 3px 0 var(--pen-shadow);
+    font-weight: 400; text-align: left; text-wrap: pretty;
+    white-space: pre-wrap;  /* a tip may be a list, one line each (the DF0 title) */
+    pointer-events: none;
+    position: fixed;
+  }
+  #tip.anchored {
+    position-anchor: --tip-anchor;
+    position-area: block-end;
+    justify-self: anchor-center;
+    margin-top: 6px;
+    position-try-fallbacks: flip-block, flip-inline;
+  }
+  #tip:not([popover]) { z-index: 2000; }
+
+  /* ---------------------------------------------------------------- page transitions */
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: 120ms; }
+  @media (prefers-reduced-motion: reduce) {
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  }
+}

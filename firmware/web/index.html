@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en" data-theme="wb13">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="only light">
+<title>Retro Amiga Drive</title>
+<link rel="icon" href="/img/favicon.svg" type="image/svg+xml">
+<script>
+  // The theme and font chosen on this browser (Settings > Appearance), before anything is drawn.
+  try {
+    const t = localStorage.getItem('ard.theme'), f = localStorage.getItem('ard.font');
+    if (t) document.documentElement.dataset.theme = t;
+    if (f) document.documentElement.dataset.font = f;
+  } catch (e) { /* private mode */ }
+</script>
+<link rel="stylesheet" href="/css/layers.css">
+<link rel="stylesheet" href="/css/reset.css">
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/components.css">
+<link rel="stylesheet" href="/css/themes.css">
+<link rel="stylesheet" href="/css/print.css">
+<link rel="preload" href="/fonts/topaz-unicode-regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="modulepreload" href="/app.js">
+</head>
+<body>
+<div id="guru" role="alert" hidden>
+  <p>Software Failure. Lost contact with the drive — reconnecting…</p>
+  <p>Guru Meditation #00000003.ARD00001</p>
+</div>
+<div id="shell">
+  <header id="screenbar">
+    <span class="brand">Retro Amiga Drive</span>
+    <div id="chips" role="group" aria-label="Drive status"></div>
+    <button type="button" id="help-toggle" aria-pressed="false" aria-label="Help mode"
+      data-tip="Help mode: tap or click anything to see what it does, instead of using it. Press ? again to stop.">?</button>
+  </header>
+  <nav id="menu" aria-label="Menu"></nav>
+  <main id="page"><p class="muted">Connecting to the drive…</p></main>
+</div>
+<ard-toast-stack></ard-toast-stack>
+<div id="tip" popover="manual" role="tooltip"></div>
+<noscript><p style="padding:16px">The drive's admin page needs JavaScript. Turn it on for this address and reload.</p></noscript>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

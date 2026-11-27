@@ -1,0 +1,142 @@
+{
+ "present": true,
+ "loading": false,
+ "path": "/images/dp5.2_1.adf",
+ "hd": false,
+ "unsaved": 0,
+ "dos": "OFS",
+ "ok": true,
+ "volume": "DPaintV_Install",
+ "totalBlocks": 1760,
+ "bitmapValid": true,
+ "freeBlocks": 24,
+ "badBlocks": 0,
+ "entries": [
+  {
+   "name": "Catalogs",
+   "kind": "dir",
+   "size": 0,
+   "bad": false
+  },
+  {
+   "name": "Catalogs.info",
+   "kind": "file",
+   "size": 628,
+   "bad": false
+  },
+  {
+   "name": "Deutsch-DeluxePaintV",
+   "kind": "file",
+   "size": 17389,
+   "bad": false
+  },
+  {
+   "name": "Deutsch-DeluxePaintV.info",
+   "kind": "file",
+   "size": 702,
+   "bad": false
+  },
+  {
+   "name": "disk.info",
+   "kind": "file",
+   "size": 312,
+   "bad": false
+  },
+  {
+   "name": "DPaint",
+   "kind": "file",
+   "size": 605352,
+   "bad": false
+  },
+  {
+   "name": "DPaint.info",
+   "kind": "file",
+   "size": 5055,
+   "bad": false
+  },
+  {
+   "name": "DPlayer",
+   "kind": "file",
+   "size": 62848,
+   "bad": false
+  },
+  {
+   "name": "DPlayer.info",
+   "kind": "file",
+   "size": 3967,
+   "bad": false
+  },
+  {
+   "name": "file_id.diz",
+   "kind": "file",
+   "size": 72,
+   "bad": false
+  },
+  {
+   "name": "Fonts",
+   "kind": "dir",
+   "size": 0,
+   "bad": false
+  },
+  {
+   "name": "Fonts.info",
+   "kind": "file",
+   "size": 628,
+   "bad": false
+  },
+  {
+   "name": "Français-DeluxePaintV",
+   "kind": "file",
+   "size": 16919,
+   "bad": false
+  },
+  {
+   "name": "Français-DeluxePaintV.info",
+   "kind": "file",
+   "size": 703,
+   "bad": false
+  },
+  {
+   "name": "Install-DeluxePaintV",
+   "kind": "file",
+   "size": 16434,
+   "bad": false
+  },
+  {
+   "name": "Install-DeluxePaintV.info",
+   "kind": "file",
+   "size": 681,
+   "bad": false
+  },
+  {
+   "name": "Installer",
+   "kind": "file",
+   "size": 61340,
+   "bad": false
+  },
+  {
+   "name": "Libs",
+   "kind": "dir",
+   "size": 0,
+   "bad": false
+  },
+  {
+   "name": "Libs.info",
+   "kind": "file",
+   "size": 628,
+   "bad": false
+  },
+  {
+   "name": "ReadMe",
+   "kind": "file",
+   "size": 5695,
+   "bad": false
+  },
+  {
+   "name": "ReadMe.info",
+   "kind": "file",
+   "size": 625,
+   "bad": false
+  }
+ ]
+}

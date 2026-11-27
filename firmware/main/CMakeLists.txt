@@ -49,13 +49,34 @@ idf_component_register(
     SRCS "main.cpp" "media.cpp" "button.cpp" "gw_device.cpp" "drive_log.cpp" "sound.cpp" "status_led.cpp" "pins.cpp"
          "usb_dwc2.cpp" "uart_console.cpp" "hwtest.cpp" "console.cpp" "drive_cmds.cpp" "logtee.cpp" "settings_nvs.cpp"
          "net.cpp" "net_dns.cpp"
+         "web.cpp" "web_ws.cpp" "webui.cpp" "api_system.cpp" "api_drive.cpp" "api_settings.cpp" "api_console.cpp" "api_net.cpp"
     INCLUDE_DIRS "." "../include"
     REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia Settings LogRing IpAllowlist WebUtil
              joltwallet__littlefs espressif__led_strip nvs_flash log
              esp_app_format esp_hw_support esp_timer esp_driver_uart esp_driver_gpio esp_rom
              esp_driver_spi esp_driver_sdspi esp_driver_i2s fatfs sdmmc
              esp_wifi esp_netif esp_event lwip espressif__mdns
+             esp_http_server app_update esp_driver_tsens bblanchon__arduinojson
     EMBED_FILES ${EMBED_FILES_LIST})
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_include_directories(${COMPONENT_LIB} PRIVATE ${EMBED_DIR})
+
+    # The web UI (web/), packed by tools/pack_web.py into build/web: web_assets.bin (gzip blobs,
+    # linked in as _binary_web_assets_bin_start) and web_assets.h (path, type, ETag, offset,
+    # length). Re-packed when a file in web/ changes; adding or removing one re-runs CMake.
+    idf_build_get_property(build_dir BUILD_DIR)
+    idf_build_get_property(idf_python PYTHON)
+    set(WEB_OUT ${build_dir}/web)
+    file(GLOB_RECURSE WEB_SOURCES CONFIGURE_DEPENDS "${PROJECT_DIR}/web/*")
+    file(GLOB WEB_TOOLS "${PROJECT_DIR}/tools/pack_web.py" "${PROJECT_DIR}/tools/check_web.py")
+    add_custom_command(
+        OUTPUT ${WEB_OUT}/web_assets.bin ${WEB_OUT}/web_assets.h
+        COMMAND ${idf_python} "${PROJECT_DIR}/tools/pack_web.py" "${PROJECT_DIR}/web" "${WEB_OUT}"
+        DEPENDS ${WEB_SOURCES} ${WEB_TOOLS}
+        COMMENT "Packing the web UI"
+        VERBATIM)
+    add_custom_target(web_assets DEPENDS ${WEB_OUT}/web_assets.bin ${WEB_OUT}/web_assets.h)
+    add_dependencies(${COMPONENT_LIB} web_assets)
+    target_add_binary_data(${COMPONENT_LIB} ${WEB_OUT}/web_assets.bin BINARY DEPENDS web_assets)
+    target_include_directories(${COMPONENT_LIB} PRIVATE ${WEB_OUT})
 endif()

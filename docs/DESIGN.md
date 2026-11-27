@@ -16,9 +16,9 @@ The drive is an ESP32-S3 N16R8 that presents itself to an Amiga emulator as a **
 
 | Event | Behaviour |
 |---|---|
-| Console `insert <set>` | Eject any disk. Insert disk 1 of the set. |
+| Console `insert <set> [disk]`, or the web page | Eject any disk. Insert disk 1 of the set (or the disk given), after the eject gap if a disk was in. The disk number is the last word if it is a number and the whole text isn't itself a set name (a set may be called `Lemmings 2`). |
 | BOOT pressed (GPIO0), disk k of N in | Eject disk k. Hold "no disk" for the eject gap (default 1500 ms). Insert disk k+1, or disk 1 after disk N. With N = 1 the same disk goes back in (a forced disk change). Presses during the gap advance the pending disk. |
-| BOOT held 1.5 s, or console `remove` | Eject; the drive stays empty. |
+| BOOT held 1.5 s, console `remove`, or Eject on the web page | Eject; the drive stays empty. |
 | BOOT held 10 s | The setup network comes on (§11). The disk was already removed at 1.5 s. The saved Wi-Fi network is kept for a restart or `wifi join`. |
 | BOOT pressed, no set | Ignored (console message). |
 
@@ -68,7 +68,8 @@ savetest,!/images/test_b.adf
 | `main/console.*`, `main/drive_cmds.*` | The console command registry and the generic commands (`help`, `get`, `set`, `reset`, `log`); the drive and storage commands (`status`, `insert`, `adf`, `opt`, `ls`, ...) |
 | `lib/LogRing`, `main/logtee.*` | The log ring (§8): console, `[evt]` and ESP-IDF log lines in 64 KB of PSRAM |
 | `main/net.*`, `main/net_dns.*` | Wi-Fi (§11): the setup network, joining, fallback, mDNS, SNTP, the `wifi`/`net`/`ip` commands; the captive DNS task |
-| `lib/IpAllowlist`, `lib/WebUtil` | Who may open the admin page (§11); the captive DNS reply builder (`DnsReply.h`) |
+| `lib/IpAllowlist`, `lib/WebUtil` | Who may open the admin page (§11); the captive DNS reply builder (`DnsReply.h`); URL, query and route parsing, the Host/Origin guard, ETags and UTF-8 cleanup for the web server (`WebUtil.h`) |
+| `main/web.*`, `main/web_ws.*`, `main/webui.*`, `main/api_*.cpp` | The admin web server (§12): guards, routing, web workers, the packed web UI; the WebSocket hub and state providers; the menu manifest; the JSON API handlers |
 | `main/main.cpp` | Wiring, `app_main` (starts task `main` on core 1: console line reader, button, changer, LED) |
 | `main/app.h`, `main/uart_console.cpp` | Platform helpers (`millis`, `delay`, string helpers), `console::Out` (where command output goes) and `CONSOLE` on UART0 (115200 baud) through the ESP-IDF UART driver. The firmware is plain ESP-IDF; there is no Arduino layer. |
 
@@ -77,7 +78,8 @@ savetest,!/images/test_b.adf
 **USB:**
 - **No TinyUSB.** The stack is a port of the Greaseweazle firmware's own (Unlicense): `lib/GwUsb` (plain C++, host-tested) and `main/usb_dwc2.*` (the controller). The descriptors are Greaseweazle's: one non-composite CDC-ACM function (device class 2), notification endpoint 0x81, bulk 0x02 OUT and 0x83 IN, 64 bytes, Full Speed. Windows binds its built-in `usbser` driver.
 - **One task owns USB.** The protocol task polls the controller, runs the protocol, and keeps polling while the protocol waits out a mechanical delay (step, settle, motor). The controller's interrupt only wakes that task, and masks itself until the task has looked. Nothing else may touch USB; there are no cross-task or cross-core races.
-- **Link:** IN data goes through a 4 KB ring and leaves in 64-byte packets, one per transfer, as Greaseweazle sends them (about 480 KB/s). Only the end of a reply or stream is flushed (a short packet, or a zero-length packet after full ones); a stream never contains a short packet part-way. OUT data stays in the controller's packet queue (32 packets) until the protocol reads it; when that is full the host is NAKed, so nothing is lost. Transfers of up to 6 packets (`MULTI_PACKET`) reach about 640 KB/s but lost one packet in a soak, so they are off (protocol doc §6.1).
+- **Link:** IN data goes through a 4 KB ring. The endpoint descriptor's MPS remains 64, but **from 0.49 the payload limit is 63**, making each packet short and completing its host USB read immediately. This is an explicit packet-pattern deviation from real Greaseweazle; the CDC serial byte stream, descriptors and protocol bytes are unchanged. It targets the Windows cancellation of partly filled bulk reads (GitHub #1; protocol doc §6.1), which fixed delays did not reliably prevent. There are no inserted pacing gaps in this mode. The ACK is still its own short packet, and a pending flush backpressures later writes. Ending on an exact multiple of 63 needs no extra ZLP because the last packet is already short. Full 64-byte packets, batching and 4 KB timing guards remain available for diagnostic comparison (`usb packet`, `usb batch`, `usb pace`), applied by the USB task alone. A short packet, bus reset or output cancellation restarts the timing budget; recovery reloads do not advance it. OUT packets remain in the controller queue until consumed, with NAK backpressure when full. Ordinary/stalled-reader integrity checks and a loaded 30-minute soak pass, with measured body throughput 2.4% higher than full-64 / 1.25 ms pacing (TEST_PLAN).
+- **Saved packet size (0.52):** `usb.packet` is an advanced, persistent enum setting (`63` default, or `64`). `usb packet <63|64>` saves through the settings registry/NVS and queues the change for the USB task; `set usb.packet <63|64>` uses the same path. Settings are loaded before task startup, and the USB task applies the saved payload limit before connecting the controller. The descriptor MPS remains 64. `reset usb.packet` erases the override and restores 63. Change it with the emulator closed. Full-64 remains a compatibility fallback; it does not repair the Windows cancellation path. Pacing and batch controls remain temporary diagnostics.
 - **Clear comms** (SET_LINE_CODING to 10000 baud) or a bus reset: the link stops reading from the controller until the protocol has reset, so nothing the host sends afterwards is lost or read early; the reset then drops queued input and output and frees an IN transfer that a departed host never collected.
 - **Bus reset:** as Greaseweazle, also stops the motors and deselects.
 - **Host stalls (3 s):** if the host takes none of the output (a reply or a stream) for 3 s, or sends none of a WriteFlux's or SinkBytes' data for 3 s, the protocol drops the output (or abandons the write; nothing reaches the disk), logs ABANDONED, and waits for a command. An emulator that quits mid-read or mid-write and is started again more than 3 s later gets a clean session, although FloppyBridge never sends clear comms. A real Greaseweazle waits forever (protocol doc §6).
@@ -85,7 +87,7 @@ savetest,!/images/test_b.adf
 - **Endpoint halt:** CLEAR_FEATURE(ENDPOINT_HALT) and GET_STATUS(interface/endpoint) are answered (Greaseweazle STALLs them).
 - **FIFO RAM:** `GHWCFG3` reports 200 words; the top 56 of the 256 lines belong to the endpoint-information area unless `GDFIFOCFG` is reprogrammed. The driver sizes its FIFOs from `GHWCFG3` (RX 56 words, EP0–2 16 each, bulk IN 96).
 - **FIFO access is atomic.** A packet is written to a TX FIFO, or popped from the RX FIFO, inside a critical section, and the interrupt handler masks the USB interrupt at the CPU's interrupt controller rather than touching the USB controller. The DWC2 programming guide forbids other controller accesses in the middle of a FIFO packet; before this rule was kept, streams were now and then corrupted or stopped (protocol doc §6.1).
-- **The FIFO code runs from IRAM** (`read_packet`, `start_in`: transfer size, endpoint enable and fill in one critical section), so the two cores' shared instruction cache can't stall a packet part-way. It was added while chasing packets lost during Wi-Fi scans (protocol doc §6.1, still open); its effect isn't proven.
+- **The FIFO code runs from IRAM** (`read_packet`, `start_in`: transfer size, endpoint enable and fill in one critical section), so the two cores' shared instruction cache can't stall a packet part-way. Retained as hardening from the packet-loss investigation; it was not established as that bug's fix. The captured loss was in Windows CDC cancellation, resolved for the default configuration by 63-byte payloads; see the [resolution](usb-packet-loss.md).
 - **Safety nets:** before a bulk IN packet is loaded, words left in its FIFO are flushed (they would corrupt the stream); a packet that the host has been polling for and not received for 20 ms is loaded again. Neither has triggered since FIFO access became atomic; `usb` counts both.
 - The console's `usb` command shows the link, the protocol state, stalled control requests and the controller's registers (read by the protocol task, which alone touches USB).
 
@@ -105,6 +107,8 @@ savetest,!/images/test_b.adf
 Every drive operation is posted as an event: select, motor, seek, head, read/write/erase flux, NoClickStep, disk change, eject, insert, button, reset, bus type, watchdog, comms reset, params, load, flush.
 - Each post calls `soundEvent(type, a, b)` at once, in the task where it happened. It produces no output yet, and must stay cheap and non-blocking.
 - Events go to a queue that the main loop prints as `[evt]` lines (setting `log.trace`, default off; `opt trace on|off|all`), for example `[evt] 12345 ms  SEEK 0->79 (79 steps, 3.0 ms/step)`. Seek and read events carry their start time and duration.
+- **Listeners** (`eventlog::addListener`) see every event in the main loop, whatever the trace level: the web API raises its disk toasts there (never in the USB task).
+- **Track map:** each read or write event stamps its track (cylinder × 2 + head); `eventlog::trackAges()` gives seconds since, for the web page's track map (state provider `tracks`, 1 s).
 - `stats` shows the counters: steps in/out, direction changes, step rate, motor run time, the host's SetParams delays, reads/writes, loads and saves.
 
 ## 8. Console, settings and log
@@ -118,19 +122,19 @@ Commands are registered by the module that owns them (`console::add`, `main/cons
 
 | Command | Action |
 |---|---|
-| `help`, `status`, `disks`, `reload`, `ls [dir]` | Status: firmware version, set, disk k/N, cylinder, head, motor, selected unit, disk change, write protect, unsaved sectors, last flux status, sample_freq |
-| `insert <set>`, `next`, `remove` | `next` = press BOOT; `remove` = hold BOOT |
+| `help`, `status`, `disks`, `reload`, `ls [dir]` | Status: firmware version, set, disk k/N (and the disk going in, with the time left in the gap), the volume name, cylinder, head, motor, selected unit, disk change, write protect, unsaved sectors, last flux status, sample_freq |
+| `insert <set> [disk]`, `next`, `remove` | `next` = press BOOT; `remove` = hold BOOT |
 | `adf` | Volume name, DOS type, free space and root directory of the inserted disk, from its PSRAM copy |
 | `get [key\|group]`, `set <key> <value>`, `reset <key>` | Settings (below). Secrets show only `set`/`not set`. |
 | `opt gap <ms>`, `opt wp on\|off`, `opt trace on\|off\|all`, `opt jitter on\|off` | Short forms of `set drive.gapMs`, `drive.forceWp`, `log.trace`, `drive.jitter`; each then prints `status` |
 | `log [n]` | The last n lines of the log ring (default 20): sequence number, time, source, text |
 | `stats`, `sync`, `newdisk <path>`, `seed [force]`, `bench file <path>` | Counters, save now, create an empty 880 KB image, restore the writable test disks, file read speed |
-| `usb` | USB link, protocol state and controller registers (diagnostics) |
+| `usb`; `usb packet <63\|64>` | USB diagnostics; select and save the compatibility payload size (default 63). `usb batch <1..6>` and `usb pace <0..2000\|legacy>` remain temporary diagnostics. |
 | `wifi`, `wifi scan`, `wifi join <ssid> [pass]`, `wifi forget`, `wifi ap on\|off`, `net allow [add\|remove <range>\|reset]`, `ip` | Network (§11) |
 | `hw sd`, `hw sdbench [kHz [force]]`, `hw rfid [s]`, `hw beep` | **Temporary** bring-up tests (`main/hwtest.cpp`, to be replaced by the real drivers): SD card mount + write/read-back/delete; SD timing of the four Deluxe Paint images (`force` sets the clock even if the card refuses high-speed mode: out of spec, measurement only); RC522 version + two different card UIDs; 3 s amplifier tone with a volume slide. Each ends `HWTEST <name> PASS\|FAIL` and returns its pins to `pins::idle()`. |
 
 ### Settings
-A module declares each setting once (`lib/Settings`) in its `begin()`: a key `group.name` of at most 15 characters, the type, default, range or options, a label, a plain-language tip and flags. The console, and later the web API and the web UI's forms, all use the same registry.
+A module declares each setting once (`lib/Settings`) in its `begin()`: a key `group.name` of at most 15 characters, the type, default, range or options, a label, a plain-language tip and flags. The console, the web API and the web UI's forms all use the same registry. The registry refuses a setting without a label or tip, and a group without a title or tip (the web UI shows them); `main.cpp` prints every refusal once the modules have started and then stops at an `assert`, so a missing tip shows on the bench at once.
 - **Types:** bool, int (range, step, unit), enum, string (minimum and maximum length, allowed characters), text, secret, list. A string or list setting may also have a `check` function, which can refuse a value or rewrite it into its canonical form (an IPv4 address; a range with its host bits cleared).
 - **Validation** comes first and gives plain-language errors ("Eject gap must be between 300 and 10000 ms."). Then the value is saved, and the owning module's change callback runs (outside the registry lock). Setting an unchanged value writes nothing.
 - **Stored in NVS** (namespace `ard`), one blob per setting under its own key; NVS commits each write atomically. `settings::begin()` initialises NVS, and erases it if its format is unusable.
@@ -143,13 +147,14 @@ A module declares each setting once (`lib/Settings`) in its `begin()`: a key `gr
 | `drive.gapMs` | int 300–10000 ms | 1500 | yes | Eject gap |
 | `drive.forceWp` | bool | off | session | Treat every disk as write-protected |
 | `drive.jitter` | bool | off | session | Read jitter (±1 tick) |
+| `usb.packet` | 63 / 64 | 63 | yes | Bulk IN payload size; compatibility override, applied before USB connects at startup (advanced). |
 | `log.trace` | off / on / all | off | yes | Drive operations as `[evt]` lines |
 | `sound.volume` | int 0–100 % | 60 | yes | Volume (nothing plays yet) |
 | `sound.mute`; `sound.motor`, `sound.step`, `sound.insert`, `sound.eject` | bool | off; on | yes | Mute; per-sound switches |
 | `wifi.ssid`, `wifi.pass` | string ≤ 32; secret ≤ 64 | "" | yes | The home network (group `wifi`) |
 | `wifi.host` | string 1–32, `a-z 0-9 -` | `amigadrive` | yes | DHCP host name and mDNS name (`amigadrive.local`) |
 | `wifi.ipMode`; `wifi.ip`, `wifi.mask`, `wifi.gw`, `wifi.dns` | dhcp / static; IPv4 or empty | dhcp; "" | yes | Fixed address (advanced) |
-| `ap.ssid`, `ap.pass` | string 1–32; string 8–63 | `AmigaRetroDrive`, `amigaretrodrive` | yes | The setup network (group `wifi`). The password is a plain string: its default is printed in the README. |
+| `ap.ssid`, `ap.pass` | string 1–32; string 8–63 | `RetroAmigaDrive`, `retroamigadrive` | yes | The setup network (group `wifi`). The password is a plain string: its default is printed in the README. |
 | `ap.mode`, `ap.channel` | auto / always; int 1–13 | auto; 6 | yes | When the setup network is on; its channel (advanced) |
 | `net.allow` | list of IPv4 ranges | the RFC 1918 ranges | yes | Who may open the admin page (group `net`) |
 | `time.zone` | enum of IANA names (24 zones) | `Pacific/Auckland` | yes | Mapped to a POSIX TZ rule (group `time`) |
@@ -206,7 +211,7 @@ All allocations are in `main/pins.h`; modules take their pins from there.
 | connected | An IPv4 address (DHCP, or the fixed one) | mDNS and SNTP start. The setup network turns off at once after a boot-time join, or 60 s after a join made while it was on or had a device on it (so the page there can show the new address). `ap.mode` = always keeps it on. |
 | fallback | A join hasn't worked within 30 s | Setup network on, the reason logged ("Wrong password", "Network not found", "No IP address from the router", …). The saved network is tried again every 120 s; not while a device is on the setup network, because a scan takes the radio off its channel. |
 
-**Setup network** (decision D2): SSID `ap.ssid` (`AmigaRetroDrive`), WPA2-PSK `ap.pass` (`amigaretrodrive`), channel `ap.channel` (6; it follows the home network's channel while both are up), at most 4 devices. Address 1.2.3.4/24, gateway 1.2.3.4, DHCP leases 1.2.3.10–1.2.3.60, DNS 1.2.3.4, DHCP option 114 (captive-portal URI) `http://1.2.3.4/`. 1.2.3.4 is a public address, harmless on an isolated network with no uplink.
+**Setup network** (decision D2): SSID `ap.ssid` (`RetroAmigaDrive`), WPA2-PSK `ap.pass` (`retroamigadrive`), channel `ap.channel` (6; it follows the home network's channel while both are up), at most 4 devices. Address 1.2.3.4/24, gateway 1.2.3.4, DHCP leases 1.2.3.10–1.2.3.60, DNS 1.2.3.4, DHCP option 114 (captive-portal URI) `http://1.2.3.4/`. 1.2.3.4 is a public address, harmless on an isolated network with no uplink.
 
 **Captive DNS** (`main/net_dns.*`, packet builder `lib/WebUtil` `DnsReply.h`): while the setup network is up, a UDP server bound to 1.2.3.4:53 answers every A query with 1.2.3.4 (TTL 60). AAAA and other types get NOERROR with no answers; malformed packets are dropped. Only the first question of a query is answered.
 
@@ -218,6 +223,57 @@ All allocations are in `main/pins.h`; modules take their pins from there.
 
 **IPv4 only:** `CONFIG_LWIP_IPV6=n`; the drive has no IPv6 address (`ping -6 amigadrive.local` fails).
 
-**Allowlist** (`lib/IpAllowlist`, setting `net.allow`): ranges `a.b.c.d/n` (or one address); host bits are cleared on entry (`192.168.1.7/24` → `192.168.1.0/24`). Default: the RFC 1918 ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`. The setup network `1.2.3.0/24` and loopback are always allowed and aren't in the editable list, so an empty list means "only devices on the setup network". `wouldLockOut()` tells the UI when a change would shut out the browser making it. The web server enforces it.
+**Allowlist** (`lib/IpAllowlist`, setting `net.allow`): ranges `a.b.c.d/n` (or one address); host bits are cleared on entry (`192.168.1.7/24` → `192.168.1.0/24`). Default: the RFC 1918 ranges `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`. The setup network `1.2.3.0/24` and loopback are always allowed and aren't in the editable list, so an empty list means "only devices on the setup network". `wouldLockOut()` tells the UI when a change would shut out the browser making it. The web server enforces the list when a connection opens (§12).
 
 **Console:** `wifi` (status), `wifi scan` (blocks about 2 s; networks de-duplicated by name, strongest first), `wifi scantest <s>` (scans back to back in a task of its own and prints a summary: the Wi-Fi load for USB test L1-W), `wifi join <ssid> [password]` (a name with spaces in "quotes"; the password is the rest of the line), `wifi forget`, `wifi ap on|off`, `net allow`, `net allow add|remove <range>`, `net allow reset` (the last resort if the web page is locked out), `ip`. `status` ends with the Wi-Fi line and the clock.
+
+## 12. Web server
+The admin page is served by the drive itself: ESP-IDF's `esp_http_server` on port 80, IPv4 only, started after Wi-Fi and listening on every interface (the setup network and the user's network). The API contract, with every endpoint and message, is [web-api.md](web-api.md).
+
+**Threads** (all on core 1; the protocol task keeps core 0 to itself):
+
+| Task | Priority | Does |
+|---|---|---|
+| `httpd` (the server) | 5, 8 KB stack | Accepts connections, runs the guards and ordinary handlers, and alone sends WebSocket frames |
+| `web_w0`, `web_w1` (web workers) | 4, 12 KB each | Requests flagged `ASYNC` (Wi-Fi scan and join, console lines, restart, saving disk changes) and WebSocket console commands. With both busy, an `ASYNC` request gets `503 busy`. |
+| `web_hub` | 2, 6 KB | Polls the state providers every 250 ms and forwards new log lines every 100 ms; keepalive |
+
+Ordinary handlers must return quickly and never do file I/O; anything that may take long is `ASYNC`. Settings writes (NVS, a few ms) are fine in the server task.
+
+**Guards.**
+- **Allowlist:** `open_fn` checks the peer against `net.allow` (rebuilt on change) and closes a refused connection before any request is read. A non-IPv4 peer is closed too. Refused addresses are logged once a minute; esp_http_server's own per-connection messages are silenced (they would let any host on the network fill the log ring).
+- **Host:** must name the drive: the station address, `1.2.3.4`, `<wifi.host>` or `<wifi.host>.local`. A wrong Host on a connection that arrived at 1.2.3.4 is redirected to `http://1.2.3.4/` (captive portal: covers `generate_204`, `hotspot-detect.html`, `connecttest.txt`, `ncsi.txt`); on the user's network it gets `421` (DNS rebinding).
+- **State-changing requests** need `X-ARD: 1` (a non-CORS-safe header, so a cross-site page must preflight, and the drive refuses preflights) and an `Origin`, if present, that names the drive. JSON bodies: `application/json`, at most 16 KB.
+- **WebSocket upgrade:** the Host and Origin rules, checked in the pre-handshake callback.
+- **`web.devOrigin`** (advanced, empty by default) adds one accepted origin with CORS headers, for `tools/webdev.py`.
+
+**Routing.** esp_http_server has one catch-all handler per method (and `/ws`); the drive matches its own route table (`web::on(method, pattern, fn, flags)`, patterns from `lib/WebUtil`: `*` one segment, `**` the rest), so the guards run once for every request and an unknown `/api/*` path gets a JSON 404. Other GET paths serve the web UI, with `index.html` for client-side routes.
+
+**Web UI files** (decision D6/D7): `web/` is packed at build time by `tools/pack_web.py` (gzip level 9, mtime 0) into `build/web/web_assets.bin`, linked into the firmware, with a table (`web_assets.h`: path, MIME type, ETag = 16 hex digits of the SHA-256 of the gzip bytes, offset, length). Served gzip-encoded with the ETag and `Cache-Control: no-cache` (`no-store` for `index.html`); `If-None-Match` gets `304`. The UI always matches the firmware and works offline on the setup network. Before packing, `tools/check_web.py` fails the build if a control in `web/` has no tooltip (§13).
+
+**WebSocket hub** (`/ws`, at most 4 clients; a fifth is closed with code 1013).
+- **State providers:** `state::provide(name, fn, periodMs)`. Each is serialised on its period and compared with the last copy; only changed providers are sent. A new feature gets live data on the page by registering a provider. Now: `drive`, `tracks` (1 s), `net`, `sys` (2 s), `rev`. `drive.volume` is the inserted disk's volume name, read from its root block in the RAM copy (one 512-byte copy under the media lock per check, no file I/O).
+- **Log:** the hub reads the log ring itself from a cursor (no second queue), in frames under 8 KB. A client more than 64 KB behind skips lines and is told (`gap`).
+- **Sending:** each client has a queue; one server job (`httpd_queue_work`) sends whatever is waiting, so the server's small control queue never fills. A send that fails, or blocks for 2 s, drops the client. The server pings every 20 s and closes a client silent for 60 s.
+- **Console:** `cmd` runs in a web worker through `console::run` with output capped at 16 KB; the line (passwords masked) goes into the log ring with source `web`.
+
+**Memory.** Internal RAM is the scarce resource with Wi-Fi, lwIP and the server running: `malloc` of more than 4 KB goes to PSRAM (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`; IDF's default 16 KB let a 9 KB settings response take the internal free minimum down to 16 KB, now about 40 KB). Code that needs internal or DMA memory asks for it with `heap_caps_malloc`.
+
+**Console:** `web` shows the request, refusal and busy counters, the busy workers and WebSocket clients.
+
+**Tools:** `tools/webdev.py` serves `web/` from disk (`--drive <ip>` proxies the API, `--mock` answers from `tools/webdev_fixtures/`); `tools/webtest.py` checks the board (TEST_PLAN W1–W17).
+
+## 13. Web UI
+The admin page (`firmware/web/`): plain ES modules, custom elements and modern CSS, with no framework, no build toolchain and nothing from the internet (the setup network has none). How to extend it, the theme tokens and the components: [WEB_UI.md](WEB_UI.md).
+
+- **Shell** (`app.js`): the screen title bar with live status chips (DF0 with a floppy lit like the drive's LED, red only while writing, and the disk's title, whose tip lists the loaded collection's disks in order with `>` at the one in the drive; a USB icon: a plug while a computer is connected, a computer while an emulator uses the drive, none without one; SD; RFID; Wi-Fi signal; a crossed-out power symbol while disk changes are unsaved; the `?` help toggle), the drawer menu built from `GET /api/ui` (a bottom bar with "More" on narrow screens), and one Workbench window per page. Pages are ES modules, imported the first time they're shown; the firmware decides which exist (`webui::addPage`, with an optional capability), so a feature's page appears only with the feature.
+- **Live data** (`core/ws.js`, `core/store.js`): the WebSocket's state providers go into a store that pages watch by path (`drive.led`). While the WebSocket is down the page polls `GET /api/state`. The drive sends `sys` every 2 s, so 2 s of silence gets a ping, 3 s shows the **Guru Meditation** band, and 4.5 s drops the socket and reconnects: a restarting drive never closes its sockets. When contact returns after the band, the page reloads itself (the restart is often a firmware update, with a new web UI); a `hello` from different firmware reloads it too. The router lets reloads through rather than turning them into in-page navigations.
+- **Tips:** every control has a plain-language tip (`tip=`/`data-tip=`), shown after 400 ms hover, on keyboard focus, after a 500 ms long press, or on a tap in help mode. `tools/check_web.py` enforces this at build time; `webui::addPage` asserts a tip, and the settings registry refuses a setting or group without one (checked at boot, §8).
+- **Settings** are drawn from the schema (`<ard-settings-form>`): a new setting appears in its group with no front-end work. Each change is saved on its own (switches, sliders and cycle gadgets 500 ms after the last change; text, password and list fields on Enter or leaving the field). A save check can veto a change: the Network access tab warns before an allowlist change would lock this browser out.
+- **Look:** Workbench 1.3 (default), Workbench 3.1 and high-contrast themes, and the Topaz Unicode font (ISC; or the system font), chosen per browser under Settings > Appearance. Icons are 16 × 16 pixel art drawn with the theme's pens (`tools/icons.txt` → `tools/make_icons.py` → `img/icons.svg`).
+- **Pages now:**
+  - **DF0:** (`pages/drive.js`, the default page): a drawing of the drive whose slot and LED follow `drive`; the collection, disk k of N, volume, DD/HD, write protection and path; the eject-gap countdown or "Loading…"; Next disk, Choose disk, Eject, Insert… (a searchable list of collections) and Save now (while changes are unsaved). Activity: "Emulator connected" / "No emulator" / "USB not connected" with DTR and bus; motor, cylinder, head and selected unit; a head-position bar; an 80 × 2 track map, green for reads and red for writes, fading over a minute, each cell's tip saying when. The disk's files (`/api/drive/dir`, refetched on a disk change and once changes are saved) with a free-space gauge, and the drive's counters.
+  - **Console** (`pages/console.js`): the log (history from `GET /api/log`, then the WebSocket; polling while it's down), up to 5000 lines in the browser, drawn virtually; source, level and text filters; pause (also by scrolling up), clear, download; the `log.trace` level. A command line (`1>`) with history (↑/↓, `localStorage`) and Tab completion, output shown under the command; buttons for the `WEB` commands; a searchable list of every command.
+  - **Settings:** every group as a tab, plus Appearance (theme, font, help mode on touch screens). Panels above some groups: Wi-Fi (status, scan, join with a result that says where the drive is now, forget), Network access (this browser's address, an allowlist editor that names each range and shows the effect before saving, a lockout warning, restore defaults), Sound, Drive (the FloppyBridge warning under 1000 ms), Time (the drive's clock).
+  - **About:** version, health (memory and PSRAM with their lowest, uptime, temperature, Wi-Fi with signal and channel, the clock and where it came from), licences, **Restart** and **Run setup again**.
+- **First-time setup** (`core/wizard.js`): offered to a browser on the setup network while no Wi-Fi network is saved and `ui.wizardDone` is off. Welcome, join your Wi-Fi (scan, password), done (the new address, and how the BOOT button changes disks). "Skip setup" is always there; finishing or skipping sets `ui.wizardDone`.

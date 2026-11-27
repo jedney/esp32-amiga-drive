@@ -2,18 +2,19 @@
 // Plain C++17, no ESP-IDF dependencies.
 //
 // A port of the Greaseweazle firmware's own USB stack (Keir Fraser, Unlicense:
-// greaseweazle-firmware src/usb/core.c, config.c, cdc_acm.c), so enumeration, descriptors, the
-// line-coding handling and the packet framing behave like a real Greaseweazle. The controller
-// itself is behind the packet-level Hw interface (main/usb_dwc2.* on the ESP32-S3), which mirrors
-// that firmware's usb_driver.
+// greaseweazle-firmware src/usb/core.c, config.c, cdc_acm.c), following its enumeration,
+// descriptors and line-coding handling. The documented 63-byte payload default is an explicit
+// packet-pattern deviation for Windows CDC cancellation (docs/usb-packet-loss.md); saved
+// full-64 mode remains available. The controller is behind the packet-level Hw interface
+// (main/usb_dwc2.* on the ESP32-S3), which mirrors that firmware's usb_driver.
 //
 // Everything here runs in one task: the hardware is polled (poll()), never driven from an
 // interrupt handler or a second task. That is what makes it safe (docs/DESIGN.md, USB).
 //
 // On top of the packets, Link implements gw::Transport (a byte stream):
-//   - IN (to the host): a 4 KB ring, sent in whole 64-byte packets (as many per transfer as the
-//     controller's txMax allows; one on the ESP32-S3); a short packet, or a zero-length packet
-//     after a run of full ones, only on flush().
+//   - IN (to the host): a 4 KB ring, with payloads capped by the controller's txMax (63 by
+//     default on the ESP32-S3; saved usb.packet can select 64). In full-MPS mode, flush() ends
+//     the transfer with a short packet or ZLP.
 //   - OUT (from the host): the controller's packet queue, read byte-wise.
 //   - clear() (Greaseweazle's "clear comms") drops queued input, the ring, and any IN transfer
 //     still waiting in the controller for a host that has stopped reading.
@@ -52,8 +53,10 @@ struct Hw {
   // Start one IN transfer of len bytes (0 = a zero-length packet). len <= txMax(ep); it is
   // split into max-packet-size packets, so only the last may be short.
   virtual void write(uint8_t ep, const void *buf, uint32_t len) = 0;
+  // May be below the descriptor MPS to make each byte-stream transfer a short packet.
   virtual uint32_t txMax(uint8_t ep) = 0;
-  // Abandon an IN transfer the host hasn't collected; txReady() is true afterwards.
+  // Reset IN output state, abandoning any transfer the host hasn't collected. Also valid
+  // when idle; txReady() is true afterwards.
   virtual void abortTx(uint8_t ep) = 0;
   virtual void stall(uint8_t ep) = 0;
   // CLEAR_FEATURE(ENDPOINT_HALT): clear any STALL on this endpoint (0x80 = IN) and reset its data

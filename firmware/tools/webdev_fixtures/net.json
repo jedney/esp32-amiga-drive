@@ -1,0 +1,29 @@
+{
+ "state": "connected",
+ "ssid": "HomeNetwork",
+ "ip": "192.168.1.50",
+ "mask": "255.255.255.0",
+ "gw": "192.168.1.1",
+ "dns": "192.168.1.1",
+ "rssi": -41,
+ "channel": 1,
+ "host": "amigadrive",
+ "lastError": "",
+ "timeValid": true,
+ "ap": {
+  "up": false,
+  "forced": false,
+  "clients": 0,
+  "ssid": "RetroAmigaDrive",
+  "ip": "1.2.3.4"
+ },
+ "allow": [
+  "192.168.1.30/8",
+  "172.16.0.0/12",
+  "192.168.0.0/16"
+ ],
+ "always": [
+  "1.2.3.0/24"
+ ],
+ "callerIp": "192.168.1.20"
+}

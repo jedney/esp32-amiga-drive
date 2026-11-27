@@ -4,7 +4,7 @@
 A 3D-printed Commodore A1011-style external floppy drive built around an **ESP32-S3 N16R8**. The drive presents sets of Amiga disk images to **WinUAE** (Windows) and **Amiberry** (Linux/macOS) by emulating **one Greaseweazle floppy controller** over USB CDC, driven by the emulators' built-in **FloppyBridge** plugin. The BOOT button (GPIO0) cycles through a disk set (press: next disk; hold 1.5 s: remove; hold 10 s: setup network on; held during reset: ROM bootloader). The product will select sets with an RFID tag in each printed disk, and play drive sounds.
 
 ## Git
-- Repository: https://github.com/jedney/esp32-amiga-drive (**public**), branch `main`. One repository for the firmware, the 3D models (`hardware/`) and, later, the admin tool.
+- Repository: https://github.com/jedney/esp32-amiga-drive (**private** since 27 Nov 2026), branch `main`. One repository for the firmware, the 3D models (`hardware/`) and, later, the admin tool.
 - Commit and push only when asked. Tag firmware releases `firmware-vX.Y`; tag other parts with their own prefix (e.g. `case-v1`).
 - **Never commit commercial disk images** (e.g. the Deluxe Paint ADFs): `.gitignore` excludes `firmware/data/images/*` except `test_a/test_b.adf`, and all of `firmware/diskimages/`.
 - Large binaries (STL, 3MF, STEP, ADF, …) go through Git LFS (`.gitattributes`).
@@ -12,7 +12,10 @@ A 3D-printed Commodore A1011-style external floppy drive built around an **ESP32
 ## Sources of truth
 - `docs/DESIGN.md`: the firmware as built.
 - `docs/greaseweazle-protocol.md`: what FloppyBridge and the `gw` tools send, and the emulation decisions (§6).
+- `docs/usb-packet-loss.md`: resolved Issue #1, current diagnosis, default workaround, saved compatibility option and evidence limits. Historical hypotheses in the protocol/test history are not current blockers.
 - `docs/TEST_PLAN.md`: the checks to run on each build.
+- `docs/web-api.md`: the web API contract (guards, errors, endpoints, WebSocket messages, state providers). The `tools/webdev.py --mock` fixtures follow it; every new endpoint goes in it.
+- `docs/WEB_UI.md`: the web UI: how a feature adds a setting, command, live data or page; theme tokens; components; the tip rules.
 - If something in these is wrong or impossible, stop and explain rather than silently changing the design.
 - **Fidelity policy:** emulate Greaseweazle exactly. Deviate only where there is no compatibility risk and a performance or robustness gain. List every deviation in protocol doc §6.
   - The likely target is a **locked-down Amiberry** whose FloppyBridge settings may not be changeable. So the drive must work with FloppyBridge's defaults: COM-port auto-detect, cable Drive A, density Auto.
@@ -26,6 +29,7 @@ A 3D-printed Commodore A1011-style external floppy drive built around an **ESP32
 - Firmware modules go in `main/`, in plain ESP-IDF (no Arduino): `app.h` gives `millis()`, `delay()`, `CONSOLE` (the UART console) and string helpers; use `std::string`, POSIX/stdio on the storage VFS, and ESP-IDF drivers. Their file names must not match a `lib/` header case-insensitively (Windows): `main/eventlog.h` would shadow `EventLog.h`, hence `main/drive_log.*` and `main/media.*`.
 - Each `lib/` folder is also an ESP-IDF component: it has a `CMakeLists.txt` with `idf_component_register`, is listed in `EXTRA_COMPONENT_DIRS` in the top-level `CMakeLists.txt`, and is named in `REQUIRES` in `main/CMakeLists.txt`.
 - Run the unit tests and `idf.py build` after every change; keep `docs/` and `README.md` in step with the code.
+- **Web UI** (`firmware/web/`; read `docs/WEB_UI.md` first): no frameworks, no build toolchain, no CDN or anything from the internet (it must work offline on the setup network). **Every control has a plain-language tip** (`tip=` / `data-tip=`): `tools/check_web.py` fails the build without one, `webui::addPage` asserts one, and the settings registry refuses a setting or group without a label and tip (the drive stops at boot). Plain-language errors; works at 360 px with no horizontal scroll; theme tokens only, no colours of your own; `esc()` every value put into markup.
 
 ## Build, test, run
 The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there. Paths below are relative to it.
@@ -51,6 +55,8 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
 - **Hardware checks:** you can't see the board, so ask the user for anything visual (the LED) or emulator-based. `gw` finds the drive without `--device` (Greaseweazle VID/PID); the emulator must be closed, as it holds the port.
   - `gw info`
   - `gw read --format amiga.amigados out.adf`
+- **Web checks:** `tools/webtest.py --host amigadrive.local` (W1–W17; Python 3.13 venv with `tools/requirements-dev.txt`). W8 changes the allowlist through the UART console (`--uart COM15`) and always restores it. `--loop <s>` repeats W1–W7 as web load for the USB tests.
+- **Web UI without flashing:** `tools/webdev.py --drive <ip>` (open `http://localhost:8080/?ws=<ip>`; the WebSocket needs `set web.devOrigin http://localhost:8080` on the drive, reset it afterwards) or `--mock` (`?mock=1`, fixtures in `tools/webdev_fixtures/`, which must never hold real network names, addresses or MACs: the repository may be shared).
 - **USB latency probe:** `tools/latency_probe.py --mode mixed --seconds 60` (Python 3.13 venv with `pyserial`; finds the drive by VID:PID). Worst reply must stay under 250 ms (FloppyBridge gives up at 2.2 s), with no timeout and no corrupt stream. Run it after any change that adds work on the device. Never let a test host change serial settings mid-run: on Windows each pyserial `timeout` change sends SET_LINE_CODING to the drive.
 
 ## Constraints
@@ -63,10 +69,11 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
   - **The DWC2 FIFO RAM is 200 words** (`GHWCFG3`), not 256: the top 56 lines are reserved for endpoint information. Size FIFOs from `GHWCFG3`; going past the end wedges the IN endpoint (protocol doc §6.1).
   - **FIFO access is atomic:** a packet goes into a TX FIFO, or out of the RX FIFO, inside a critical section, and nothing else may touch the controller meanwhile (the interrupt handler masks itself at the CPU, never in a USB register). Breaking this corrupted streams now and then.
   - **The FIFO code runs from IRAM** (`read_packet`, `start_in`: `IRAM_ATTR`, no library calls inside, enable and fill in one critical section).
-  - **Open issue:** while the drive scans for Wi-Fi networks, whole bulk IN packets are sometimes lost with no sign on the drive (protocol doc §6.1). Any change to the USB driver must pass L2 **with Wi-Fi connected and scanning** (`wifi scantest <s>`; TEST_PLAN L2-W). Keep `--dump` on and analyse the holes.
-  - One 64-byte packet per bulk IN transfer, as Greaseweazle; only the end of a reply or stream is flushed (short packet or ZLP). Multi-packet transfers (`MULTI_PACKET` in `usb_dwc2.cpp`) are ~37 % faster but lost one packet in 397 MB in a soak: keep them off until that is understood. Every USB change must pass L2 (the soak checks every stream's integrity).
+  - **Diagnosed packet loss (GitHub #1):** Windows receive-buffer flow control stops a continuous USB reader and can discard a partly received bulk IN URB before it reaches the serial reader. The first elevated ETW capture accounts for an exact 64-byte hole. A later symbolised stack identifies `usbser.sys!UsbSerStopUSBReadWorker → WdfIoTargetStop → IoCancelIrp` initiating a cancellation containing the exact missing 192 bytes: 524,098 successful + 192 cancelled = all 524,290 expected bytes including ACK. Static analysis of the matching installed usbser binary shows a 75% buffer high-water stop and 50% restart; WDF's continuous reader forces cancellation and skips the data callback on cancelled completions (protocol §6.1). This identifies the captured host-side failure, not every historic corruption or every Windows version. In diagnostic full-64 mode, `usb_dwc2.cpp` inserts a timing gap after each 4096 full-packet bytes; gaps reset on short packets, bus reset and cancelled output, including cancellation between packets; recovery reloads must not advance them. The original two-tick delay passed normal soaks but failed the newer deliberate-reader-pause check: short clean runs are insufficient. Any timing change must pass L2 **with Wi-Fi connected and scanning** (`wifi scantest <s>`; TEST_PLAN L2-W), independent L3, and L3 with `-SourcePauseMs 100`. Keep dumps and analyse the holes. `tools/usb_trace.ps1` + `tools/usb_trace_analyse.py` provide host-side byte accounting; the trace requires elevation. Call stacks additionally require WPR stack capture and image rundown; investigation profiles and exact-hole reports are under `temp/`.
+  - **Packet-pattern decision (0.49):** the descriptor MPS is still 64, but the default payload limit is **63**, ending each host USB read with one short packet while preserving the CDC byte stream. This explicit fidelity deviation avoids the partial-read cancellation window; L3, L3-S and loaded L2 pass with over 1.1 GB checked (protocol §6, TEST_PLAN). FloppyBridge consumes serial byte counts, not USB packet boundaries. ReadFlux/SourceBytes ACKs remain standalone short packets. A pending flush must backpressure later writes, even with a busy endpoint. An exact multiple of 63 ends without an extra ZLP; in full-64 mode an exact multiple of 64 still needs one. Multi-packet transfers remain off. **From 0.52, retain `usb packet <63|64>` as a saved compatibility choice** (`usb.packet`, enum, default 63, NVS). `set`/`get` work too; `reset usb.packet` removes the override and returns to 63. The USB task applies the loaded value before connecting, and applies runtime changes through its atomic queue. Keep 64 available for other hosts even though it can reproduce the Windows loss. Batch and pacing remain temporary diagnostics. Change settings with the host idle; restore `usb packet 63` after experiments. Packetisation changes must pass L2 and both ordinary/delayed-reader L3 checks; configuration-only changes additionally need boot/persistence checks.
+  - **Full-64 alternative rejected (0.50; restored in 0.51):** even a ZLP after every full 64-byte data packet loses data: 64 bytes at offset 12,352, with the same `UsbSerStopUSBReadWorker` cancellation stack and exact USB byte accounting. Data and terminator are separate bus transactions. The experiment was removed; 0.51 restores 0.49's transport logic. Do not treat mid-stream ZLPs or timing gaps as an established fix. **The owner requires a firmware-only remedy (27 Nov 2026); no Windows registry/driver changes.** Static analysis finds `RxBufferSize`, but it can only increase the buffer and its quarter-sized USB reads, not select single-packet reads. Protocol §6.1 records the evidence and limitations.
   - **Host-stall timeout (3 s):** output the host never takes is dropped, and a WriteFlux/SinkBytes whose data stops is abandoned, so the next session starts clean without clear comms (FloppyBridge never sends one). A USB bus reset also stops the motors and deselects, as Greaseweazle.
-  - DTR is tracked (no effect on the protocol): `gwdev::emulatorConnected()` = DTR raised and a command within 5 s. Console `status` shows it; the web UI will show "Emulator Connected".
+  - DTR is tracked (no effect on the protocol): `gwdev::emulatorConnected()` = DTR raised and a command within 5 s. Console `status` shows it; the web UI's USB chip shows a plug (computer connected), a computer (emulator), or nothing; `usbMounted()` = configured and the bus not suspended (no VBUS sense: an unplugged cable shows only as suspend); `gwdev::logHostChanges()` (main loop, flags only) logs each change held for 1 s.
   - Greaseweazle's "clear comms" (SET_LINE_CODING to 10000 baud) is handled in `lib/GwUsb`; the link holds further input until the protocol has reset.
   - The ESP32-S3 allows at most 4 IN endpoints besides EP0, so don't add USB functions casually.
   - Console `usb` dumps the link, protocol and controller state.
@@ -77,10 +84,16 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
   - serial number `GW` + chip MAC; device release 1.00, as Greaseweazle.
 - **Network** (`main/net.*`, DESIGN §11):
   - **IPv4 only** (`CONFIG_LWIP_IPV6=n`). Wi-Fi, lwIP, mDNS, the `net` task and the captive DNS run on core 1. ESP-IDF's default event loop runs on core 0, so event handlers only queue the event for the `net` task.
-  - **Setup network** (until the drive joins your Wi-Fi, after a failed join, or BOOT held 10 s): SSID `AmigaRetroDrive`, password `amigaretrodrive`, the drive at **1.2.3.4/24**, DHCP leases .10–.60, DNS and DHCP option 114 pointing at 1.2.3.4, a captive DNS answering every name with 1.2.3.4.
+  - **Setup network** (until the drive joins your Wi-Fi, after a failed join, or BOOT held 10 s): SSID `RetroAmigaDrive`, password `retroamigadrive`, the drive at **1.2.3.4/24**, DHCP leases .10–.60, DNS and DHCP option 114 pointing at 1.2.3.4, a captive DNS answering every name with 1.2.3.4.
   - **Allowlist** (`net.allow`, `lib/IpAllowlist`): RFC 1918 ranges by default; the setup subnet 1.2.3.0/24 is always allowed. UART `net allow reset` is the last resort.
   - **Never log passwords.** Echoed command lines go through `console::redacted()`; a command with a secret argument gives a `redact` function.
   - **Testing the setup network from this PC:** use the second adapter "WiFi 2" with a fixed address (1.2.3.200/24, no gateway, no DNS), never DHCP. The setup network's DNS answers every name with 1.2.3.4 and would take over the PC's name lookups.
+- **Web** (`main/web.*`, `main/web_ws.*`, `main/webui.*`, `main/api_*.cpp`; DESIGN §12, `docs/web-api.md`):
+  - Guards, in order: the allowlist when the connection opens (closed before any request is read); the `Host` header (302 to http://1.2.3.4/ on the setup network, else 421); `X-ARD: 1` and a same-site `Origin` for POST/PUT/PATCH/DELETE; JSON bodies `application/json` ≤ 16 KB; Host and Origin for the WebSocket. CORS preflights are refused except for `web.devOrigin`.
+  - Add routes with `web::on(method, pattern, fn, flags)` in a module's `begin()`, live data with `state::provide()`, menu pages with `webui::addPage()`. Every error is `{"error","message"}` with plain language.
+  - **Never do file I/O or anything slow in the server task.** Flag such a route `web::ASYNC` (it runs in one of two web workers; both busy → 503). Only the server task sends WebSocket frames (the hub queues them).
+  - `malloc` above 4 KB goes to PSRAM (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`): at IDF's 16 KB default a settings response took internal free RAM down to 16 KB. Ask for internal/DMA memory with `heap_caps_malloc` where it's needed. Watch `sys.heapMin` (`GET /api/state`).
+  - `firmware/web/` is packed into the firmware at build time (`tools/pack_web.py`: gzip, ETags; it runs `tools/check_web.py` first). It needs no build toolchain: plain ES modules and CSS. Icons: 16 × 16 pixel art in `tools/icons.txt` → `python tools/make_icons.py` → `web/img/`.
 - **Console:** UART0, 115200, through the ESP-IDF UART driver (`main/uart_console.cpp`; `CONSOLE` in `app.h`). `printf`/`ESP_LOG` share the same driver. The main loop (console, button, changer, LED) runs in task `main` on core 1.
   - **Commands** are registered with `console::add` (`main/console.h`) by the module that owns them, in its `begin()`, and print to the `console::Out &` they're given, not to `CONSOLE`. `help` is generated.
   - **Settings** are declared once in the registry (`settings::registry()`, `main/settings_nvs.h`; `lib/Settings`) in the owning module's `begin()`, and saved in NVS (namespace `ard`). Keys are `group.name`, at most 15 characters. A module reacts through `onChange(key, cb, true)`; code on the USB path reads cached atomics, never the registry.
@@ -117,16 +130,24 @@ firmware/                                                the ESP-IDF project
     main/media.* (disk sets, images, PSRAM write-back cache),
     main/pins.* (GPIO allocation), main/button.*, main/drive_log.*, main/sound.* (settings, hook), main/status_led.* (WS2812 on GPIO48),
     main/net.* (Wi-Fi state machine, setup network, mDNS, SNTP; `wifi`/`net`/`ip`), main/net_dns.* (captive DNS task),
+    main/web.* (HTTP server, guards, routing, workers, static files; `web`), main/web_ws.* (WebSocket hub, state providers),
+    main/webui.* (menu manifest), main/api.h + main/api_system/drive/settings/console/net.cpp (JSON API handlers; api_drive: DF0 endpoints, drive + tracks providers, disk toasts),
     main/hwtest.* (temporary `hw` bring-up tests: SD, RFID, amp)
   lib/AmigaMfm/  lib/DiskSet/  lib/GwProtocol/  lib/GwUsb/  lib/EventLog/  lib/BuiltinMedia/  lib/Settings/  lib/LogRing/
-  lib/IpAllowlist/  lib/WebUtil/ (DnsReply.h: captive DNS packet builder)
+  lib/IpAllowlist/  lib/WebUtil/ (DnsReply.h: captive DNS packet builder; WebUtil.h: URL/query/route parsing, Host/Origin guard, ETags, UTF-8)
+  web/                                                   the admin web UI (packed into the firmware by tools/pack_web.py): index.html, app.js (shell),
+                                                         core/ (api, ws, store, router, registry, tips, ui, wizard), components/ (ard-* elements), pages/ (page.js base, drive, console, settings + settings-panels, about),
+                                                         css/ (layers, reset, tokens, base, components, themes, print), fonts/ (Topaz Unicode, ISC), img/ (generated icons)
   include/builtin_media.h                                generated: built-in disks + default disk sets
   data/disks.txt, data/images/                           the LittleFS image (spiffs-flash)
   diskimages/*.adf                                       optional, linked in as embedded:<name> (not in git)
   testdisks/                                             reference TEST_A-D ADFs (generated)
   tools/make_test_media.py, tools/latency_probe.py      test media; USB reply-latency probe (TEST_PLAN L1/L2; --dump DIR saves corrupt streams)
+  tools/usb_check.ps1                                    USB integrity check, independent of the probe (PowerShell 7; SourceBytes + ReadFlux; TEST_PLAN L3)
+  tools/pack_web.py, tools/check_web.py, tools/webdev.py (+ webdev_fixtures/), tools/webtest.py, tools/requirements-dev.txt   web UI packer; tip check; dev server (proxy/mock); board API checks W1–W12
+  tools/make_icons.py, tools/icons.txt                  the web UI's pixel-art icons
   platformio.ini, test/test_*/                           host unit tests only
 hardware/case/, hardware/floppy/                         printable models (STL, Git LFS)
-docs/DESIGN.md  docs/greaseweazle-protocol.md  docs/TEST_PLAN.md
+docs/DESIGN.md  docs/greaseweazle-protocol.md  docs/TEST_PLAN.md  docs/web-api.md  docs/WEB_UI.md
 reference/                                               read-only clones (git-ignored)
 ```

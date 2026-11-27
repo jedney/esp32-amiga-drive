@@ -1,0 +1,40 @@
+{
+ "pages": [
+  {
+   "id": "drive",
+   "title": "DF0:",
+   "tip": "See what's in the drive right now, change disks, or eject.",
+   "icon": "drive",
+   "module": "pages/drive.js",
+   "order": 10
+  },
+  {
+   "id": "console",
+   "title": "Console",
+   "tip": "Live messages from the drive, and a command line for advanced use.",
+   "icon": "console",
+   "module": "pages/console.js",
+   "order": 70
+  },
+  {
+   "id": "settings",
+   "title": "Settings",
+   "tip": "Wi-Fi, sound, drive behaviour and network access.",
+   "icon": "prefs",
+   "module": "pages/settings.js",
+   "order": 80
+  },
+  {
+   "id": "about",
+   "title": "About",
+   "tip": "Version, health and licences.",
+   "icon": "info",
+   "module": "pages/about.js",
+   "order": 99
+  }
+ ],
+ "capabilities": {
+  "console": true,
+  "wifi": true
+ }
+}

@@ -143,12 +143,12 @@ void registerSettings() {
     r.add(d);
   }
   d = def("ap.ssid", "wifi", "Setup network name", "The drive's own setup network name.", Type::String,
-          "AmigaRetroDrive", 10);
+          "RetroAmigaDrive", 10);
   d.minLen = 1;
   d.maxLen = 32;
   r.add(d);
   d = def("ap.pass", "wifi", "Setup network password", "The setup network password (at least 8 characters).",
-          Type::String, "amigaretrodrive", 11);
+          Type::String, "retroamigadrive", 11);
   d.minLen = 8;
   d.maxLen = 63;
   r.add(d);
@@ -1098,7 +1098,8 @@ void begin() {
     CONSOLE.printf("  ! wifi: init failed (%s)\n", esp_err_to_name(e));
     return;
   }
-  esp_wifi_set_storage(WIFI_STORAGE_RAM);  // the settings registry keeps the configuration  esp_wifi_set_ps(WIFI_PS_NONE);           // USB-powered: favour a responsive web page
+  esp_wifi_set_storage(WIFI_STORAGE_RAM);  // the settings registry keeps the configuration
+  esp_wifi_set_ps(WIFI_PS_NONE);           // USB-powered: favour a responsive web page
   esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, onEvent, nullptr);
   esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, onEvent, nullptr);
 

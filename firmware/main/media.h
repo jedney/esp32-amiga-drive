@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include <string>
+#include <vector>
 
 #include "DiskSet.h"
 
@@ -22,12 +23,18 @@ std::string fullPath(const std::string &path);
 // Disk sets.
 void reload();  // re-read /disks.txt
 const diskset::ParseResult &sets();
+diskset::ParseResult setsCopy();  // a copy taken under the lock (for other tasks, e.g. the web)
 bool usingBuiltinList();
 
 // Control (console, button). Each returns false and prints why if it can't act.
-bool insert(const char *setName);
+// Console "insert <set> [disk]": the disk number is the last word if it is a number and the
+// whole text isn't a set name.
+bool insert(const char *text);
+// Inserts disk `disk` (1-based; 0 = disk 1) of the named set. On failure returns false and, if
+// err is given, puts the reason there in plain language instead of printing it.
+bool insert(const std::string &setName, int disk, std::string *err);
 void remove();
-bool next();
+bool next(std::string *err = nullptr);
 void poll();  // call often from loop(): completes inserts after the eject gap
 void setGapMs(uint32_t ms);
 uint32_t gapMs();
@@ -38,11 +45,13 @@ struct Status {
   std::string setName;  // empty = no set
   int disk = -1;       // 0-based inserted disk, -1 = none
   int pendingDisk = -1;
+  uint32_t gapRemainingMs = 0;  // until the pending disk goes in
   int count = 0;
   bool present = false, writeProtected = true, hd = false, diskChange = true;
   bool loading = false;         // inserted, its file still being read into RAM
   uint32_t unsavedSectors = 0;  // written by the host, not yet saved to the image files
   std::string path;
+  std::vector<std::string> disks;  // the loaded set's disk paths, disk 1..N
 };
 Status status();
 

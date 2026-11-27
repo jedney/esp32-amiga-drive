@@ -1,0 +1,5 @@
+# Host tools for the web server checks (tools/webtest.py) and the USB tools (latency_probe.py).
+# Python 3.13: py -V:3.13 -m venv .venv, then .venv\Scripts\pip install -r tools/requirements-dev.txt
+pyserial>=3.5
+requests>=2.31
+websocket-client>=1.7

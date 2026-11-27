@@ -11,6 +11,8 @@
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
 #include <esp_timer.h>
+#include <atomic>
+#include <cstdlib>
 
 #include "GwUsb.h"
 #include "app.h"
@@ -37,11 +39,23 @@ gwusb::Link *link = nullptr;
 volatile bool started = false, startFailed = false;
 
 // Console "usb": the controller's registers are read by the protocol task (only it touches USB).
-volatile bool snapRequested = false, snapReady = false;
-char snap[400];
+std::atomic<bool> snapRequested{false}, snapReady{false};
+constexpr int32_t NO_PACE_REQUEST = INT32_MIN;
+std::atomic<int32_t> paceRequested{NO_PACE_REQUEST};
+std::atomic<uint32_t> packetsRequested{0};
+std::atomic<uint32_t> packetBytesRequested{0};
+std::atomic<bool> busSuspended{true};  // written by the USB task, read by anyone
+char snap[1024];
 
 void serviceHw() {
+  const uint32_t bytes = packetBytesRequested.exchange(0);
+  if (bytes) hw.setPacketBytes(bytes);
+  const uint32_t packets = packetsRequested.exchange(0);
+  if (packets) hw.setPacketLimit(packets);
+  const int32_t pace = paceRequested.exchange(NO_PACE_REQUEST);
+  if (pace != NO_PACE_REQUEST) hw.setPacingUs(pace);
   hw.service();
+  busSuspended = hw.suspended();
   if (snapRequested) {
     hw.describe(snap, sizeof snap);
     snapRequested = false;
@@ -120,6 +134,9 @@ RtosPlatform platform;
 Logger logger;
 
 void task(void *) {
+  // Apply the saved choice on the owning task before begin() connects USB to the host.
+  const uint32_t bytes = packetBytesRequested.exchange(0);
+  if (bytes) hw.setPacketBytes(bytes);
   if (!hw.begin(xTaskGetCurrentTaskHandle())) {
     startFailed = true;
     vTaskDelete(nullptr);
@@ -144,7 +161,47 @@ uint8_t *psram(size_t n) {
 }  // namespace
 
 namespace {
-bool cmdUsb(const console::Args &, console::Out &out) {
+bool cmdUsb(const console::Args &args, console::Out &out) {
+  if (args.size() == 3 && args[1] == "packet") {
+    if (args[2] != "63" && args[2] != "64") return false;
+    std::string err;
+    if (!settings::registry().set("usb.packet", args[2], &err)) {
+      out.printf("  ! %s\n", err.c_str());
+      return true;
+    }
+    for (int i = 0; i < 200 && packetBytesRequested != 0; i++) delay(1);
+    if (packetBytesRequested != 0) {
+      out.println("Packet size saved, but the USB task did not apply it within 200 ms.");
+      return true;
+    }
+    out.printf("USB packet size saved: %s bytes (kept after restart).\n", args[2].c_str());
+  } else if (args.size() == 3 && args[1] == "batch") {
+    char *end = nullptr;
+    const long n = std::strtol(args[2].c_str(), &end, 10);
+    if (end == args[2].c_str() || *end || n < 1 || n > 6) return false;
+    packetsRequested = (uint32_t)n;
+    for (int i = 0; i < 200 && packetsRequested != 0; i++) delay(1);
+    if (packetsRequested != 0) {
+      out.println("USB task did not apply the batch request within 200 ms.");
+      return true;
+    }
+  } else if (args.size() == 3 && args[1] == "pace") {
+    int32_t us = usbdwc2::PACE_LEGACY;
+    if (args[2] != "legacy") {
+      char *end = nullptr;
+      const long n = std::strtol(args[2].c_str(), &end, 10);
+      if (end == args[2].c_str() || *end || n < 0 || n > 2000) return false;
+      us = (int32_t)n;
+    }
+    paceRequested = us;
+    for (int i = 0; i < 200 && paceRequested != NO_PACE_REQUEST; i++) delay(1);
+    if (paceRequested != NO_PACE_REQUEST) {
+      out.println("USB task did not apply the pacing request within 200 ms.");
+      return true;
+    }
+  } else if (args.size() != 1) {
+    return false;
+  }
   printUsb(out);
   return true;
 }
@@ -163,8 +220,26 @@ void registerSettingsAndCommands() {
   d.order = 4;
   r.add(d);
   r.onChange("drive.jitter", [](const settings::Def &, const std::string &v) { setJitter(v == "on"); }, true);
-  console::add({"usb", "", "USB link, protocol and controller state",
-                "Technical details of the USB connection to the computer.", "diagnostics", 0, cmdUsb});
+
+  r.addGroup({"usb", "USB", "Compatibility with the computer connected over USB.", "plug", 70});
+  settings::Def packet;
+  packet.key = "usb.packet";
+  packet.label = "USB packet size";
+  packet.tip = "Use 63 bytes for the Windows USB workaround. Try 64 bytes if another computer "
+               "has compatibility problems. Close the emulator before changing this setting. "
+               "Kept after a restart.";
+  packet.type = settings::Type::Enum;
+  packet.def = "63";
+  packet.options = {{"63", "63 bytes (default)", ""}, {"64", "64 bytes", ""}};
+  packet.advanced = true;
+  packet.order = 1;
+  r.add(packet);
+  r.onChange("usb.packet", [](const settings::Def &, const std::string &v) {
+    packetBytesRequested = v == "64" ? 64 : 63;
+  }, true);
+  console::add({"usb", "[pace <0..2000|legacy> | batch <1..6> | packet <63|64>]", "USB state and saved packet size",
+                "Packet size is kept after a restart; pacing and batch tests are temporary. "
+                "Close the emulator before changing packet size.", "diagnostics", 0, cmdUsb});
 }
 }  // namespace
 
@@ -195,6 +270,7 @@ bool begin() {
       },
       dev);
 
+  registerSettingsAndCommands();
   // Core 0, alone with the protocol; the console, storage and (later) network run on core 1.
   xTaskCreatePinnedToCore(task, "gw", 8192, nullptr, 3, nullptr, 0);
   for (int i = 0; i < 500 && !started && !startFailed; i++) delay(1);
@@ -204,12 +280,14 @@ bool begin() {
   }
   CONSOLE.printf("Greaseweazle-compatible device on native USB: %04X:%04X serial %s, %lu Hz\n",
                  identity.vid, identity.pid, serial, (unsigned long)gw::SAMPLE_FREQ);
-  registerSettingsAndCommands();
   return true;
 }
 
 gw::Device::Status status() { return dev ? dev->status() : gw::Device::Status{}; }
-bool usbMounted() { return link && link->configured(); }
+// Configured, and the host is driving the bus. Without VBUS sense, an unplugged cable leaves the
+// device "configured" but suspends the bus within 3 ms; a sleeping computer suspends it too.
+bool usbMounted() { return link && link->configured() && !busSuspended; }
+const char *usbSerial() { return serial; }
 bool hostDtr() { return core && core->dtr(); }
 
 // FloppyBridge and the gw tools raise DTR while they have the port open. On Linux and macOS
@@ -218,6 +296,24 @@ bool hostDtr() { return core && core->dtr(); }
 // together mean an emulator (or tool) is using the drive.
 bool emulatorConnected() {
   return usbMounted() && hostDtr() && dev && dev->status().idleMs < EMULATOR_IDLE_MS;
+}
+
+void logHostChanges() {
+  enum Host : uint8_t { NONE, PC, EMULATOR };
+  static Host logged = NONE, seen = NONE;
+  static uint32_t since = 0;
+  const Host now = emulatorConnected() ? EMULATOR : usbMounted() ? PC : NONE;
+  if (now != seen) {
+    seen = now;
+    since = millis();
+    return;
+  }
+  if (now == logged || millis() - since < 1000) return;
+  if (now == NONE) CONSOLE.println("usb: no computer (the cable is out, or the computer is off or asleep)");
+  else if (now == PC && logged == EMULATOR) CONSOLE.println("usb: the emulator stopped using the drive");
+  else if (now == PC) CONSOLE.println("usb: connected to a computer");
+  else CONSOLE.println("usb: an emulator is using the drive");
+  logged = now;
 }
 
 void printUsb(console::Out &out) {

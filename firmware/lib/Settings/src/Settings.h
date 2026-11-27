@@ -68,6 +68,7 @@ struct Report {
   std::vector<std::string> applied;  // keys set
   std::vector<std::string> unknown;  // keys skipped: no such setting
   std::vector<std::string> errors;   // "key: message"
+  std::vector<std::pair<std::string, std::string>> invalid;  // the same errors as (key, message)
   bool ok() const { return errors.empty(); }
 };
 
@@ -79,11 +80,15 @@ public:
   explicit Registry(Store *store = nullptr) : store_(store) {}
   void setStore(Store *s);
 
-  void addGroup(const Group &g);
+  // A group without a title or tip is refused (and listed in rejected()).
+  bool addGroup(const Group &g);
   // Registers a setting and loads its stored value (unless session; an invalid stored value
   // falls back to the default). False, with *err, for a bad definition: key too long or
-  // duplicate, a default that fails its own validation, ...
+  // duplicate, no label or plain-language tip (the web UI shows both), a default that fails
+  // its own validation, ...
   bool add(const Def &d, std::string *err = nullptr);
+  // Every refused addGroup()/add() so far, as "key: why". The firmware checks it once at boot.
+  std::vector<std::string> rejected() const;
 
   bool has(const std::string &key) const;
   const Def *def(const std::string &key) const;  // stays valid: definitions are never removed
@@ -105,7 +110,7 @@ public:
   bool validate(const std::string &key, const std::string &text, std::string *err,
                 std::string *canonical = nullptr) const;
 
-  // keyOrGroup: "drive.gapMs" for one setting, "drive" for every setting in the group.
+  // keyOrGroup: "drive.gapMs" for one setting, "drive" for every setting in the group, "*" for all.
   // The callback also runs once now with the current value(s) if `now` is true.
   void onChange(const std::string &keyOrGroup, Callback cb, bool now = false);
 
@@ -116,9 +121,12 @@ public:
   // "value":{"set":true|false} unless includeSecrets.
   std::string toJson(bool includeSecrets = false) const;
   // {"key": value, ...}: values as JSON bool/number/string, StringList as an array or text.
-  // Unknown keys are skipped and reported; a secret given as {"set":...} is skipped. Every
-  // valid value is applied even if others fail.
-  Report fromJson(const std::string &json);
+  // null resets a setting to its default. A secret given as {"set":...} is skipped.
+  // allOrNothing = false: unknown keys are skipped and reported; every valid value is applied
+  //   even if others fail.
+  // allOrNothing = true (the web API): every value is checked first, and an unknown key is an
+  //   error too; if anything fails, nothing is changed.
+  Report fromJson(const std::string &json, bool allOrNothing = false);
 
 private:
   struct Entry {
@@ -133,6 +141,7 @@ private:
   Store *store_ = nullptr;
   std::map<std::string, Entry> entries_;
   std::map<std::string, Group> groups_;
+  std::vector<std::string> rejected_;
   std::vector<std::pair<std::string, Callback>> callbacks_;
   bool restartNeeded_ = false;
 };

@@ -127,6 +127,22 @@ void test_not_dos_and_bad_root() {
   TEST_ASSERT_TRUE(i.error.find("no root block") != std::string::npos);
 }
 
+// The cheap volume-name read used by the drive's live state, and the Latin-1 conversion.
+void test_volume_name_only() {
+  Disk d = testA();
+  std::string n;
+  TEST_ASSERT_TRUE(adfdir::volumeName(readBlock, &d, DD_BLOCKS, n));
+  TEST_ASSERT_EQUAL_STRING("TEST_A", n.c_str());
+  setName(blk(d, ROOT), "Caf\xe9");
+  fixChecksum(blk(d, ROOT));
+  TEST_ASSERT_TRUE(adfdir::volumeName(readBlock, &d, DD_BLOCKS, n));
+  TEST_ASSERT_EQUAL_STRING("Caf\xc3\xa9", adfdir::latin1ToUtf8(n).c_str());
+  blk(d, ROOT)[433] ^= 1;  // checksum now wrong
+  TEST_ASSERT_FALSE(adfdir::volumeName(readBlock, &d, DD_BLOCKS, n));
+  TEST_ASSERT_TRUE(n.empty());
+  TEST_ASSERT_FALSE(adfdir::volumeName(readBlock, &d, 2, n));
+}
+
 void test_damaged_entries_are_counted_not_fatal() {
   Disk d = testA();
   uint8_t *root = blk(d, ROOT);
@@ -168,6 +184,7 @@ int main(int, char **) {
   RUN_TEST(test_reads_test_a);
   RUN_TEST(test_new_entries_chains_and_sorting);
   RUN_TEST(test_not_dos_and_bad_root);
+  RUN_TEST(test_volume_name_only);
   RUN_TEST(test_damaged_entries_are_counted_not_fatal);
   RUN_TEST(test_bitmap_counts_and_validity);
   return UNITY_END();

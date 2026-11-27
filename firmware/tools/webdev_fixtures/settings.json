@@ -1,0 +1,560 @@
+{
+ "groups": [
+  {
+   "id": "drive",
+   "title": "Drive",
+   "tip": "How the drive behaves when disks change.",
+   "icon": "disk",
+   "order": 10
+  },
+  {
+   "id": "sound",
+   "title": "Sound",
+   "tip": "The drive's mechanical sounds (needs the speaker, coming later).",
+   "icon": "speaker",
+   "order": 30
+  },
+  {
+   "id": "wifi",
+   "title": "Wi-Fi",
+   "tip": "Your home Wi-Fi network, and the drive's own setup network.",
+   "icon": "wifi",
+   "order": 40
+  },
+  {
+   "id": "net",
+   "title": "Network access",
+   "tip": "Which computers and phones can open the admin page.",
+   "icon": "shield",
+   "order": 50
+  },
+  {
+   "id": "time",
+   "title": "Time",
+   "tip": "The drive's clock, used for times in logs and backups.",
+   "icon": "clock",
+   "order": 60
+  },
+  {
+   "id": "usb",
+   "title": "USB",
+   "tip": "Compatibility with the computer connected over USB.",
+   "icon": "plug",
+   "order": 70
+  },
+  {
+   "id": "log",
+   "title": "Log",
+   "tip": "What the drive writes to its log.",
+   "icon": "log",
+   "order": 80
+  },
+  {
+   "id": "ui",
+   "title": "Admin page",
+   "tip": "The drive's admin page itself.",
+   "icon": "appearance",
+   "order": 90
+  }
+ ],
+ "settings": [
+  {
+   "key": "drive.gapMs",
+   "group": "drive",
+   "label": "Eject gap",
+   "tip": "How long the drive stays empty between disks, so the Amiga notices the change.",
+   "type": "int",
+   "value": 1500,
+   "default": 1500,
+   "min": 300,
+   "max": 10000,
+   "step": 1,
+   "unit": "ms",
+   "order": 1
+  },
+  {
+   "key": "drive.forceWp",
+   "group": "drive",
+   "label": "Write-protect every disk",
+   "tip": "Treat every disk as write-protected, so the Amiga can't change any of them. Only until the next restart.",
+   "type": "bool",
+   "value": false,
+   "default": false,
+   "session": true,
+   "advanced": true,
+   "order": 3
+  },
+  {
+   "key": "drive.jitter",
+   "group": "drive",
+   "label": "Read jitter",
+   "tip": "Move each recorded transition by up to 42 ns when the emulator reads, like a real drive. A test aid; only until the next restart.",
+   "type": "bool",
+   "value": false,
+   "default": false,
+   "session": true,
+   "advanced": true,
+   "order": 4
+  },
+  {
+   "key": "sound.volume",
+   "group": "sound",
+   "label": "Volume",
+   "tip": "How loud the drive sounds are.",
+   "type": "int",
+   "value": 35,
+   "default": 60,
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "unit": "%",
+   "order": 1
+  },
+  {
+   "key": "sound.mute",
+   "group": "sound",
+   "label": "Mute",
+   "tip": "Silence every drive sound.",
+   "type": "bool",
+   "value": false,
+   "default": false,
+   "order": 2
+  },
+  {
+   "key": "sound.motor",
+   "group": "sound",
+   "label": "Motor hum",
+   "tip": "The hum of the disk spinning.",
+   "type": "bool",
+   "value": true,
+   "default": true,
+   "order": 3
+  },
+  {
+   "key": "sound.step",
+   "group": "sound",
+   "label": "Head steps",
+   "tip": "The click of the head moving between tracks.",
+   "type": "bool",
+   "value": true,
+   "default": true,
+   "order": 4
+  },
+  {
+   "key": "sound.insert",
+   "group": "sound",
+   "label": "Disk insert",
+   "tip": "The clunk of a disk going in.",
+   "type": "bool",
+   "value": true,
+   "default": true,
+   "order": 5
+  },
+  {
+   "key": "sound.eject",
+   "group": "sound",
+   "label": "Disk eject",
+   "tip": "The sound of a disk coming out.",
+   "type": "bool",
+   "value": true,
+   "default": true,
+   "order": 6
+  },
+  {
+   "key": "wifi.ssid",
+   "group": "wifi",
+   "label": "Network name",
+   "tip": "The name of your home Wi-Fi network.",
+   "type": "string",
+   "value": "HomeNetwork",
+   "default": "",
+   "maxLen": 32,
+   "order": 1
+  },
+  {
+   "key": "wifi.pass",
+   "group": "wifi",
+   "label": "Password",
+   "tip": "Your Wi-Fi password. It's stored on the drive and never shown again.",
+   "type": "secret",
+   "value": {
+    "set": true
+   },
+   "maxLen": 64,
+   "order": 2
+  },
+  {
+   "key": "wifi.host",
+   "group": "wifi",
+   "label": "Drive name",
+   "tip": "The drive's network name: http://amigadrive.local",
+   "type": "string",
+   "value": "amigadrive",
+   "default": "amigadrive",
+   "maxLen": 32,
+   "minLen": 1,
+   "pattern": "a-z0-9\\-",
+   "order": 3
+  },
+  {
+   "key": "wifi.ipMode",
+   "group": "wifi",
+   "label": "Address",
+   "tip": "Get an address from your router (automatic), or use a fixed one.",
+   "type": "enum",
+   "value": "dhcp",
+   "default": "dhcp",
+   "options": [
+    {
+     "value": "dhcp",
+     "label": "Automatic (DHCP)",
+     "tip": "Your router gives the drive an address."
+    },
+    {
+     "value": "static",
+     "label": "Fixed",
+     "tip": "Use the address below."
+    }
+   ],
+   "advanced": true,
+   "order": 4
+  },
+  {
+   "key": "wifi.ip",
+   "group": "wifi",
+   "label": "Fixed address",
+   "tip": "The drive's own address, when Address is Fixed.",
+   "type": "string",
+   "value": "",
+   "default": "",
+   "maxLen": 15,
+   "pattern": "0-9.",
+   "advanced": true,
+   "order": 5
+  },
+  {
+   "key": "wifi.mask",
+   "group": "wifi",
+   "label": "Subnet mask",
+   "tip": "Usually 255.255.255.0.",
+   "type": "string",
+   "value": "",
+   "default": "",
+   "maxLen": 15,
+   "pattern": "0-9.",
+   "advanced": true,
+   "order": 6
+  },
+  {
+   "key": "wifi.gw",
+   "group": "wifi",
+   "label": "Router",
+   "tip": "Your router's address (the gateway).",
+   "type": "string",
+   "value": "",
+   "default": "",
+   "maxLen": 15,
+   "pattern": "0-9.",
+   "advanced": true,
+   "order": 7
+  },
+  {
+   "key": "wifi.dns",
+   "group": "wifi",
+   "label": "DNS server",
+   "tip": "Usually your router's address.",
+   "type": "string",
+   "value": "",
+   "default": "",
+   "maxLen": 15,
+   "pattern": "0-9.",
+   "advanced": true,
+   "order": 8
+  },
+  {
+   "key": "ap.ssid",
+   "group": "wifi",
+   "label": "Setup network name",
+   "tip": "The drive's own setup network name.",
+   "type": "string",
+   "value": "RetroAmigaDrive",
+   "default": "RetroAmigaDrive",
+   "maxLen": 32,
+   "minLen": 1,
+   "order": 10
+  },
+  {
+   "key": "ap.pass",
+   "group": "wifi",
+   "label": "Setup network password",
+   "tip": "The setup network password (at least 8 characters).",
+   "type": "string",
+   "value": "retroamigadrive",
+   "default": "retroamigadrive",
+   "maxLen": 63,
+   "minLen": 8,
+   "order": 11
+  },
+  {
+   "key": "ap.mode",
+   "group": "wifi",
+   "label": "Setup network",
+   "tip": "When the drive's own setup network is on.",
+   "type": "enum",
+   "value": "auto",
+   "default": "auto",
+   "options": [
+    {
+     "value": "auto",
+     "label": "Automatic",
+     "tip": "Only when the drive isn't connected to your Wi-Fi."
+    },
+    {
+     "value": "always",
+     "label": "Always on",
+     "tip": "Keep the setup network on all the time."
+    }
+   ],
+   "order": 12
+  },
+  {
+   "key": "ap.channel",
+   "group": "wifi",
+   "label": "Setup network channel",
+   "tip": "The Wi-Fi channel of the setup network.",
+   "type": "int",
+   "value": 6,
+   "default": 6,
+   "min": 1,
+   "max": 13,
+   "step": 1,
+   "advanced": true,
+   "order": 13
+  },
+  {
+   "key": "net.allow",
+   "group": "net",
+   "label": "Allowed addresses",
+   "tip": "Computers and phones on these addresses can open the admin page.",
+   "type": "list",
+   "value": [
+    "192.168.1.30/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16"
+   ],
+   "default": [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16"
+   ],
+   "maxLen": 18,
+   "pattern": "0-9./",
+   "order": 1
+  },
+  {
+   "key": "web.devOrigin",
+   "group": "net",
+   "label": "Developer origin",
+   "tip": "For working on the web page from a PC (tools/webdev.py): its address, e.g. http://localhost:8080. Leave empty.",
+   "type": "string",
+   "value": "",
+   "default": "",
+   "maxLen": 64,
+   "advanced": true,
+   "order": 90
+  },
+  {
+   "key": "time.zone",
+   "group": "time",
+   "label": "Time zone",
+   "tip": "Used for times in logs and backups.",
+   "type": "enum",
+   "value": "Pacific/Auckland",
+   "default": "Pacific/Auckland",
+   "options": [
+    {
+     "value": "UTC",
+     "label": "UTC",
+     "tip": "UTC0"
+    },
+    {
+     "value": "Pacific/Auckland",
+     "label": "New Zealand",
+     "tip": "NZST-12NZDT,M9.5.0,M4.1.0/3"
+    },
+    {
+     "value": "Australia/Sydney",
+     "label": "Australia: Sydney, Melbourne, Canberra, Hobart",
+     "tip": "AEST-10AEDT,M10.1.0,M4.1.0/3"
+    },
+    {
+     "value": "Australia/Brisbane",
+     "label": "Australia: Brisbane",
+     "tip": "AEST-10"
+    },
+    {
+     "value": "Australia/Adelaide",
+     "label": "Australia: Adelaide",
+     "tip": "ACST-9:30ACDT,M10.1.0,M4.1.0/3"
+    },
+    {
+     "value": "Australia/Darwin",
+     "label": "Australia: Darwin",
+     "tip": "ACST-9:30"
+    },
+    {
+     "value": "Australia/Perth",
+     "label": "Australia: Perth",
+     "tip": "AWST-8"
+    },
+    {
+     "value": "Asia/Tokyo",
+     "label": "Japan, Korea",
+     "tip": "JST-9"
+    },
+    {
+     "value": "Asia/Shanghai",
+     "label": "China, Hong Kong, Taiwan, Singapore, Malaysia",
+     "tip": "CST-8"
+    },
+    {
+     "value": "Asia/Kolkata",
+     "label": "India",
+     "tip": "IST-5:30"
+    },
+    {
+     "value": "Asia/Dubai",
+     "label": "United Arab Emirates",
+     "tip": "<+04>-4"
+    },
+    {
+     "value": "Europe/Moscow",
+     "label": "Moscow",
+     "tip": "MSK-3"
+    },
+    {
+     "value": "Africa/Johannesburg",
+     "label": "South Africa",
+     "tip": "SAST-2"
+    },
+    {
+     "value": "Europe/Helsinki",
+     "label": "Eastern Europe: Finland, Greece, Romania",
+     "tip": "EET-2EEST,M3.5.0/3,M10.5.0/4"
+    },
+    {
+     "value": "Europe/Berlin",
+     "label": "Central Europe: Germany, France, Italy, Spain, Sweden",
+     "tip": "CET-1CEST,M3.5.0,M10.5.0/3"
+    },
+    {
+     "value": "Europe/London",
+     "label": "United Kingdom, Ireland, Portugal",
+     "tip": "GMT0BST,M3.5.0/1,M10.5.0"
+    },
+    {
+     "value": "America/Sao_Paulo",
+     "label": "Brazil (Sao Paulo), Argentina",
+     "tip": "<-03>3"
+    },
+    {
+     "value": "America/New_York",
+     "label": "US and Canada: Eastern",
+     "tip": "EST5EDT,M3.2.0,M11.1.0"
+    },
+    {
+     "value": "America/Chicago",
+     "label": "US and Canada: Central",
+     "tip": "CST6CDT,M3.2.0,M11.1.0"
+    },
+    {
+     "value": "America/Denver",
+     "label": "US and Canada: Mountain",
+     "tip": "MST7MDT,M3.2.0,M11.1.0"
+    },
+    {
+     "value": "America/Phoenix",
+     "label": "US: Arizona",
+     "tip": "MST7"
+    },
+    {
+     "value": "America/Los_Angeles",
+     "label": "US and Canada: Pacific",
+     "tip": "PST8PDT,M3.2.0,M11.1.0"
+    },
+    {
+     "value": "America/Anchorage",
+     "label": "US: Alaska",
+     "tip": "AKST9AKDT,M3.2.0,M11.1.0"
+    },
+    {
+     "value": "Pacific/Honolulu",
+     "label": "US: Hawaii",
+     "tip": "HST10"
+    }
+   ],
+   "order": 1
+  },
+  {
+   "key": "usb.packet",
+   "group": "usb",
+   "label": "USB packet size",
+   "tip": "Use 63 bytes for the Windows USB workaround. Try 64 bytes if another computer has compatibility problems. Close the emulator before changing this setting. Kept after a restart.",
+   "type": "enum",
+   "value": "63",
+   "default": "63",
+   "options": [
+    {
+     "value": "63",
+     "label": "63 bytes (default)"
+    },
+    {
+     "value": "64",
+     "label": "64 bytes"
+    }
+   ],
+   "advanced": true,
+   "order": 1
+  },
+  {
+   "key": "log.trace",
+   "group": "log",
+   "label": "Drive operations in the log",
+   "tip": "Write each drive operation (seek, read, write, disk change) to the log. \"all\" also includes the emulator's constant checks for a disk.",
+   "type": "enum",
+   "value": "off",
+   "default": "off",
+   "options": [
+    {
+     "value": "off",
+     "label": "Off",
+     "tip": "Nothing."
+    },
+    {
+     "value": "on",
+     "label": "On",
+     "tip": "Every operation except the emulator's idle polling."
+    },
+    {
+     "value": "all",
+     "label": "All",
+     "tip": "Every operation, including idle polling."
+    }
+   ],
+   "advanced": true,
+   "order": 0
+  },
+  {
+   "key": "ui.wizardDone",
+   "group": "ui",
+   "label": "Setup finished",
+   "tip": "Off: a phone or computer on the drive's setup network is offered the first-time setup again.",
+   "type": "bool",
+   "value": false,
+   "default": false,
+   "advanced": true,
+   "order": 0
+  }
+ ],
+ "restartNeeded": false
+}

@@ -141,4 +141,26 @@ Info read(ReadBlock rb, void *ctx, uint32_t totalBlocks) {
   return info;
 }
 
+bool volumeName(ReadBlock rb, void *ctx, uint32_t totalBlocks, std::string &name) {
+  name.clear();
+  uint8_t b[BLOCK];
+  if (totalBlocks < 4 || !rb(ctx, totalBlocks / 2, b)) return false;
+  if ((int32_t)be32(b, 0) != T_HEADER || (int32_t)be32(b, L_SECTYPE) != ST_ROOT || !sumIsZero(b)) return false;
+  name = bcplName(b);
+  return true;
+}
+
+std::string latin1ToUtf8(const std::string &s) {
+  std::string o;
+  for (unsigned char c : s) {
+    if (c < 0x80) {
+      o += (char)c;
+    } else {
+      o += (char)(0xC0 | c >> 6);
+      o += (char)(0x80 | (c & 0x3F));
+    }
+  }
+  return o;
+}
+
 }  // namespace adfdir

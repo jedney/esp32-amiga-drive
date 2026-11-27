@@ -15,6 +15,8 @@
 
 namespace usbdwc2 {
 
+constexpr int32_t PACE_LEGACY = -1;
+
 class Dwc2 : public gwusb::Hw {
 public:
   // Power up the PHY and the controller and connect to the bus. Call from the task that will
@@ -24,8 +26,18 @@ public:
   void enableInterrupt();
   // Call often (every task loop): reloads a bulk IN packet the controller has lost.
   void service();
+  // The bus has been idle for 3 ms (DSTS.SUSPSTS): no host is driving it. The board has no VBUS
+  // sense, so this is how an unplugged cable (or a sleeping computer) shows. USB task only.
+  bool suspended() const;
   // Controller and endpoint state, for the console's "usb" command.
   void describe(char *out, size_t n);
+  // Diagnostic control, called by the USB task only. -1 uses the original two-tick wait;
+  // 0..2000 specifies a minimum microsecond gap (0 disables pacing).
+  void setPacingUs(int32_t us);
+  // Maximum full-size packets per bulk IN controller transfer (1..6), USB task only.
+  void setPacketLimit(uint32_t packets);
+  // Bulk payload per packet (63 or 64), leaving the endpoint descriptor MPS at 64.
+  void setPacketBytes(uint32_t bytes);
 
   bool process(gwusb::Core &core) override;
   void setAddress(uint8_t addr) override;

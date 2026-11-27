@@ -1,0 +1,11 @@
+/* Printing: the page content only, black on white (label sheets bring their own print rules). */
+@layer print {
+  @media print {
+    html, body { background: #FFF !important; color: #000 !important; }
+    #screenbar, #menu, #guru, #tip, ard-toast-stack, .win-titlebar, .win-toolbar { display: none !important; }
+    #shell { display: block; }
+    #page { padding: 0; }
+    ard-window { box-shadow: none !important; background: #FFF !important; }
+    a { color: #000; }
+  }
+}

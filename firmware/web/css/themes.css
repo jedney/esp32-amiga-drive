@@ -1,0 +1,22 @@
+/* What differs between the themes beyond their colour tokens (tokens.css). */
+@layer themes {
+  /* Workbench 2.0+: the drag bar of the active window has stripes. */
+  [data-theme="wb31"] ard-window .win-drag {
+    background: repeating-linear-gradient(to bottom, var(--pen-shadow) 0 2px, transparent 2px 4px);
+    opacity: 0.45;
+  }
+  [data-theme="wb31"] #screenbar { border-bottom-color: var(--pen-shadow); }
+  [data-theme="wb31"] .menu-item[aria-current="page"] span { color: #000; }
+
+  /* High contrast: no shadows that blur edges, thicker outlines, underlined everything clickable. */
+  [data-theme="contrast"] {
+    --bw: 2px;
+    --ic-w: #000000;  /* icons as white line art on black, not white blobs */
+    & ard-window { box-shadow: 0 0 0 2px #FFF; }
+    & .btn, & ard-button > button, & ard-cycle > button, & select, & .gadget { box-shadow: 0 0 0 2px #FFF; }
+    & input:not([type="checkbox"], [type="range"], [type="file"]), & textarea { box-shadow: 0 0 0 2px #FFF; }
+    & :focus-visible { outline: 3px solid #FFFF00; outline-offset: 3px; }
+    & .menu-item span { text-decoration: underline; }
+    & #screenbar { border-bottom: 2px solid #FFF; }
+  }
+}

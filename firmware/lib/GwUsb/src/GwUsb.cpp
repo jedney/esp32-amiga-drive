@@ -304,6 +304,13 @@ size_t Link::read(uint8_t *buf, size_t max) {
 
 size_t Link::write(const uint8_t *buf, size_t n) {
   if (!core_.configured()) return 0;
+  // A flush is a packet boundary even when its short packet must wait for the endpoint.
+  // Let the producer retry once that packet has been staged; never merge a stream's ACK
+  // with data generated while the ACK is still waiting in this ring.
+  if (flushPending_) {
+    pumpTx();
+    if (flushPending_) return 0;
+  }
   n = minOf(n, TX_RING - txCount_);
   for (size_t i = 0; i < n;) {
     const size_t at = (txHead_ + txCount_) % TX_RING;
@@ -323,12 +330,16 @@ void Link::flush() {
 
 void Link::pumpTx() {
   if (!core_.configured() || !hw_.txReady(EP_TX)) return;
+  const size_t limit = minOf<size_t>(hw_.txMax(EP_TX), sizeof stage_);
+  if (!limit) return;
+  // A limit below the descriptor MPS deliberately completes each USB transfer with one short
+  // packet. CDC remains the same byte stream; no padding or mid-stream ZLP is inserted.
+  const size_t quantum = minOf<size_t>(limit, BULK_MPS);
   size_t n;
-  if (txCount_ >= BULK_MPS) {
-    // As many whole packets as one transfer takes.
-    n = minOf<size_t>(txCount_, minOf<size_t>(hw_.txMax(EP_TX), sizeof stage_));
-    n -= n % BULK_MPS;
-    zlpOwed_ = true;
+  if (txCount_ >= quantum) {
+    n = minOf<size_t>(txCount_, limit);
+    n -= n % quantum;
+    zlpOwed_ = n % BULK_MPS == 0;
   } else if (flushPending_) {
     flushPending_ = false;
     if (txCount_ == 0) {
@@ -364,7 +375,9 @@ void Link::clear() {
 void Link::discardOutput() {
   txHead_ = txCount_ = 0;
   flushPending_ = zlpOwed_ = false;
-  if (!hw_.txReady(EP_TX)) hw_.abortTx(EP_TX);
+  // Reset controller output state even when no packet is in flight (for example, pacing
+  // retained from a stream abandoned between packets).
+  hw_.abortTx(EP_TX);
 }
 
 }  // namespace gwusb

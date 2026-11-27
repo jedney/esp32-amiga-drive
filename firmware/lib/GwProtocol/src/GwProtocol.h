@@ -201,8 +201,12 @@ private:
   St st_ = St::CmdWait;
   uint8_t cmd_[64];
   size_t cmdLen_ = 0;
-  uint8_t tx_[2048];
+  // Retained diagnostic layout from the packet-loss investigation: 1500 avoided sharing the
+  // host's 4096-byte read alignment. Buffer sizing was not the fix; Windows cancellation
+  // discarded received bytes (docs/usb-packet-loss.md). Keep this independent of USB MPS.
+  uint8_t tx_[1500];
   size_t txLen_ = 0, txPos_ = 0;
+  bool flushBeforeStream_ = false;  // Greaseweazle sends the ACK as its own USB transfer
   volatile bool commsResetPending_ = false;
   volatile bool busResetPending_ = false;
   bool outBlocked_ = false;    // pumpOut could write nothing at its last attempt...

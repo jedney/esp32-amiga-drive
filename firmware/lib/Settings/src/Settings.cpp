@@ -131,9 +131,19 @@ void Registry::setStore(Store *s) {
   store_ = s;
 }
 
-void Registry::addGroup(const Group &g) {
+bool Registry::addGroup(const Group &g) {
   std::lock_guard<std::mutex> l(mtx_);
+  if (g.id.empty() || g.title.empty() || g.tip.empty()) {
+    rejected_.push_back("group " + g.id + ": needs an id, a title and a plain-language tip");
+    return false;
+  }
   groups_[g.id] = g;
+  return true;
+}
+
+std::vector<std::string> Registry::rejected() const {
+  std::lock_guard<std::mutex> l(mtx_);
+  return rejected_;
 }
 
 bool Registry::validateLocked(const Entry &e, const std::string &text, std::string *err, std::string *canonical) const {
@@ -210,9 +220,15 @@ bool Registry::add(const Def &in, std::string *err) {
   Entry e;
   e.def = in;
   Def &d = e.def;
-  auto fail = [&](const std::string &m) {
-    if (err) *err = d.key + ": " + m;
+  auto failLocked = [&](const std::string &m) {  // mtx_ held
+    const std::string e = d.key + ": " + m;
+    if (err) *err = e;
+    rejected_.push_back(e);
     return false;
+  };
+  auto fail = [&](const std::string &m) {
+    std::lock_guard<std::mutex> l(mtx_);
+    return failLocked(m);
   };
   if (d.key.empty() || d.key.size() > MAX_KEY) return fail("key must be 1 to " + std::to_string(MAX_KEY) + " characters");
   const size_t dot = d.key.find('.');
@@ -220,11 +236,12 @@ bool Registry::add(const Def &in, std::string *err) {
   if (d.group.empty()) d.group = d.key.substr(0, dot);
   if (d.type == Type::Int && (d.min > d.max || d.step < 1)) return fail("bad range");
   if (d.type == Type::Enum && d.options.empty()) return fail("no options");
+  if (d.label.empty() || d.tip.empty()) return fail("needs a label and a plain-language tip");
 
   std::lock_guard<std::mutex> l(mtx_);
-  if (entries_.count(d.key)) return fail("already registered");
+  if (entries_.count(d.key)) return failLocked("already registered");
   std::string canon, why;
-  if (!validateLocked(e, d.def, &why, &canon)) return fail("bad default: " + why);
+  if (!validateLocked(e, d.def, &why, &canon)) return failLocked("bad default: " + why);
   d.def = canon;
   e.value = canon;
   std::string stored;
@@ -338,7 +355,7 @@ void Registry::notify(const Def &d, const std::string &value) {
   {
     std::lock_guard<std::mutex> l(mtx_);
     for (const auto &c : callbacks_)
-      if (c.first == d.key || c.first == d.group) run.push_back(c.second);
+      if (c.first == d.key || c.first == d.group || c.first == "*") run.push_back(c.second);
   }
   for (const Callback &cb : run) cb(d, value);
 }
@@ -350,7 +367,8 @@ void Registry::onChange(const std::string &keyOrGroup, Callback cb, bool now) {
     callbacks_.emplace_back(keyOrGroup, cb);
     if (now)
       for (const auto &e : entries_)
-        if (e.first == keyOrGroup || e.second.def.group == keyOrGroup) current.emplace_back(e.second.def, e.second.value);
+        if (e.first == keyOrGroup || e.second.def.group == keyOrGroup || keyOrGroup == "*")
+          current.emplace_back(e.second.def, e.second.value);
   }
   for (const auto &c : current) cb(c.first, c.second);
 }
@@ -418,47 +436,76 @@ std::string Registry::toJson(bool includeSecrets) const {
   return out;
 }
 
-Report Registry::fromJson(const std::string &json) {
+namespace {
+
+// A JSON value as setting text. False with *err if the value's type can't be a setting.
+bool jsonText(JsonVariantConst v, std::string *text, std::string *err) {
+  text->clear();
+  if (v.is<bool>()) *text = v.as<bool>() ? "on" : "off";
+  else if (v.is<long long>()) *text = std::to_string(v.as<long long>());
+  else if (v.is<const char *>()) *text = v.as<const char *>();
+  else if (v.is<JsonArrayConst>()) {
+    for (JsonVariantConst item : v.as<JsonArrayConst>()) {
+      if (!item.is<const char *>()) {
+        *err = "list items must be text.";
+        return false;
+      }
+      *text += (text->empty() ? "" : "\n") + std::string(item.as<const char *>());
+    }
+  } else {
+    *err = "unsupported value.";
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+Report Registry::fromJson(const std::string &json, bool allOrNothing) {
   Report r;
   JsonDocument doc;
   if (deserializeJson(doc, json) || !doc.is<JsonObjectConst>()) {
     r.errors.push_back("The settings must be a JSON object.");
     return r;
   }
+  struct Change {
+    std::string key, text;
+    bool reset;
+  };
+  std::vector<Change> changes;
+  auto fail = [&](const std::string &key, const std::string &msg) {
+    r.errors.push_back(key + ": " + msg);
+    r.invalid.emplace_back(key, msg);
+  };
+  // First pass: convert (and, all-or-nothing, validate) every value.
   for (JsonPairConst kv : doc.as<JsonObjectConst>()) {
     const std::string key = kv.key().c_str();
     const Def *d = def(key);
     if (!d) {
       r.unknown.push_back(key);
+      if (allOrNothing) fail(key, "There is no setting called '" + key + "'.");
       continue;
     }
     JsonVariantConst v = kv.value();
     if (d->type == Type::Secret && v.is<JsonObjectConst>()) continue;  // {"set":true}: value withheld
-    std::string text, err;
-    bool ok = true;
-    if (v.isNull()) {
-      ok = reset(key, &err);
-    } else {
-      if (v.is<bool>()) text = v.as<bool>() ? "on" : "off";
-      else if (v.is<long long>()) text = std::to_string(v.as<long long>());
-      else if (v.is<const char *>()) text = v.as<const char *>();
-      else if (v.is<JsonArrayConst>()) {
-        for (JsonVariantConst item : v.as<JsonArrayConst>()) {
-          if (!item.is<const char *>()) {
-            ok = false;
-            err = "list items must be text.";
-            break;
-          }
-          text += (text.empty() ? "" : "\n") + std::string(item.as<const char *>());
-        }
-      } else {
-        ok = false;
-        err = "unsupported value.";
-      }
-      if (ok) ok = set(key, text, &err);
+    Change c{key, "", v.isNull()};
+    std::string err;
+    if (!c.reset && !jsonText(v, &c.text, &err)) {
+      fail(key, err);
+      continue;
     }
-    if (ok) r.applied.push_back(key);
-    else r.errors.push_back(key + ": " + err);
+    if (allOrNothing && !c.reset && !validate(key, c.text, &err)) {
+      fail(key, err);
+      continue;
+    }
+    changes.push_back(c);
+  }
+  if (allOrNothing && !r.errors.empty()) return r;
+  for (const Change &c : changes) {
+    std::string err;
+    const bool ok = c.reset ? reset(c.key, &err) : set(c.key, c.text, &err);
+    if (ok) r.applied.push_back(c.key);
+    else fail(c.key, err);
   }
   return r;
 }

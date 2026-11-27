@@ -1,4 +1,5 @@
-// Host unit tests for lib/WebUtil: the captive DNS reply builder.
+// Host unit tests for lib/WebUtil: the captive DNS reply builder, URL/query/route parsing, the
+// Host/Origin guard, ETags and UTF-8 cleanup.
 // Run:  pio test -e native
 #include <unity.h>
 
@@ -8,6 +9,7 @@
 #include <vector>
 
 #include "DnsReply.h"
+#include "WebUtil.h"
 
 void setUp() {}
 void tearDown() {}
@@ -146,8 +148,175 @@ static void test_malformed_dropped() {
   TEST_ASSERT_TRUE(dns::buildReply(good.data(), good.size(), IP, out, good.size() + 16, &n));
 }
 
+// ------------------------------------------------------------------ WebUtil.h
+using webutil::HostNames;
+
+static void test_url_decode() {
+  std::string o;
+  TEST_ASSERT_TRUE(webutil::urlDecode("a%20b%2Fc", &o));
+  TEST_ASSERT_EQUAL_STRING("a b/c", o.c_str());
+  TEST_ASSERT_TRUE(webutil::urlDecode("a+b", &o));
+  TEST_ASSERT_EQUAL_STRING("a+b", o.c_str());
+  TEST_ASSERT_TRUE(webutil::urlDecode("a+b", &o, true));
+  TEST_ASSERT_EQUAL_STRING("a b", o.c_str());
+  TEST_ASSERT_TRUE(webutil::urlDecode("%C3%A9", &o));
+  TEST_ASSERT_EQUAL_STRING("\xC3\xA9", o.c_str());
+  TEST_ASSERT_FALSE(webutil::urlDecode("%4", &o));
+  TEST_ASSERT_FALSE(webutil::urlDecode("abc%", &o));
+  TEST_ASSERT_FALSE(webutil::urlDecode("%zz", &o));
+  TEST_ASSERT_FALSE(webutil::urlDecode("%00", &o));  // an encoded NUL
+}
+
+static void test_query() {
+  webutil::Query q = webutil::parseQuery("?since=42&max=8192&name=Deluxe+Paint%20V&flag&bad=%zz&=x&since=7");
+  long long v = 0;
+  TEST_ASSERT_TRUE(q.getInt("since", &v));
+  TEST_ASSERT_EQUAL(42, (int)v);  // the first one
+  TEST_ASSERT_TRUE(q.getInt("max", &v));
+  TEST_ASSERT_EQUAL(8192, (int)v);
+  TEST_ASSERT_EQUAL_STRING("Deluxe Paint V", q.get("name").c_str());
+  TEST_ASSERT_TRUE(q.has("flag"));
+  TEST_ASSERT_EQUAL_STRING("", q.get("flag", "x").c_str());
+  TEST_ASSERT_FALSE(q.has("bad"));  // bad escape: skipped
+  TEST_ASSERT_EQUAL_STRING("dflt", q.get("missing", "dflt").c_str());
+  TEST_ASSERT_FALSE(q.getInt("name", &v));
+  TEST_ASSERT_FALSE(q.getInt("missing", &v));
+  q = webutil::parseQuery("n=-5&e=&big=1234567890123456789");
+  TEST_ASSERT_TRUE(q.getInt("n", &v));
+  TEST_ASSERT_EQUAL(-5, (int)v);
+  TEST_ASSERT_FALSE(q.getInt("e", &v));
+  TEST_ASSERT_FALSE(q.getInt("big", &v));  // too long to be safe
+  TEST_ASSERT_EQUAL(0, (int)webutil::parseQuery("").items.size());
+}
+
+static void test_route_match() {
+  std::vector<std::string> p;
+  TEST_ASSERT_TRUE(webutil::matchRoute("/api/info", "/api/info", &p));
+  TEST_ASSERT_EQUAL(0, (int)p.size());
+  TEST_ASSERT_TRUE(webutil::matchRoute("/api/info", "/api/info/", &p));  // a trailing slash is the same
+  TEST_ASSERT_FALSE(webutil::matchRoute("/api/info", "/api/infos"));
+  TEST_ASSERT_TRUE(webutil::matchRoute("/api/disks/*", "/api/disks/d42", &p));
+  TEST_ASSERT_EQUAL(1, (int)p.size());
+  TEST_ASSERT_EQUAL_STRING("d42", p[0].c_str());
+  TEST_ASSERT_FALSE(webutil::matchRoute("/api/disks/*", "/api/disks"));
+  TEST_ASSERT_FALSE(webutil::matchRoute("/api/disks/*", "/api/disks/a/b"));
+  TEST_ASSERT_TRUE(webutil::matchRoute("/api/tags/*/x/*", "/api/tags/04A1/x/%20y", &p));
+  TEST_ASSERT_EQUAL(2, (int)p.size());
+  TEST_ASSERT_EQUAL_STRING(" y", p[1].c_str());
+  TEST_ASSERT_TRUE(webutil::matchRoute("/files/**", "/files/a/b/c.adf", &p));
+  TEST_ASSERT_EQUAL_STRING("a/b/c.adf", p[0].c_str());
+  TEST_ASSERT_TRUE(webutil::matchRoute("/files/**", "/files", &p));
+  TEST_ASSERT_EQUAL_STRING("", p[0].c_str());
+  TEST_ASSERT_FALSE(webutil::matchRoute("/api/disks/*", "/api/disks/a%2Fb"));  // an encoded '/'
+  TEST_ASSERT_FALSE(webutil::matchRoute("/api/disks/*", "/api/disks/%zz"));
+  std::vector<std::string> seg;
+  TEST_ASSERT_TRUE(webutil::splitPath("//api///x/", &seg));
+  TEST_ASSERT_EQUAL(2, (int)seg.size());
+}
+
+static HostNames names() {
+  HostNames n;
+  n.staIp = 0xC0A80132;  // 192.168.1.50
+  n.apIp = 0x01020304;   // 1.2.3.4
+  n.host = "amigadrive";
+  return n;
+}
+
+static void test_host_allowed() {
+  const HostNames n = names();
+  TEST_ASSERT_TRUE(webutil::hostAllowed("1.2.3.4", n));
+  TEST_ASSERT_TRUE(webutil::hostAllowed("1.2.3.4:80", n));
+  TEST_ASSERT_TRUE(webutil::hostAllowed("192.168.1.50", n));
+  TEST_ASSERT_TRUE(webutil::hostAllowed("192.168.1.50:8080", n));
+  TEST_ASSERT_TRUE(webutil::hostAllowed("amigadrive", n));
+  TEST_ASSERT_TRUE(webutil::hostAllowed("AmigaDrive.LOCAL", n));
+  TEST_ASSERT_TRUE(webutil::hostAllowed("amigadrive.local.", n));
+  TEST_ASSERT_TRUE(webutil::hostAllowed("amigadrive.local:80", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("evil.example", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("amigadrive.local.evil.example", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("192.168.1.51", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("connectivitycheck.gstatic.com", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("1.2.3.4:", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("1.2.3.4:http", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("[::1]:80", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("1.2.3.04x", n));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("amigadrive.local\r\nX: y", n));
+  HostNames none;  // no station address, no name: only what is configured counts
+  none.apIp = 0x01020304;
+  TEST_ASSERT_FALSE(webutil::hostAllowed("0.0.0.0", none));
+  TEST_ASSERT_FALSE(webutil::hostAllowed("amigadrive.local", none));
+  TEST_ASSERT_TRUE(webutil::hostAllowed("1.2.3.4", none));
+}
+
+static void test_origin() {
+  const HostNames n = names();
+  webutil::Origin o;
+  TEST_ASSERT_TRUE(webutil::parseOrigin("http://LocalHost:8080", &o));
+  TEST_ASSERT_EQUAL_STRING("localhost", o.host.c_str());
+  TEST_ASSERT_EQUAL(8080, o.port);
+  TEST_ASSERT_TRUE(webutil::parseOrigin("https://x.example", &o));
+  TEST_ASSERT_EQUAL(443, o.port);
+  TEST_ASSERT_FALSE(webutil::parseOrigin("null", &o));
+  TEST_ASSERT_FALSE(webutil::parseOrigin("http://x.example/path", &o));
+  TEST_ASSERT_FALSE(webutil::parseOrigin("http://user@x.example", &o));
+  TEST_ASSERT_FALSE(webutil::parseOrigin("ftp://x.example", &o));
+  TEST_ASSERT_FALSE(webutil::parseOrigin("http://x.example:99999", &o));
+  TEST_ASSERT_TRUE(webutil::sameOrigin("http://localhost:8080", "HTTP://localhost:8080"));
+  TEST_ASSERT_TRUE(webutil::sameOrigin("http://a.example", "http://a.example:80"));
+  TEST_ASSERT_FALSE(webutil::sameOrigin("http://a.example", "https://a.example"));
+
+  TEST_ASSERT_TRUE(webutil::originAllowed("http://1.2.3.4", n));
+  TEST_ASSERT_TRUE(webutil::originAllowed("http://amigadrive.local", n));
+  TEST_ASSERT_TRUE(webutil::originAllowed("http://192.168.1.50:80", n));
+  TEST_ASSERT_FALSE(webutil::originAllowed("https://amigadrive.local", n));  // the drive serves http only
+  TEST_ASSERT_FALSE(webutil::originAllowed("http://evil.example", n));
+  TEST_ASSERT_FALSE(webutil::originAllowed("null", n));
+  TEST_ASSERT_FALSE(webutil::originAllowed("", n));
+  TEST_ASSERT_FALSE(webutil::originAllowed("http://localhost:8080", n));
+  TEST_ASSERT_TRUE(webutil::originAllowed("http://localhost:8080", n, "http://localhost:8080"));
+  TEST_ASSERT_FALSE(webutil::originAllowed("http://localhost:8081", n, "http://localhost:8080"));
+}
+
+static void test_etag() {
+  TEST_ASSERT_EQUAL_STRING("\"0123abcd\"", webutil::quoteEtag("0123abcd").c_str());
+  TEST_ASSERT_TRUE(webutil::etagMatches("\"0123abcd\"", "0123abcd"));
+  TEST_ASSERT_TRUE(webutil::etagMatches("W/\"0123abcd\"", "0123abcd"));
+  TEST_ASSERT_TRUE(webutil::etagMatches("\"x\", \"0123abcd\"", "0123abcd"));
+  TEST_ASSERT_TRUE(webutil::etagMatches("*", "0123abcd"));
+  TEST_ASSERT_FALSE(webutil::etagMatches("\"0123abce\"", "0123abcd"));
+  TEST_ASSERT_FALSE(webutil::etagMatches("\"0123abc\"", "0123abcd"));
+  TEST_ASSERT_FALSE(webutil::etagMatches("", "0123abcd"));
+  TEST_ASSERT_FALSE(webutil::etagMatches("\"0123abcd", "0123abcd"));  // unterminated
+  TEST_ASSERT_TRUE(webutil::etagMatches("junk, \"0123abcd\"", "0123abcd"));
+}
+
+static void test_utf8() {
+  TEST_ASSERT_TRUE(webutil::utf8Valid("plain", 5));
+  TEST_ASSERT_TRUE(webutil::utf8Valid("\xC3\xA9\xE2\x82\xAC\xF0\x9F\x92\xBE", 9));  // é € 💾
+  TEST_ASSERT_FALSE(webutil::utf8Valid("\xE9", 1));          // Latin-1 é
+  TEST_ASSERT_FALSE(webutil::utf8Valid("\xC0\xAF", 2));      // overlong
+  TEST_ASSERT_FALSE(webutil::utf8Valid("\xED\xA0\x80", 3));  // surrogate
+  TEST_ASSERT_FALSE(webutil::utf8Valid("\xF4\x90\x80\x80", 4));  // past U+10FFFF
+  TEST_ASSERT_FALSE(webutil::utf8Valid("\xE2\x82", 2));      // truncated
+  std::string s = "{\"t\":\"Caf\xE9 \xC3\xA9\"}";
+  webutil::sanitizeUtf8(&s);
+  TEST_ASSERT_EQUAL_STRING("{\"t\":\"Caf\xEF\xBF\xBD \xC3\xA9\"}", s.c_str());
+  std::string e;
+  const char raw[] = "a\"b\\c\nd\x01\xE9\xC3\xA9";
+  webutil::jsonEscape(&e, raw, sizeof raw - 1);
+  TEST_ASSERT_EQUAL_STRING("a\\\"b\\\\c\\nd\\u0001\xEF\xBF\xBD\xC3\xA9", e.c_str());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_url_decode);
+  RUN_TEST(test_query);
+  RUN_TEST(test_route_match);
+  RUN_TEST(test_host_allowed);
+  RUN_TEST(test_origin);
+  RUN_TEST(test_etag);
+  RUN_TEST(test_utf8);
   RUN_TEST(test_a_query_answered);
   RUN_TEST(test_rd_bit_copied);
   RUN_TEST(test_aaaa_gets_no_answer);

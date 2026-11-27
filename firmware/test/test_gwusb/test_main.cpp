@@ -395,6 +395,19 @@ void test_write_packetising_and_zlp() {
   TEST_ASSERT_EQUAL_size_t(1000, got.size());
   TEST_ASSERT_EQUAL_HEX8_ARRAY(c.data(), got.data(), 1000);
   TEST_ASSERT_EQUAL_size_t(1000 % 64, t.back().size());
+
+  // A short-packet transport ends every host USB read with data. An exact multiple of its
+  // payload size must not add a ZLP or lose bytes at a flush boundary.
+  r.hw.maxTx = 63;
+  Bytes d = seq(126);
+  r.serial.write(d.data(), d.size());
+  r.serial.flush();
+  t = r.collect();
+  TEST_ASSERT_EQUAL_size_t(2, t.size());
+  TEST_ASSERT_EQUAL_size_t(63, t[0].size());
+  TEST_ASSERT_EQUAL_size_t(63, t[1].size());
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(d.data(), t[0].data(), 63);
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(d.data() + 63, t[1].data(), 63);
 }
 
 void test_write_backpressure() {
@@ -421,13 +434,14 @@ void test_write_backpressure() {
 void test_clear_drops_everything_and_frees_a_stuck_transfer() {
   Rig r;
   r.configure();
+  const size_t abortsBefore = r.hw.aborts.size();
   Bytes big = seq(3000);
   r.serial.write(big.data(), big.size());  // one transfer in flight, the rest queued
   TEST_ASSERT_FALSE(r.hw.txReady(EP_TX));
   r.hw.events.push_back({FakeHw::E::BulkOut, {9, 9, 9}});
   r.pollAll();
   r.serial.clear();  // the host closed the port mid-stream, then sent clear comms
-  TEST_ASSERT_EQUAL_size_t(1, r.hw.aborts.size());
+  TEST_ASSERT_EQUAL_size_t(abortsBefore + 1, r.hw.aborts.size());
   TEST_ASSERT_TRUE(r.hw.txReady(EP_TX));
   TEST_ASSERT_EQUAL_size_t(0, r.serial.txQueued());
   uint8_t b[8];
@@ -439,6 +453,11 @@ void test_clear_drops_everything_and_frees_a_stuck_transfer() {
   auto t = r.collect();
   TEST_ASSERT_EQUAL_size_t(1, t.size());
   TEST_ASSERT_EQUAL_size_t(2, t[0].size());
+  // A stream can also be cancelled between packets: reset the controller's output state
+  // then, so the next session doesn't inherit pacing from the abandoned stream.
+  TEST_ASSERT_TRUE(r.hw.txReady(EP_TX));
+  r.serial.clear();
+  TEST_ASSERT_EQUAL_size_t(abortsBefore + 2, r.hw.aborts.size());
 }
 
 // --------------------------------------------------------------- with the protocol on top
@@ -458,6 +477,93 @@ struct Clock : gw::Platform {
   uint32_t micros() override { return now; }
   void delayUs(uint32_t us) override { now += us; }
 };
+
+void test_flush_boundary_survives_a_busy_endpoint() {
+  Rig r;
+  r.configure();
+  Bytes previous = seq(128), payload = seq(111);
+  r.serial.write(previous.data(), previous.size());
+  TEST_ASSERT_FALSE(r.hw.txReady(EP_TX));
+  const uint8_t ack[] = {18, 0};
+  r.serial.write(ack, sizeof ack);
+  r.serial.flush();
+  // A queued short ACK must not be combined with subsequently generated stream data.
+  TEST_ASSERT_EQUAL_size_t(0, r.serial.write(payload.data(), payload.size()));
+  r.hw.sent.clear();
+  r.hw.busy[EP_TX] = false;  // the host collected the previous transfer
+  r.serial.poll();
+  TEST_ASSERT_EQUAL_size_t(1, r.hw.sent.size());
+  TEST_ASSERT_EQUAL_size_t(2, r.hw.sent[0].data.size());
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(ack, r.hw.sent[0].data.data(), 2);
+  TEST_ASSERT_EQUAL_size_t(payload.size(), r.serial.write(payload.data(), payload.size()));
+  r.serial.flush();
+  auto packets = r.collect();
+  Bytes got;
+  for (const auto &p : packets) got.insert(got.end(), p.begin(), p.end());
+  TEST_ASSERT_EQUAL_size_t(payload.size() + 2, got.size());
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(payload.data(), got.data() + 2, payload.size());
+}
+
+void test_source_ack_is_its_own_usb_packet() {
+  for (uint32_t maxTx : {63u, 64u, 384u}) {
+    Rig r;
+    r.configure();
+    r.hw.maxTx = maxTx;
+    NoDisk d;
+    Clock c;
+    Bytes tb(25000), sec(22 * 512), fin(8192), pll(8192);
+    gw::Device dev(r.serial, d, c,
+                   {tb.data(), tb.size(), sec.data(), sec.size(), fin.data(), fin.size(), pll.data(), pll.size()});
+    constexpr uint32_t count = 10003, seed = 0x12345679;
+    r.hw.events.push_back({FakeHw::E::BulkOut,
+                          {18, 10, (uint8_t)count, (uint8_t)(count >> 8), 0, 0,
+                           0x79, 0x56, 0x34, 0x12}});
+    std::vector<Bytes> packets;
+    Bytes got;
+    for (int guard = 0; guard < 1000 && got.size() < count + 2; guard++) {
+      r.serial.poll();
+      dev.process();
+      for (const auto &p : r.collect()) {
+        packets.push_back(p);
+        got.insert(got.end(), p.begin(), p.end());
+      }
+    }
+    TEST_ASSERT_EQUAL_size_t(count + 2, got.size());
+    TEST_ASSERT_EQUAL_size_t(2, packets.front().size());
+    TEST_ASSERT_EQUAL_HEX8(18, got[0]);
+    TEST_ASSERT_EQUAL_HEX8(0, got[1]);
+    uint32_t random = seed;
+    for (size_t i = 0; i < count; i++) {
+      TEST_ASSERT_EQUAL_HEX8((uint8_t)random, got[i + 2]);
+      random = gw::ssRandNext(random);
+    }
+    for (size_t i = 1; i + 1 < packets.size(); i++) {
+      if (maxTx < BULK_MPS) TEST_ASSERT_EQUAL_size_t(maxTx, packets[i].size());
+      else TEST_ASSERT_EQUAL_size_t(0, packets[i].size() % BULK_MPS);
+    }
+    TEST_ASSERT_EQUAL_size_t(count % (maxTx < BULK_MPS ? maxTx : BULK_MPS), packets.back().size());
+  }
+}
+
+void test_read_flux_ack_is_its_own_usb_packet() {
+  Rig r;
+  r.configure();
+  NoDisk d;
+  Clock c;
+  Bytes tb(25000), sec(22 * 512), fin(8192), pll(8192);
+  gw::Device dev(r.serial, d, c,
+                 {tb.data(), tb.size(), sec.data(), sec.size(), fin.data(), fin.size(), pll.data(), pll.size()});
+  r.hw.events.push_back({FakeHw::E::BulkOut, {7, 8, 0, 0, 0, 0, 3, 0}});
+  r.serial.poll();
+  dev.process();
+  auto packets = r.collect();
+  TEST_ASSERT_EQUAL_size_t(2, packets.size());
+  const uint8_t ack[] = {7, 0};
+  TEST_ASSERT_EQUAL_size_t(2, packets[0].size());
+  TEST_ASSERT_EQUAL_HEX8_ARRAY(ack, packets[0].data(), 2);
+  TEST_ASSERT_EQUAL_size_t(1, packets[1].size());
+  TEST_ASSERT_EQUAL_HEX8(0, packets[1][0]);  // no-disk stream terminator
+}
 
 void test_greaseweazle_protocol_over_usb() {
   Rig r;
@@ -544,6 +650,9 @@ int main(int, char **) {
   RUN_TEST(test_read_across_packets);
   RUN_TEST(test_write_packetising_and_zlp);
   RUN_TEST(test_write_backpressure);
+  RUN_TEST(test_flush_boundary_survives_a_busy_endpoint);
+  RUN_TEST(test_source_ack_is_its_own_usb_packet);
+  RUN_TEST(test_read_flux_ack_is_its_own_usb_packet);
   RUN_TEST(test_clear_drops_everything_and_frees_a_stuck_transfer);
   RUN_TEST(test_greaseweazle_protocol_over_usb);
   return UNITY_END();

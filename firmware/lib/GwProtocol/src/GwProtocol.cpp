@@ -80,9 +80,10 @@ bool Device::pumpOut() {
   }
   outBlocked_ = false;
   if (txLen_) {
-    // Like Greaseweazle, a stream goes out in whole packets and only its end is flushed (short
-    // packet or ZLP). Flushing whenever this buffer drained put short packets in mid-stream.
-    if (st_ != St::ReadStream && st_ != St::SourceBytes) t_.flush();
+    // Greaseweazle's floppy_end_command() sends a standalone ACK before streaming. Within
+    // the stream body, flush only its end, never each time this staging buffer drains.
+    if (flushBeforeStream_ || (st_ != St::ReadStream && st_ != St::SourceBytes)) t_.flush();
+    flushBeforeStream_ = false;
     txLen_ = txPos_ = 0;
   }
   return true;
@@ -210,6 +211,7 @@ void Device::doCommsReset(bool busReset) {
   st_ = St::CmdWait;
   cmdLen_ = 0;
   txLen_ = txPos_ = 0;
+  flushBeforeStream_ = false;
   outBlocked_ = false;
   t_.clear();
   watchdogArmed_ = true;
@@ -225,6 +227,7 @@ void Device::abandon(int what) {
   st_ = St::CmdWait;
   cmdLen_ = 0;
   txLen_ = txPos_ = 0;
+  flushBeforeStream_ = false;
   outBlocked_ = false;
   fluxInLen_ = 0;
   t_.discardOutput();
@@ -501,6 +504,7 @@ void Device::execute() {
       }
       inputUs_ = p_.micros();
       st_ = c == CMD_SOURCE_BYTES ? St::SourceBytes : St::SinkBytes;
+      flushBeforeStream_ = c == CMD_SOURCE_BYTES;
       return;
     }
     case CMD_GET_PIN: {
@@ -566,6 +570,7 @@ void Device::startRead(const uint8_t *a, size_t n) {
   waitSettle();
   reply(ACK_OKAY);
   fluxStatus_ = ACK_OKAY;
+  flushBeforeStream_ = true;
   readStartUs_ = p_.micros();
   readBytes_ = 0;
   readEmpty_ = !spinning();

@@ -211,6 +211,57 @@ void test_insert_other_set_ejects_first() {
   TEST_ASSERT_EQUAL_INT(3, ev[0].count);
 }
 
+void test_insert_chosen_disk() {
+  Changer c;
+  c.setGapMs(1000);
+  c.insertSet(1, 4, 0, 2);  // empty drive: disk 3 at once
+  auto ev = drain(c);
+  TEST_ASSERT_EQUAL_UINT32(1, ev.size());
+  TEST_ASSERT_TRUE(ev[0].type == EvT::Insert);
+  TEST_ASSERT_EQUAL_INT(2, ev[0].disk);
+  TEST_ASSERT_EQUAL_UINT32(0, c.gapRemaining(0));
+  c.insertSet(1, 4, 100, 3);  // same set, disk 4: eject, gap, insert
+  ev = drain(c);
+  TEST_ASSERT_EQUAL_UINT32(1, ev.size());
+  TEST_ASSERT_TRUE(ev[0].type == EvT::Eject);
+  TEST_ASSERT_EQUAL_INT(3, c.pendingDisk());
+  TEST_ASSERT_EQUAL_UINT32(600, c.gapRemaining(500));
+  c.poll(1099);
+  TEST_ASSERT_EQUAL_UINT32(0, drain(c).size());
+  c.poll(1100);
+  ev = drain(c);
+  TEST_ASSERT_EQUAL_UINT32(1, ev.size());
+  TEST_ASSERT_EQUAL_INT(3, ev[0].disk);
+  TEST_ASSERT_EQUAL_INT(3, c.disk());
+  TEST_ASSERT_TRUE(c.next(2000));  // next wraps from the chosen disk
+  c.poll(3000);
+  ev = drain(c);
+  TEST_ASSERT_EQUAL_INT(0, ev.back().disk);
+  c.insertSet(0, 2, 4000, 7);  // out of range: disk 1
+  c.poll(6000);
+  ev = drain(c);
+  TEST_ASSERT_EQUAL_INT(0, ev.back().disk);
+}
+
+void test_find_set_and_disk() {
+  ParseResult r = parse("gamea,builtin:a\nLemmings 2,builtin:a,builtin:b\nLemmings,builtin:a,builtin:b,builtin:c\n");
+  int disk = -1;
+  TEST_ASSERT_EQUAL_INT(0, findSetAndDisk(r, "gamea", &disk));
+  TEST_ASSERT_EQUAL_INT(0, disk);
+  TEST_ASSERT_EQUAL_INT(0, findSetAndDisk(r, " GameA  3 ", &disk));
+  TEST_ASSERT_EQUAL_INT(3, disk);
+  TEST_ASSERT_EQUAL_INT(1, findSetAndDisk(r, "lemmings 2", &disk));  // a set's own name wins
+  TEST_ASSERT_EQUAL_INT(0, disk);
+  TEST_ASSERT_EQUAL_INT(1, findSetAndDisk(r, "Lemmings 2 2", &disk));
+  TEST_ASSERT_EQUAL_INT(2, disk);
+  TEST_ASSERT_EQUAL_INT(2, findSetAndDisk(r, "Lemmings 3", &disk));
+  TEST_ASSERT_EQUAL_INT(3, disk);
+  TEST_ASSERT_EQUAL_INT(-1, findSetAndDisk(r, "nosuch 1", &disk));
+  TEST_ASSERT_EQUAL_INT(0, disk);
+  TEST_ASSERT_EQUAL_INT(-1, findSetAndDisk(r, "gamea x", &disk));
+  TEST_ASSERT_EQUAL_INT(-1, findSetAndDisk(r, "", &disk));
+}
+
 void test_remove_and_cancel_pending() {
   Changer c;
   c.insertSet(0, 2, 0);
@@ -333,6 +384,8 @@ int main(int, char **) {
   RUN_TEST(test_next_without_set_is_ignored);
   RUN_TEST(test_presses_during_gap_skip_ahead_without_restarting_it);
   RUN_TEST(test_insert_other_set_ejects_first);
+  RUN_TEST(test_insert_chosen_disk);
+  RUN_TEST(test_find_set_and_disk);
   RUN_TEST(test_remove_and_cancel_pending);
   RUN_TEST(test_failed_media_then_next);
   RUN_TEST(test_gap_survives_millis_wraparound);

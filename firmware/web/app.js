@@ -1,0 +1,290 @@
+// app.js - the shell: loads the menu manifest (GET /api/ui), draws the drawer menu and the
+// screen bar's status chips, starts the live connection, and shows pages as the path changes.
+import './components/ard-window.js';
+import './components/ard-button.js';
+import './components/ard-cycle.js';
+import './components/ard-toggle.js';
+import './components/ard-slider.js';
+import './components/ard-field.js';
+import './components/ard-settings-form.js';
+import './components/ard-table.js';
+import './components/ard-gauge.js';
+import './components/ard-progress.js';
+import './components/ard-led.js';
+import './components/ard-toast-stack.js';
+import './components/ard-dropzone.js';
+import './components/ard-empty.js';
+import { post } from './core/api.js';
+import * as registry from './core/registry.js';
+import * as router from './core/router.js';
+import { store } from './core/store.js';
+import * as tips from './core/tips.js';
+import * as ws from './core/ws.js';
+import { offerWizard } from './core/wizard.js';
+import { busy, esc, formatBytes, icon, requester, toast } from './core/ui.js';
+
+const $ = s => document.querySelector(s);
+let current = null;      // the page instance on screen
+let currentUrl = null;
+
+// ---------------------------------------------------------------- menu
+function renderMenu() {
+  const nav = $('#menu');
+  nav.innerHTML = registry.allPages().map(p =>
+    `<a class="menu-item" href="${router.href('/' + encodeURIComponent(p.id))}" data-id="${esc(p.id)}" data-tip="${esc(p.tip)}">${icon(p.icon || 'drawer')}<span>${esc(p.title)}</span></a>`).join('') +
+    `<button type="button" class="menu-item more" data-tip="Show the rest of the menu.">${icon('more')}<span>More</span></button>`;
+  nav.querySelector('.more').addEventListener('click', showMore);
+  markCurrent(current?.id);
+  updateChipTargets();
+}
+
+function markCurrent(id) {
+  for (const a of document.querySelectorAll('#menu .menu-item[data-id]')) {
+    if (a.dataset.id === id) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+}
+
+function showMore() {
+  const p = requester({
+    title: 'Menu', ok: 'Close', okTip: 'Close the menu.', cancel: null,
+    html: `<div class="req-list">${registry.allPages().map(p =>
+      `<a class="menu-item" href="${router.href('/' + encodeURIComponent(p.id))}" data-tip="${esc(p.tip)}">${icon(p.icon || 'drawer')}<span>${esc(p.title)}</span></a>`).join('')}</div>`,
+  });
+  const d = document.querySelector('dialog.requester:last-of-type');
+  d?.querySelector('.req-list').addEventListener('click', e => { if (e.target.closest('a')) d.close(); });
+  return p;
+}
+
+// ---------------------------------------------------------------- status chips
+const CHIP_TARGETS = { df0: '/drive', usb: '/drive', sd: '/storage', rfid: '/rfid', wifi: '/settings/wifi', unsaved: '/drive' };
+
+function renderChips() {
+  $('#chips').innerHTML = `
+    <button type="button" class="chip df0" data-chip="df0" data-tip="The disk in the drive."><ard-led></ard-led><span>DF0:</span><span class="t" data-tip="The disks of the collection in the drive.">…</span></button>
+    <button type="button" class="chip sd" data-chip="sd" data-tip="The SD card." hidden><span class="t"></span></button>
+    <button type="button" class="chip rfid" data-chip="rfid" data-tip="The tag reader." hidden><span class="t"></span></button>
+    <button type="button" class="chip usb" data-chip="usb" data-tip="The drive's USB connection to the computer." hidden>${icon('plug', 'icon small')}</button>
+    <button type="button" class="chip wifi" data-chip="wifi" data-tip="The drive's Wi-Fi."><span class="bars" data-n="0"><i></i><i></i><i></i><i></i></span><span class="t"></span></button>
+    <button type="button" class="chip unsaved" data-chip="unsaved" hidden aria-label="Saving disk changes: don't switch off"
+      data-tip="The drive is still saving changes the Amiga made to a disk. Don't switch it off or unplug it until this goes.">${icon('nopower', 'icon small')}</button>`;
+  $('#chips').addEventListener('click', e => {
+    const c = e.target.closest('.chip[data-href]');
+    if (c) router.navigate(c.dataset.href);
+  });
+  store.watch('drive', drawDf0);
+  store.watch('drive.usb', drawUsb);
+  store.watch('net', drawWifi);
+  store.watch('sd', drawSd);
+  store.watch('rfid', drawRfid);
+}
+
+function updateChipTargets() {
+  for (const c of document.querySelectorAll('#chips .chip')) {
+    const path = CHIP_TARGETS[c.dataset.chip];
+    if (path && registry.page(path.split('/')[1])) c.dataset.href = path;
+    else delete c.dataset.href;
+  }
+}
+
+function chipTip(c, text) {
+  c.dataset.tip = text + (c.dataset.href ? ' Click to open its page.' : '');
+}
+
+const baseName = p => (p || '').replace(/^.*[/:]/, '').replace(/\.adf$/i, '');
+
+// The title's own tip: the loaded collection's disks in order, ">" at the one in the drive (or
+// the one going in next, during the eject gap).
+function diskList(d) {
+  const paths = d.disks || [];
+  if (!d.set || !paths.length) return 'No collection is loaded.';
+  const cur = d.disk || d.pending || 0;
+  const lines = paths.map((p, i) => {
+    let n = baseName(p);
+    if (i + 1 === d.disk && d.volume && d.volume !== n) n += ` (${d.volume})`;
+    return `${i + 1 === cur ? '>' : ' '} ${n}`;
+  });
+  return `${d.set}:\n${lines.join('\n')}`;
+}
+
+function drawDf0(d) {
+  const c = $('#chips .df0'), t = c.querySelector('.t');
+  if (!d) { t.textContent = '…'; return; }
+  let name, tip;
+  if (d.present && !d.loading) {
+    name = d.volume || baseName(d.path) || `disk ${d.disk}`;
+    tip = `DF0: holds ${name}${d.set ? `, disk ${d.disk} of ${d.count} of ${d.set}` : ''}${d.writeProtected ? ' (write-protected)' : ''}. The light shows what the drive is doing.`;
+  } else if (d.loading) {
+    name = 'loading…';
+    tip = "DF0: a disk is being read into the drive's memory.";
+  } else {
+    name = 'empty';
+    tip = d.pending ? `DF0: is empty for a moment; disk ${d.pending} goes in next.` : 'DF0: has no disk in it.';
+  }
+  t.textContent = name;
+  t.dataset.tip = diskList(d);
+  chipTip(c, tip);
+  const u = $('#chips .unsaved');
+  u.hidden = !(d.unsavedSectors > 0);
+}
+
+// The cable to the computer running the emulator (drive.usb {mounted, dtr, emulator}), as an icon:
+// a USB plug while a computer is connected, a computer while an emulator uses the drive, nothing
+// without a computer.
+function drawUsb(u) {
+  const c = $('#chips .usb');
+  const state = !u ? 'none' : u.emulator ? 'emulator' : u.mounted ? 'pc' : 'none';
+  c.dataset.state = state;
+  c.hidden = state === 'none';
+  if (state === 'none') return;
+  c.querySelector('use').setAttribute('href', `/img/icons.svg#${state === 'emulator' ? 'computer' : 'plug'}`);
+  chipTip(c, state === 'emulator'
+    ? 'An emulator (WinUAE or Amiberry) is using the drive over USB.'
+    : 'Connected to a computer over USB, but no emulator is using the drive. Start WinUAE or Amiberry with its floppy bridge set to Greaseweazle.');
+  c.setAttribute('aria-label', c.dataset.tip);
+}
+
+function drawWifi(n) {
+  const c = $('#chips .wifi'), bars = c.querySelector('.bars'), t = c.querySelector('.t');
+  if (!n) { t.textContent = ''; bars.dataset.n = 0; return; }
+  if (n.state === 'connected') {
+    const r = n.rssi ?? -100;
+    bars.dataset.n = r > -55 ? 4 : r > -67 ? 3 : r > -75 ? 2 : 1;
+    t.textContent = '';
+    chipTip(c, `On Wi-Fi network ${n.ssid}, signal ${r} dBm${n.ap?.up ? `, with the setup network ${n.ap.ssid} on too` : ''}.`);
+  } else {
+    bars.dataset.n = 0;
+    t.textContent = n.state === 'joining' ? 'Joining…' : 'Setup';
+    chipTip(c, n.state === 'joining' ? `Joining ${n.ssid || 'your Wi-Fi'}…`
+      : `Not on your Wi-Fi: the drive runs its own setup network, ${n.ap?.ssid || 'RetroAmigaDrive'}.${n.lastError ? ` Last try: ${n.lastError}.` : ''}`);
+  }
+  c.setAttribute('aria-label', `Wi-Fi: ${c.dataset.tip}`);
+}
+
+function drawSd(s) {
+  const c = $('#chips .sd');
+  c.hidden = s === undefined;
+  if (!s) return;
+  c.querySelector('.t').textContent = s.present ? `SD: ${formatBytes(s.free)} free` : 'SD: none';
+  chipTip(c, s.present ? `The SD card has ${formatBytes(s.free)} free.` : 'There is no SD card in the drive.');
+}
+
+function drawRfid(r) {
+  const c = $('#chips .rfid');
+  c.hidden = r === undefined;
+  if (!r) return;
+  c.querySelector('.t').textContent = r.tag ? `RFID: tag ${String(r.tag).slice(0, 4)}…` : r.ready === false ? 'RFID: off' : 'RFID: ready';
+  chipTip(c, r.tag ? `A tag is on the reader (${r.tag}).` : 'The tag reader is waiting for a printed disk.');
+}
+
+// ---------------------------------------------------------------- pages
+function hideCurrent() {
+  if (current) { try { current._hide(); } catch (e) { console.error(e); } }
+  current = null;
+}
+
+function notFound(id) {
+  hideCurrent();
+  const home = registry.defaultPage();
+  $('#page').innerHTML = `<ard-window title="Not found"><ard-empty icon="info" text="There is no page called ${esc(id)}."
+    hint="It may belong to a feature this drive doesn't have." ${home ? `action="Go to ${esc(home.title)}" action-tip="Open the ${esc(home.title)} page."` : ''}></ard-empty></ard-window>`;
+  $('#page ard-empty').addEventListener('action', () => router.navigate('/' + home.id));
+  markCurrent(null);
+  document.title = 'Retro Amiga Drive';
+}
+
+async function show(url) {
+  currentUrl = url;
+  const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  if (!parts.length) {
+    const d = registry.defaultPage();
+    if (d) router.navigate('/' + d.id, { replace: true });
+    return;
+  }
+  const [id, ...rest] = parts;
+  if (!registry.page(id)) { notFound(id); return; }
+  let inst;
+  try {
+    inst = await busy(registry.instance(id));
+  } catch (e) {
+    console.error(e);
+    hideCurrent();
+    $('#page').innerHTML = `<ard-window title="${esc(registry.page(id).title)}"><ard-empty icon="info" text="This page couldn't be loaded."
+      hint="${esc(e.message)}" action="Try again" action-tip="Load the page again."></ard-empty></ard-window>`;
+    $('#page ard-empty').addEventListener('action', () => show(currentUrl));
+    return;
+  }
+  if (currentUrl !== url) return;  // another navigation won meanwhile
+  if (inst === current) {
+    inst._hide();  // re-shown (a tab, or after a reconnect): its watches start again in onShow
+  } else {
+    hideCurrent();
+    if (!inst.window) {
+      const w = document.createElement('ard-window');
+      w.setAttribute('title', inst.title);
+      const root = document.createElement('div');
+      root.className = 'page-root';
+      w.append(root);
+      $('#page').replaceChildren(w);
+      inst.window = w;
+      inst.root = root;
+      inst.render(root);
+    } else {
+      $('#page').replaceChildren(inst.window);
+    }
+  }
+  current = inst;
+  markCurrent(id);
+  document.title = `${inst.title} – Retro Amiga Drive`;
+  const params = rest;
+  params.query = url.searchParams;
+  try {
+    await inst.onShow(params);
+  } catch (e) {
+    console.error(e);
+    toast(e.message || 'Something went wrong on this page.', { level: 'error' });
+  }
+}
+
+async function refreshMenu() {
+  try { await registry.loadManifest(); } catch { return; }
+  renderMenu();
+  const id = currentUrl?.pathname.split('/').filter(Boolean)[0];
+  if (id && !registry.page(id)) show(currentUrl);
+}
+
+// ---------------------------------------------------------------- start
+async function main() {
+  tips.init();
+  $('#help-toggle').addEventListener('click', () => { tips.helpMode.value = !tips.helpMode.value; });
+  // Settings > Appearance can start touch screens in help mode.
+  try { if (localStorage.getItem('ard.helpStart') === 'touch' && matchMedia('(pointer: coarse)').matches) tips.helpMode.value = true; } catch { /* private mode */ }
+  renderChips();
+  ws.start();
+
+  // No clock on the setup network (no internet): give the drive this browser's, once.
+  let timeSent = false;
+  store.watch('sys.timeValid', v => {
+    if (v === false && !timeSent) { timeSent = true; post('/api/time', { epochMs: Date.now() }).catch(() => {}); }
+  });
+
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 5000)) {
+    try { await registry.loadManifest(); break; } catch { await new Promise(r => setTimeout(r, wait)); }
+  }
+  renderMenu();
+
+  let seenUiRev;
+  store.watch('rev.ui', v => {
+    if (v === undefined) return;
+    if (seenUiRev !== undefined && v !== seenUiRev) refreshMenu();
+    seenUiRev = v;
+  });
+  // Contact is back after the Guru band: the drive restarted or was switched off, often for a
+  // firmware update that changes this page too, so load the whole page again.
+  ws.on('reconnect', () => location.reload());
+
+  await router.start(show);
+  offerWizard();  // first-time setup, on the setup network only
+}
+
+main();

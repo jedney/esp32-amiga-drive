@@ -626,7 +626,7 @@ void test_index_terminated_read_always_ends() {
   }
 }
 
-// As Greaseweazle, a stream is flushed (short packet / ZLP) only at its end, never part-way.
+// Greaseweazle sends the ACK separately, then flushes the stream only at its end.
 void test_stream_flushed_only_at_its_end() {
   Rig r(testA());
   ibmSelectMotor(r);
@@ -636,8 +636,9 @@ void test_stream_flushed_only_at_its_end() {
   r.t.writeLimit = 700;  // the link takes the stream in pieces, as the USB ring does
   r.send(cat({{CMD_READ_FLUX, 12}, u32(0), {3, 0}, u32(12000)}));
   TEST_ASSERT_TRUE(r.t.host.size() > 100000);
-  TEST_ASSERT_EQUAL_size_t(1, r.t.flushAt.size());
-  TEST_ASSERT_EQUAL_size_t(r.t.host.size(), r.t.flushAt[0]);
+  TEST_ASSERT_EQUAL_size_t(2, r.t.flushAt.size());
+  TEST_ASSERT_EQUAL_size_t(2, r.t.flushAt[0]);
+  TEST_ASSERT_EQUAL_size_t(r.t.host.size(), r.t.flushAt[1]);
   TEST_ASSERT_EQUAL_UINT8(0, r.t.host.back());
 }
 

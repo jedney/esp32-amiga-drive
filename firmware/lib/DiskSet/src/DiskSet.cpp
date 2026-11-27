@@ -3,6 +3,7 @@
 
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -107,6 +108,20 @@ int findSet(const ParseResult &r, const char *name) {
   return -1;
 }
 
+int findSetAndDisk(const ParseResult &r, const std::string &text, int *disk) {
+  *disk = 0;
+  const std::string t = trim(text);
+  int s = findSet(r, t.c_str());
+  if (s >= 0) return s;
+  const size_t sp = t.find_last_of(" \t");
+  if (sp == std::string::npos) return -1;
+  const std::string last = t.substr(sp + 1);
+  if (last.empty() || last.size() > 3 || last.find_first_not_of("0123456789") != std::string::npos) return -1;
+  s = findSet(r, t.substr(0, sp).c_str());
+  if (s >= 0) *disk = atoi(last.c_str());
+  return s;
+}
+
 // ---------------------------------------------------------------------------------------------
 
 void Changer::push(EventType t, int disk) { events_.push_back({t, set_, disk, count_}); }
@@ -119,8 +134,9 @@ void Changer::eject(uint32_t now) {
   ejectAt_ = now;  // starts the gap
 }
 
-void Changer::insertSet(int set, int count, uint32_t now) {
+void Changer::insertSet(int set, int count, uint32_t now, int startDisk) {
   if (count <= 0) return;
+  if (startDisk < 0 || startDisk >= count) startDisk = 0;
   if (inserted_)
     eject(now);
   else if (!pending_)
@@ -129,8 +145,14 @@ void Changer::insertSet(int set, int count, uint32_t now) {
   set_ = set;
   count_ = count;
   pending_ = true;
-  pendingDisk_ = 0;
+  pendingDisk_ = startDisk;
   poll(now);
+}
+
+uint32_t Changer::gapRemaining(uint32_t now) const {
+  if (!pending_) return 0;
+  const uint32_t gone = now - ejectAt_;
+  return gone >= gapMs_ ? 0 : gapMs_ - gone;
 }
 
 void Changer::remove(uint32_t now) {

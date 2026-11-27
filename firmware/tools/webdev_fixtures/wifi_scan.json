@@ -1,0 +1,28 @@
+{
+ "networks": [
+  {
+   "ssid": "HomeNetwork",
+   "rssi": -41,
+   "secure": true,
+   "channel": 1
+  },
+  {
+   "ssid": "HomeNetwork-IoT",
+   "rssi": -48,
+   "secure": true,
+   "channel": 1
+  },
+  {
+   "ssid": "Neighbour 5G",
+   "rssi": -72,
+   "secure": true,
+   "channel": 6
+  },
+  {
+   "ssid": "Cafe Guest",
+   "rssi": -85,
+   "secure": false,
+   "channel": 11
+  }
+ ]
+}
