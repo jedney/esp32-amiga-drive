@@ -30,7 +30,7 @@ The server is `main/web.*` (guards, routing, workers, static files), `main/web_w
 
 **Unknown paths.** `/api/*` → `404 {"error":"not_found"}`; a known path with the wrong method → `405 {"error":"method"}`. Any other GET path serves the web UI's file of that name, or `index.html` (client-side routes).
 
-**Long requests.** Routes marked *async* below run in one of two web workers, so the server keeps answering other requests meanwhile. With both busy: `503 {"error":"busy","message":"The drive is busy with another transfer. Try again in a moment."}`. Retry after a moment.
+**Long requests.** Routes marked *async* below run in one of three web workers, so the server keeps answering other requests meanwhile. With all three busy: `503 {"error":"busy","message":"The drive is busy with another transfer. Try again in a moment."}`. Retry after a moment.
 
 **Caching.** API responses: `Cache-Control: no-store`. Web UI files: gzip (`Content-Encoding: gzip`), a strong `ETag`, `Cache-Control: no-cache` (`no-store` for `index.html`, so a firmware update shows at once); `If-None-Match` gets `304`.
 

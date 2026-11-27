@@ -10,6 +10,13 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_SPEED_80M=y
+# Run code and read-only data from PSRAM (copied there at boot, ~1.5 MB). A flash write or erase
+# then no longer turns the cache off, so it no longer stalls the USB protocol task on core 0.
+# Flash auto-suspend would do the same, but IDF supports it only on XM25xxD/GD25QxxE/FM25Q32
+# chips, and this module's flash is a BOYA part. While any flash area is mapped (esp_partition_mmap,
+# spi_flash_mmap) without SPI_FLASH_MMAP_FLAG_BLOCKS_WRITE, writes turn the cache off again; with
+# the flag, writes wait until it is unmapped. So map briefly, with the flag, or read without mapping.
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
 
 # --- partitions
@@ -43,6 +50,9 @@ CONFIG_HTTPD_MAX_URI_LEN=512
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
+# LittleFS buffers (each open file's caches, the lookahead) in PSRAM, falling back to internal RAM
+# if PSRAM is full: internal RAM is the scarce resource with Wi-Fi up
+CONFIG_LITTLEFS_MALLOC_STRATEGY_SPIRAM_PREFER=y
 # Long file names on FAT (SD card)
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255

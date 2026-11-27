@@ -128,7 +128,10 @@ savetest,!/images/test_b.adf
 - **Saving:** a storage task (core 1) saves the changed span to the file 1.5 s after the last write, and on eject. The USB protocol task never waits for flash.
 - **Power loss:** writes not yet saved are lost (the LED shows red 1% until they're saved; `status` shows unsaved sectors; `sync` saves now). LittleFS commits each save atomically, so a file is never left half-written.
 - **Internal storage layout:** `/images/` (disk images), `/db/library.jsonl` (the library, §3), `/trash/` (files of disks in the Trashcan), `/disks.txt.imported` (the list a fresh library came from).
-- **The storage task's spare time** (nothing queued, checked every 100 ms) goes to the library: compaction when due, otherwise one disk's background check (§3). A flash write stalls both cores' cache, so heavy journal traffic shows in USB reply times (L1 with 7 library writes a second: worst reply 107 ms; normal use writes a line per change).
+- **The storage task's spare time** (nothing queued, checked every 100 ms) goes to the library: compaction when due, otherwise one disk's background check (§3).
+- **Flash writes don't stall USB.** The code and read-only data run from PSRAM (`CONFIG_SPIRAM_XIP_FROM_PSRAM`: copied there at boot, about 1.45 MB of the 8 MB), so a flash write or erase no longer turns the cache off and the protocol task on core 0 keeps running. Measured with L1 while library edits, compactions and `seed force` (2 × 880 KB) ran for 60 s: worst reply 245.9 ms and 44 flux reads with the code in flash (0.72), **44.0 ms and 158 reads** from PSRAM (0.73), the same read rate as with no load. Flash auto-suspend would do the same without the PSRAM copy, but IDF supports it only on XM25xxD, GD25QxxE and FM25Q32 chips; this module's flash is a BOYA part.
+  - **Mapping flash brings the stall back.** While any flash area is mapped (`esp_partition_mmap`, `spi_flash_mmap`) without `SPI_FLASH_MMAP_FLAG_BLOCKS_WRITE`, every flash write turns the cache off again; with the flag, flash writes wait until it is unmapped. So map a flash area only briefly and with the flag, or read it with `esp_partition_read`. Nothing maps flash now.
+- **LittleFS buffers** (each open file's caches, the lookahead) come from PSRAM (`CONFIG_LITTLEFS_MALLOC_STRATEGY_SPIRAM_PREFER`), falling back to internal RAM only if PSRAM is full.
 
 ## 7. Event log and sound hook
 Every drive operation is posted as an event: select, motor, seek, head, read/write/erase flux, NoClickStep, disk change, eject, insert, button, reset, bus type, watchdog, comms reset, params, load, flush.
@@ -265,7 +268,7 @@ The admin page is served by the drive itself: ESP-IDF's `esp_http_server` on por
 | Task | Priority | Does |
 |---|---|---|
 | `httpd` (the server) | 5, 8 KB stack | Accepts connections, runs the guards and ordinary handlers, and alone sends WebSocket frames |
-| `web_w0`, `web_w1` (web workers) | 4, 12 KB each | Requests flagged `ASYNC` (Wi-Fi scan and join, console lines, restart, saving disk changes, every library change, the disk list, a disk's files, the Trashcan) and WebSocket console commands. With both busy, an `ASYNC` request gets `503 busy`. |
+| `web_w0` – `web_w2` (web workers) | 4, 12 KB each (internal RAM: they do flash I/O) | Requests flagged `ASYNC` (Wi-Fi scan and join, console lines, restart, saving disk changes, every library change, the disk list, a disk's files, the Trashcan) and WebSocket console commands. Three, so a library edit still finds a worker while a scan and a save run. With all three busy, an `ASYNC` request gets `503 busy`. |
 | `web_hub` | 2, 6 KB | Polls the state providers every 250 ms and forwards new log lines every 100 ms; keepalive |
 
 Ordinary handlers must return quickly and never do file I/O; anything that may take long is `ASYNC`. Settings writes (NVS, a few ms) are fine in the server task.
@@ -287,7 +290,7 @@ Ordinary handlers must return quickly and never do file I/O; anything that may t
 - **Sending:** each client has a queue; one server job (`httpd_queue_work`) sends whatever is waiting, so the server's small control queue never fills. A send that fails, or blocks for 2 s, drops the client. The server pings every 20 s and closes a client silent for 60 s.
 - **Console:** `cmd` runs in a web worker through `console::run` with output capped at 16 KB; the line (passwords masked) goes into the log ring with source `web`.
 
-**Memory.** Internal RAM is the scarce resource with Wi-Fi, lwIP and the server running: `malloc` of more than 4 KB goes to PSRAM (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`; IDF's default 16 KB let a 9 KB settings response take the internal free minimum down to 16 KB, now about 40 KB). Code that needs internal or DMA memory asks for it with `heap_caps_malloc`.
+**Memory.** Internal RAM is the scarce resource with Wi-Fi, lwIP and the server running: `malloc` of more than 4 KB goes to PSRAM (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`; IDF's default 16 KB let a 9 KB settings response take the internal free minimum down to 16 KB). A settings response still needs about 28 KB of internal RAM for a moment (the JSON document's small allocations stay internal), so the minimum after the web checks is about 26 KB with three workers (36 KB with two). Code that needs internal or DMA memory asks for it with `heap_caps_malloc`.
 
 **Console:** `web` shows the request, refusal and busy counters, the busy workers and WebSocket clients.
 

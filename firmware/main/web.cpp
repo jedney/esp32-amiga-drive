@@ -24,7 +24,8 @@ namespace web {
 
 namespace {
 
-constexpr int WORKERS = 2;
+// Three, so a library edit still gets a worker while two long jobs (a Wi-Fi scan and a save) run.
+constexpr int WORKERS = 3;
 constexpr uint32_t WORKER_STACK = 12 * 1024;
 constexpr uint32_t REFUSED_LOG_MS = 60000;  // log a refused address at most once a minute
 
@@ -503,8 +504,11 @@ void begin() {
 
   freeWorkers = xSemaphoreCreateCounting(WORKERS, WORKERS);
   jobs = xQueueCreate(WORKERS, sizeof(Job *));
-  for (int i = 0; i < WORKERS; i++)
-    xTaskCreatePinnedToCore(workerTask, i ? "web_w1" : "web_w0", WORKER_STACK, nullptr, 4, nullptr, 1);
+  for (int i = 0; i < WORKERS; i++) {
+    char name[configMAX_TASK_NAME_LEN];
+    snprintf(name, sizeof name, "web_w%d", i);
+    xTaskCreatePinnedToCore(workerTask, name, WORKER_STACK, nullptr, 4, nullptr, 1);
+  }
 
   // esp_http_server logs an error for every connection open_fn refuses, and a warning for every
   // client that goes away mid-send: a busy or hostile network would fill the log ring. The

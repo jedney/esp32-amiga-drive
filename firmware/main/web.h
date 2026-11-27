@@ -18,7 +18,7 @@
 //
 // Threads: the server task (core 1, priority 5) runs the guards and the ordinary handlers. They
 // must return quickly and never do file I/O: anything that may take long is flagged ASYNC and
-// runs in one of two web workers (core 1, priority 4). With both busy, an ASYNC request gets 503.
+// runs in one of three web workers (core 1, priority 4). With all busy, an ASYNC request gets 503.
 #pragma once
 #include <ArduinoJson.h>
 #include <esp_http_server.h>
