@@ -346,8 +346,10 @@ static const int BUILTIN_COUNT = 4;
 
 // Default disk sets, used when there is no /disks.txt in storage.
 static const char BUILTIN_DISKS_TXT[] =
-  "# Disk sets for the Retro Amiga Drive. `insert <name>` on the console inserts disk 1 of a set;\n"
-  "# the BOOT button then cycles through the set's disks. The first set is inserted at power-up.\n"
+  "# Collections (disk sets) for a fresh Retro Amiga Drive: the drive imports this list into its\n"
+  "# library the first time it starts without one (afterwards the library is kept in /db and this\n"
+  "# file is renamed disks.txt.imported). `insert <name>` on the console inserts disk 1 of a set;\n"
+  "# the BOOT button then cycles through the set's disks. The first is inserted at power-up.\n"
   "# name,disk1[,disk2...]     up to 10 disks, numbered 1..N\n"
   "# path = builtin:<name>     compiled into the firmware (always write-protected)\n"
   "#        embedded:<name>    diskimages/<name>.adf linked into the firmware (always write-protected)\n"

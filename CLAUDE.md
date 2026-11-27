@@ -45,17 +45,18 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
   - Board settings are in `sdkconfig.defaults`; `idf.py menuconfig` for anything else.
 - **Unit tests:** `pio test -e native`. If `pio` isn't on PATH, use `~/.platformio/penv/Scripts/pio.exe`.
 - **LittleFS image:** `idf.py -p COMx spiffs-flash` builds `data/` into a LittleFS image and flashes it (about 3.5 minutes).
-  - It is **not** part of `idf.py flash`, because it replaces everything stored on the drive.
+  - It is **not** part of `idf.py flash`, because it replaces everything stored on the drive. **That erases the library** (`/db`): the next boot imports `data/disks.txt` into a fresh one.
   - It runs `littlefs-python` in `build/littlefs_venv`, made from **Python 3.13** (`py install 3.13`). littlefs-python has no wheel for Python 3.15, which is the IDF's Python here. See the top-level `CMakeLists.txt`.
-  - Without a flashed image, the firmware formats the partition on first boot and uses its built-in disk list. It also creates writable `/images/test_a.adf` and `test_b.adf` from the built-in disks (console `seed force` restores them).
-- **Disk sets:** the first set in the list is inserted at power-up. It is `dpaint` (`/images/dp5.2_1..4.adf`, from `data/images/`; local copies only, not in git).
-  - `newdisk` + `gw write` copies an image in over USB without reflashing.
+  - Without a flashed image, the firmware formats the partition on first boot and imports its built-in disk list into the library. It also creates writable `/images/test_a.adf` and `test_b.adf` from the built-in disks (console `seed force` restores them).
+- **Collections (disk sets)** come from the **library** (`/db/library.jsonl`, DESIGN §3): a fresh drive imports `/disks.txt` (or the built-in list) once, then renames it `disks.txt.imported`; editing `data/disks.txt` changes nothing on a drive that has a library (`POST /api/library/import`, or `spiffs-flash` for a fresh one). The first collection is inserted at power-up (`drive.startup`). It is `dpaint` (`/images/dp5.2_1..4.adf`, from `data/images/`; local copies only, not in git).
+  - `newdisk` + `gw write` copies an image in over USB without reflashing; `newdisk` adds it to the library without a collection (`POST /api/disks/<id>/insert` puts it in on its own).
+  - Console: `disks`, `coll`, `disk`, `trash`, `library stats|compact|export|rescan`, `reload`.
   - ADFs in `diskimages/` are linked into the firmware as `embedded:<name>` (naming rule in `main/CMakeLists.txt`).
 - **Regenerate test media:** `python tools/make_test_media.py --header include/builtin_media.h --data data` (writes `testdisks/`, `include/builtin_media.h`, `data/disks.txt`).
 - **Hardware checks:** you can't see the board, so ask the user for anything visual (the LED) or emulator-based. `gw` finds the drive without `--device` (Greaseweazle VID/PID); the emulator must be closed, as it holds the port.
   - `gw info`
   - `gw read --format amiga.amigados out.adf`
-- **Web checks:** `tools/webtest.py --host amigadrive.local` (W1–W17; Python 3.13 venv with `tools/requirements-dev.txt`). W8 changes the allowlist through the UART console (`--uart COM15`) and always restores it. `--loop <s>` repeats W1–W7 as web load for the USB tests.
+- **Web checks:** `tools/webtest.py --host amigadrive.local` (W1–W24; Python 3.13 venv with `tools/requirements-dev.txt`). W8 changes the allowlist through the UART console (`--uart COM15`) and always restores it. `--loop <s>` repeats W1–W7 as web load for the USB tests.
 - **Web UI without flashing:** `tools/webdev.py --drive <ip>` (open `http://localhost:8080/?ws=<ip>`; the WebSocket needs `set web.devOrigin http://localhost:8080` on the drive, reset it afterwards) or `--mock` (`?mock=1`, fixtures in `tools/webdev_fixtures/`, which must never hold real network names, addresses or MACs: the repository may be shared).
 - **USB latency probe:** `tools/latency_probe.py --mode mixed --seconds 60` (Python 3.13 venv with `pyserial`; finds the drive by VID:PID). Worst reply must stay under 250 ms (FloppyBridge gives up at 2.2 s), with no timeout and no corrupt stream. Run it after any change that adds work on the device. Never let a test host change serial settings mid-run: on Windows each pyserial `timeout` change sends SET_LINE_CODING to the drive.
 
@@ -103,6 +104,8 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
 - **Storage:**
   - Images are in onboard flash (LittleFS, 9.9 MB, partition `spiffs`). The flash also holds two 3 MB app slots (`app0`, `app1`) for firmware updates with rollback (`partitions.csv`).
   - **Never do file I/O while a USB command waits for it, or while holding the media lock.** LittleFS rewrites the rest of a file on a mid-file write (5–8 s for an 880 KB image), and FloppyBridge gives up after 2.2 s. Inserted images live in PSRAM; the `storage` task in `main/media.cpp` loads and saves them (protocol doc §6, "Write persistence").
+  - **The library** (`lib/Library`, `main/library_store.*`, DESIGN §3) is always in internal storage: an append-only JSON Lines journal (`/db/library.jsonl`) replayed into PSRAM at boot, compacted by write-new-then-rename in the storage task's spare time. Writes append while holding the library mutex, never the media lock; lock order is library, then media (media never calls the library). Web routes that change it are `ASYNC`. After each change `media::setSets()` gets the collections (no I/O). Don't hold an image file open in the background (the checks take `fileMtx`): esp_littlefs refuses to rename or delete an open file.
+  - Disks in the Trashcan have their files in `/trash/<id>-<file>`.
 - **Licences:**
   - Greaseweazle (`usb.py`, firmware): Unlicense. Fine to follow closely.
   - Adafruit_Floppy: MIT. Keep its notice if you copy code.
@@ -127,16 +130,18 @@ firmware/                                                the ESP-IDF project
     main/console.* (command registry; help/get/set/reset/log), main/drive_cmds.* (drive and storage commands),
     main/settings_nvs.* (settings registry in NVS), main/logtee.* (log ring),
     main/gw_device.* (protocol task, owns USB), main/usb_dwc2.* (USB controller),
-    main/media.* (disk sets, images, PSRAM write-back cache),
+    main/media.* (collections in the drive, images, PSRAM write-back cache, quick insert),
+    main/library_store.* (the library: journal, compaction, Trashcan files, background disk checks, drive.startup; coll/disk/trash/library),
     main/pins.* (GPIO allocation), main/button.*, main/drive_log.*, main/sound.* (settings, hook), main/status_led.* (WS2812 on GPIO48),
     main/net.* (Wi-Fi state machine, setup network, mDNS, SNTP; `wifi`/`net`/`ip`), main/net_dns.* (captive DNS task),
     main/web.* (HTTP server, guards, routing, workers, static files; `web`), main/web_ws.* (WebSocket hub, state providers),
-    main/webui.* (menu manifest), main/api.h + main/api_system/drive/settings/console/net.cpp (JSON API handlers; api_drive: DF0 endpoints, drive + tracks providers, disk toasts),
+    main/webui.* (menu manifest), main/api.h + main/api_system/drive/settings/console/net/library.cpp (JSON API handlers; api_drive: DF0 endpoints, drive + tracks providers, disk toasts; api_library: disks, collections, Trashcan, import/export, the library provider, the Trashcan page),
     main/hwtest.* (temporary `hw` bring-up tests: SD, RFID, amp)
   lib/AmigaMfm/  lib/DiskSet/  lib/GwProtocol/  lib/GwUsb/  lib/EventLog/  lib/BuiltinMedia/  lib/Settings/  lib/LogRing/
+  lib/Library/ (disks, collections, tags; journal replay/compaction, search, disks.txt import/export)  lib/AdfFormat/ (CRC32, SHA-1)
   lib/IpAllowlist/  lib/WebUtil/ (DnsReply.h: captive DNS packet builder; WebUtil.h: URL/query/route parsing, Host/Origin guard, ETags, UTF-8)
   web/                                                   the admin web UI (packed into the firmware by tools/pack_web.py): index.html, app.js (shell),
-                                                         core/ (api, ws, store, router, registry, tips, ui, wizard), components/ (ard-* elements), pages/ (page.js base, drive, console, settings + settings-panels, about),
+                                                         core/ (api, ws, store, router, registry, tips, ui, wizard), components/ (ard-* elements), pages/ (page.js base, drive, console, settings + settings-panels, trash, about),
                                                          css/ (layers, reset, tokens, base, components, themes, print), fonts/ (Topaz Unicode, ISC), img/ (generated icons)
   include/builtin_media.h                                generated: built-in disks + default disk sets
   data/disks.txt, data/images/                           the LittleFS image (spiffs-flash)
@@ -144,7 +149,7 @@ firmware/                                                the ESP-IDF project
   testdisks/                                             reference TEST_A-D ADFs (generated)
   tools/make_test_media.py, tools/latency_probe.py      test media; USB reply-latency probe (TEST_PLAN L1/L2; --dump DIR saves corrupt streams)
   tools/usb_check.ps1                                    USB integrity check, independent of the probe (PowerShell 7; SourceBytes + ReadFlux; TEST_PLAN L3)
-  tools/pack_web.py, tools/check_web.py, tools/webdev.py (+ webdev_fixtures/), tools/webtest.py, tools/requirements-dev.txt   web UI packer; tip check; dev server (proxy/mock); board API checks W1–W12
+  tools/pack_web.py, tools/check_web.py, tools/webdev.py (+ webdev_fixtures/), tools/webtest.py, tools/requirements-dev.txt   web UI packer; tip check; dev server (proxy/mock); board API checks W1–W24
   tools/make_icons.py, tools/icons.txt                  the web UI's pixel-art icons
   platformio.ini, test/test_*/                           host unit tests only
 hardware/case/, hardware/floppy/                         printable models (STL, Git LFS)

@@ -25,6 +25,14 @@
    "order": 80
   },
   {
+   "id": "trash",
+   "title": "Trashcan",
+   "tip": "Disks and collections you deleted. Put them back, or empty it to free space.",
+   "icon": "trashcan",
+   "module": "pages/trash.js",
+   "order": 85
+  },
+  {
    "id": "about",
    "title": "About",
    "tip": "Version, health and licences.",

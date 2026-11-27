@@ -1,0 +1,51 @@
+{
+ "disks": [
+  {
+   "id": "d15",
+   "name": "old_save",
+   "title": "",
+   "path": "/images/old_save.adf",
+   "location": "internal",
+   "bytes": 901120,
+   "hd": false,
+   "crc32": "0e5382d0",
+   "sha1": "8ead9773046e491ead4321695170af2b89db4a00",
+   "volume": "",
+   "dos": "",
+   "readOnly": false,
+   "system": false,
+   "publisher": "",
+   "year": null,
+   "added": "2026-11-27T10:16:40Z",
+   "updated": "2026-11-27T10:16:41Z",
+   "trashed": "2026-11-27T10:16:42Z",
+   "missing": false,
+   "inserted": false,
+   "inSets": 0,
+   "keywords": []
+  }
+ ],
+ "collections": [
+  {
+   "id": "c15",
+   "name": "Old demos",
+   "title": "",
+   "notes": "",
+   "disks": [
+    "d7"
+   ],
+   "count": 1,
+   "cover": "",
+   "order": 7,
+   "added": "2026-11-27T10:16:40Z",
+   "updated": "2026-11-27T10:16:40Z",
+   "lastInserted": "",
+   "trashed": "2026-11-27T10:16:42Z",
+   "blocked": "",
+   "inserted": false,
+   "missing": 0
+  }
+ ],
+ "count": 2,
+ "bytes": 901120
+}

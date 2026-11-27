@@ -26,7 +26,7 @@ The server is `main/web.*` (guards, routing, workers, static files), `main/web_w
 ```json
 {"error": "invalid", "message": "Nothing was changed: Eject gap must be between 300 and 10000 ms.", "detail": {"drive.gapMs": "Eject gap must be between 300 and 10000 ms."}}
 ```
-`detail` is optional. Codes used so far: `forbidden`, `wrong_host`, `not_found`, `method` (405), `too_large`, `unsupported_type`, `bad_json`, `incomplete`, `invalid`, `no_set` (409), `busy`, `unsaved`, `scan_failed`, `internal`.
+`detail` is optional. Codes used so far: `forbidden`, `wrong_host`, `not_found`, `method` (405), `too_large`, `unsupported_type`, `bad_json`, `incomplete`, `invalid`, `no_set` (409), `busy`, `unsaved`, `scan_failed`, `internal`; the library (§8): `conflict` (409: a name or file already used, already in or not in the Trashcan), `in_drive` (409: the disk is in the drive, or in the collection in the drive: eject it first), `system` (409: a firmware disk can't be deleted or unprotected), `blocked` (409: a collection with a disk in the Trashcan can't be inserted), `missing` (404: the disk's file isn't there), `storage` (500: the change couldn't be saved; nothing changed), `locked` (503: the library was saved by newer firmware and can't be changed).
 
 **Unknown paths.** `/api/*` → `404 {"error":"not_found"}`; a known path with the wrong method → `405 {"error":"method"}`. Any other GET path serves the web UI's file of that name, or `index.html` (client-side routes).
 
@@ -146,18 +146,19 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 
 | Provider | Fields | Checked |
 |---|---|---|
-| `drive` | `set`, `disk` (1-based, 0 none), `pending`, `count`, `present`, `loading`, `writeProtected`, `hd`, `diskChange`, `unsavedSectors`, `gapMs` (time left before `pending` goes in; 0 when nothing is pending), `path`, `volume` (the disk's AmigaDOS volume name from its RAM copy, `""` for none or a non-DOS disk), `disks` (the loaded set's disk paths, disk 1..N; empty with no set), `motor`, `cyl`, `side`, `unit` (the selected drive unit, −1 none), `bus` (`none`, `ibmpc`, `shugart`), `reading`, `writing`, `usb: {mounted, dtr, emulator}`, `led` (`off`, `blue`, `green`, `red`, `saving`) | 250 ms |
+| `drive` | `set`, `setId` (the collection id; `"quick"` for a quick insert, `""` none), `quick`, `disk` (1-based, 0 none), `pending`, `count`, `present`, `loading`, `writeProtected`, `hd`, `diskChange`, `unsavedSectors`, `gapMs` (time left before `pending` goes in; 0 when nothing is pending), `path`, `volume` (the disk's AmigaDOS volume name from its RAM copy, `""` for none or a non-DOS disk), `disks` (the loaded set's disk paths, disk 1..N; empty with no set), `motor`, `cyl`, `side`, `unit` (the selected drive unit, −1 none), `bus` (`none`, `ibmpc`, `shugart`), `reading`, `writing`, `usb: {mounted, dtr, emulator}`, `led` (`off`, `blue`, `green`, `red`, `saving`) | 250 ms |
 | `net` | `state` (`setup`, `joining`, `connected`, `fallback`), `ssid`, `ip`, `mask`, `gw`, `dns`, `rssi`, `channel`, `host`, `lastError`, `timeValid`, `ap: {up, forced, clients, ssid, ip}` | 250 ms |
 | `tracks` | `read`, `write`: 160 numbers each, one per track (cylinder × 2 + head): seconds since the track was last read / written, capped at 60 (60 = a minute or more, or never) | 1 s |
 | `sys` | `fw`, `uptimeS`, `heapFree`, `heapMin` (internal RAM, bytes), `psramFree`, `psramMin`, `tempC` (chip, or null), `timeValid` | 2 s |
 | `rev` | `settings` (bumps on every settings change), `ui` (bumps when the manifest changes) | 250 ms |
+| `library` | `rev` (bumps on every library change: refetch lists when it moves), `disks`, `collections` (not in the Trashcan), `trash` (disks + collections in the Trashcan) | 250 ms |
 
 ## 6. Drive (DF0)
 
 Plain requests in the server task: none of these waits for file I/O (an inserted file is read by the storage task; the drive reports "loading" meanwhile).
 
 ### `POST /api/drive/insert` `{"set": "dpaint", "disk": 2}`
-Ejects any disk and puts disk `disk` (1-based; 0 or absent = disk 1) of the collection in, after the eject gap if a disk was in (at once if the drive was empty). The console's `insert <set> [disk]` does the same. → `{"ok": true, "message": "Changing disks."}`. Unknown collection: `400 {"error":"invalid","message":"There's no collection called 'xyz'."}`; a disk past the end: `400 … "The collection 'dpaint' has 4 disks."`.
+Ejects any disk and puts disk `disk` (1-based; 0 or absent = disk 1) of the collection (by name) in, after the eject gap if a disk was in (at once if the drive was empty). The console's `insert <set> [disk]` does the same; `POST /api/collections/{id}/insert` does it by id (§8). → `{"ok": true, "message": "Changing disks."}`. Unknown collection: `400 {"error":"invalid","message":"There's no collection called 'xyz'."}`; a disk past the end: `400 … "The collection 'dpaint' has 4 disks."`; a collection with a disk in the Trashcan: `400` with that reason.
 
 ### `POST /api/drive/next`
 As pressing BOOT: the next disk of the collection, after the gap (a press during the gap moves on again). → `{"ok": true, …}`; with no collection in the drive `409 {"error":"no_set"}`.
@@ -181,12 +182,12 @@ Without a disk only the first five fields. `ok: false` with `error` for a disk w
 The drive's counters since boot (console `stats`): `events`, `inserts`, `ejects`, `buttonPresses`, `dskchgSets`, `dskchgClears`, `cylinder`, `head`, `seeks`, `steps`, `stepsIn`, `stepsOut`, `directionChanges`, `stepsPerSecond`, `seekTimeMs`, `noClickSteps`, `motorOn`, `motorStarts`, `motorRunS`, `reads`, `readKB`, `readTimeMs`, `writes`, `sectorsWritten`, `erases`, `resets`, `commsResets`, `watchdogs`, `abandoned`, `loads`, `loadMsMax`, `flushes`, `flushedSectors`, `flushMsMax`, `flushMsTotal`, `flushFailures`.
 
 ### `GET /api/sets`
-The collections the drive knows (from `/disks.txt` or the built-in list).
+The collections the drive can insert, as media sees them (from the library, in order; plus the quick-insert set while it is in the drive).
 ```json
-{"source": "disks.txt", "current": "dpaint",
- "sets": [{"name": "dpaint", "disks": [{"path": "/images/dp5.2_1.adf", "readOnly": false}]}], "warnings": []}
+{"source": "library", "current": "dpaint",
+ "sets": [{"name": "dpaint", "id": "c1", "blocked": "", "disks": [{"path": "/images/dp5.2_1.adf", "readOnly": false}]}], "warnings": []}
 ```
-`readOnly` is true for a `!` entry and for `builtin:`/`embedded:` images. `warnings`: problems found in `disks.txt`, one per line.
+`readOnly` is true for a write-protected disk and for `builtin:`/`embedded:` images. `blocked`: why it can't be inserted now (a disk in the Trashcan), `""` if it can. `warnings`: one line per blocked collection.
 
 ## 7. Network
 
@@ -206,3 +207,88 @@ Saves the network and joins it, keeping the setup network up meanwhile (it turns
 
 ### `POST /api/wifi/forget`
 Clears the saved network and starts the setup network. → `{"ok": true, "message": "..."}`
+
+## 8. Library: disks, collections, Trashcan
+
+The user's disks and collections (DESIGN §3), in `main/api_library.cpp`. Reads come from memory; every change is appended to the library's journal, so those routes are **async**, as are the ones that read files. After a change the `library` state's `rev` goes up (§5). Ids are strings: `d<n>` for disks, `c<n>` for collections.
+
+**A disk** (lists leave out `notes`, `label` and `collections`):
+```json
+{"id": "d1", "name": "dp5.2_1", "title": "", "path": "/images/dp5.2_1.adf", "location": "internal",
+ "bytes": 901120, "hd": false, "crc32": "964e40fb", "sha1": "a1b9…", "volume": "DPaintV_Install", "dos": "OFS",
+ "readOnly": false, "system": false, "publisher": "", "year": null, "added": "2026-11-27T09:58:15Z", "updated": "…",
+ "missing": false, "inserted": true, "inSets": 1, "keywords": [],
+ "notes": "", "label": "", "collections": [{"id": "c1", "name": "dpaint"}]}
+```
+- `location`: `internal`, `sd` or `program` (`builtin:`/`embedded:`, the firmware's own: `system`, always `readOnly`).
+- `bytes`, `crc32`, `sha1`, `volume`, `dos` are filled in by the drive in the background (`""`/0 until then; `dos` `""` for a non-DOS disk). `missing`: the file isn't there. `inserted`: it's the disk in the drive. `inSets`: how many collections use it. `trashed` (a time) only appears in the Trashcan.
+
+**A collection** (`GET /api/collections/{id}` adds `diskList`):
+```json
+{"id": "c1", "name": "dpaint", "title": "", "notes": "", "disks": ["d1", "d2", "d3", "d4"], "count": 4, "cover": "",
+ "order": 0, "added": "…", "updated": "…", "lastInserted": "…", "blocked": "", "inserted": true, "missing": 0,
+ "diskList": [{"id": "d1", "name": "dp5.2_1", "path": "/images/dp5.2_1.adf", "volume": "DPaintV_Install",
+               "readOnly": false, "missing": false, "trashed": false}]}
+```
+`blocked`: why it can't go into the drive now (a disk in the Trashcan), `""` if it can. `missing`: how many of its disks have no file. `order`: its place in the list; the first is the default at power-up (`drive.startup`).
+
+**Validation** (`400 invalid` with a plain message unless noted): names 1–64 characters, no commas or control characters; collection names unique, case-insensitively (`409 conflict`: "There's already a collection called 'X'."); 1–10 disks, each known, none newly added from the Trashcan; one disk per file (`409 conflict`); titles ≤ 128 characters, notes ≤ 2000, ≤ 20 keywords of ≤ 32 characters, year 1970–2100 or null. Unknown fields in a PATCH are refused.
+
+### `GET /api/disks` (async)
+All disks not in the Trashcan, ranked by `q`, streamed in pieces. → `{"rev": 12, "count": 10, "disks": [...]}`. Query:
+- `q`: every word must appear in the name, title, file name, volume, keywords, notes, publisher or the name of a collection that uses it (case-insensitive). Ranked: the whole name, then names starting with `q`, then the rest; by name within each.
+- `crc32` (+ `bytes`): duplicate lookup (the background checks must have run).
+- `location` (`internal`, `sd`, `program`), `hd`, `readOnly`, `missing` (`1`/`0`), `unassigned=1` (no collection uses it).
+
+### `GET /api/disks/{id}`
+The disk with `notes`, `label` and `collections`. Trashed disks too (with `trashed`). `404 not_found`.
+
+### `PATCH /api/disks/{id}` `{"name": "Lemmings (Disk 1)", "readOnly": true}` (async)
+Any of `name`, `title`, `notes`, `keywords` (list), `readOnly`, `publisher`, `year` (number or null). → the disk. A firmware disk can't be unprotected (`409 system`); a disk in the Trashcan can't be changed (`409 conflict`). Changing the write protection of the disk in the drive applies at once.
+
+### `DELETE /api/disks/{id}` (async)
+Moves the disk to the Trashcan: its file goes to `/trash/<id>-<file>`. `?permanent=1` deletes the record and its file for good (from the Trashcan or not). → `{"ok": true, "id": "d5", "message": "dp5.2_2 is in the Trashcan."}`. Refused: the disk in the drive, or in the collection in the drive (`409 in_drive`, "… Eject it first."), a firmware disk (`409 system`). Collections that use a trashed disk stay, `blocked` until it's back or removed from them.
+
+### `GET /api/disks/{id}/dir` (async)
+The disk's AmigaDOS volume and root directory, read from its file (or, for the disk in the drive, from its RAM copy: `fromDrive: true`). The fields of `GET /api/drive/dir` (§6) after `id`, `path`, `fromDrive`. `404 missing` when the file isn't there.
+
+### `POST /api/disks/{id}/insert`
+**Quick insert:** the disk goes in on its own, as a transient collection `(quick) <name>` (`drive.setId` `"quick"`), not saved and dropped by the next insert or eject. → `{"ok": true, "message": "Changing disks."}`.
+
+### `GET /api/collections`
+→ `{"rev": 12, "current": "c1", "collections": [...]}` (not in the Trashcan, in order). `?q=`: every word in the name, title, notes or a disk's name or volume. `current`: the collection id in the drive (`"quick"`, or `""`).
+
+### `POST /api/collections` `{"name": "lemmings", "title": "Lemmings", "disks": ["d42", "d43"]}` (async)
+→ `201` with the collection (with `diskList`). It goes at the end of the list.
+
+### `GET /api/collections/{id}`, `PATCH /api/collections/{id}` (async), `DELETE /api/collections/{id}` (async)
+PATCH any of `name`, `title`, `notes`, `disks` (the new list, in order), `cover`, `order` → the collection. If it is in the drive: renamed or reordered, the disk stays in (renumbered, no disk change); removing the disk in the drive ejects it. DELETE moves it to the Trashcan (only the record: its disks stay); `?permanent=1` deletes it and its RFID tags for good. → `{"ok": true, "id": "c7", "ejected": false, "message": "..."}`; a collection in the drive is ejected (`ejected: true`).
+
+### `POST /api/collections/{id}/insert` `{"disk": 2}`
+Inserts disk `disk` (1-based; 0, absent or no body = disk 1). → `{"ok": true, "message": "Changing disks."}`; `409 blocked` with the reason; `404 not_found` (also for one in the Trashcan).
+
+### `POST /api/collections/reorder` `{"ids": ["c3", "c1"]}` (async)
+These first, in this order; the rest keep theirs after them. → as `GET /api/collections`.
+
+### `GET /api/trash` (async)
+→ `{"disks": [...], "collections": [...], "count": 2, "bytes": 901120}`: each with `trashed` (when); `bytes`: the space their files take.
+
+### `POST /api/trash/{kind}/{id}/restore` (async)
+`kind` `disk` or `coll`. A disk's file moves back, as `<name> (restored).adf` if the name is now taken; a collection whose name is taken comes back as `<name> (restored)`. → `{"ok": true, "id": "d5", "message": "dp5.2_2 is back."}`.
+
+### `POST /api/trash/empty` (async)
+Deletes everything in the Trashcan for good. → `{"ok": true, "message": "Emptied the Trashcan: 1 disk and 1 collection, 880 KB freed.", "disks": 1, "collections": 1, "bytes": 901120, "problems": []}`.
+
+### `GET /api/library/export`
+The collections as `disks.txt` (`text/plain`, `Content-Disposition: attachment; filename="disks.txt"`): one line per collection, `!` before a write-protected disk; disks in the Trashcan are left out.
+
+### `POST /api/library/import` `{"text": "lemmings,/images/Lemmings1.adf,/images/Lemmings2.adf\n"}` (async)
+Merges a `disks.txt`: a disk per new file (write-protected for `!`), a collection per line; a line whose name exists replaces that collection's disks. → `{"ok": true, "collectionsAdded": 1, "collectionsUpdated": 0, "collectionsUnchanged": 7, "disksAdded": 2, "warnings": ["line 3: bad path …"], "message": "Imported: …"}`.
+
+### `GET /api/library/stats`
+```json
+{"rev": 12, "disks": 10, "collections": 7, "tags": 0, "trash": {"disks": 0, "collections": 0},
+ "journal": {"bytes": 3289, "liveBytes": 2490, "linesAtBoot": 21, "skippedAtBoot": 0, "compactions": 0, "lastCompaction": null},
+ "saved": true, "problem": "", "pendingChecks": 0}
+```
+`skippedAtBoot`: damaged journal lines skipped at the last start (a torn last line after a power cut). `saved: false` with `problem` when changes only last until a restart (no storage, or a journal from newer firmware). `pendingChecks`: disks whose size, CRC32, SHA-1 and volume aren't known yet.

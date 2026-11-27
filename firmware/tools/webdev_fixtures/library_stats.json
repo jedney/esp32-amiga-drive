@@ -1,0 +1,21 @@
+{
+ "rev": 13,
+ "disks": 10,
+ "collections": 7,
+ "tags": 0,
+ "trash": {
+  "disks": 1,
+  "collections": 1
+ },
+ "journal": {
+  "bytes": 4407,
+  "liveBytes": 3099,
+  "linesAtBoot": 31,
+  "skippedAtBoot": 0,
+  "compactions": 0,
+  "lastCompaction": null
+ },
+ "saved": true,
+ "problem": "",
+ "pendingChecks": 0
+}

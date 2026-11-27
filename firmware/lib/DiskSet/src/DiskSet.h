@@ -21,6 +21,8 @@ struct DiskRef {
 struct SetDef {
   std::string name;
   std::vector<DiskRef> disks;  // disk 1..N
+  std::string id;              // the library collection's id ("c7"); "" from parse()
+  std::string blocked;         // why it can't be inserted now (plain language); "" = it can
 };
 
 struct ParseResult {
@@ -76,6 +78,10 @@ public:
   void poll(uint32_t now);
   // The caller couldn't open the inserted image: the drive is empty (no Eject event).
   void mediaFailed();
+  // The set list was replaced and the selected set kept: it is now index `set` with `count`
+  // disks, the inserted disk is now `disk` and the pending one `pendingDisk` (0-based; -1 where
+  // there is none). No events: the disk in the drive doesn't change.
+  void remap(int set, int count, int disk, int pendingDisk);
 
   bool popEvent(Event &e);
 

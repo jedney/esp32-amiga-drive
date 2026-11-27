@@ -188,6 +188,14 @@ void Changer::poll(uint32_t now) {
 
 void Changer::mediaFailed() { inserted_ = false; }
 
+void Changer::remap(int set, int count, int disk, int pendingDisk) {
+  set_ = set;
+  count_ = count;
+  if (inserted_ && disk >= 0 && disk < count) disk_ = disk;
+  else if (disk_ >= count) disk_ = 0;  // nothing in: "next" starts from a valid disk
+  if (pending_) pendingDisk_ = pendingDisk >= 0 && pendingDisk < count ? pendingDisk : 0;
+}
+
 void Changer::stepPulse() {
   if (inserted_) latched_ = false;
 }

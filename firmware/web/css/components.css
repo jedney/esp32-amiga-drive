@@ -339,6 +339,9 @@
   .set-item span:first-of-type { flex: 1 1 auto; overflow-wrap: anywhere; }
   .set-item:hover, .set-item:focus-visible { background: var(--pen-fill); color: var(--fill-text); }
   .set-item:hover .muted, .set-item:focus-visible .muted { color: inherit; }
+  .set-item[aria-disabled="true"] { color: var(--muted); cursor: not-allowed; box-shadow: none; }
+  .set-item[aria-disabled="true"]:hover { background: none; color: var(--muted); }
+  .trash-summary { margin: 8px 0; }
 
   /* ---------------------------------------------------------------- Console */
   .log-tools { display: grid; gap: 8px; margin-bottom: 8px; }

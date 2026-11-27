@@ -1,0 +1,86 @@
+// library_store.h - the drive's library (lib/Library) in PSRAM, saved as a journal in internal
+// storage (/db/library.jsonl), with the file side of the Trashcan and the background checks of
+// each disk (size, CRC32, SHA-1, volume name). docs/DESIGN.md, "Collections and the library".
+//
+// Thread-safe: one mutex guards the library. Writes append to the journal while holding it
+// (never the media lock), so call them from a task that may do file I/O: a web worker (ASYNC
+// route), the console, the storage task. After every change media gets the new collections
+// (media::setSets) and rev() goes up.
+#pragma once
+#include <stdint.h>
+
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "Library.h"
+
+namespace libstore {
+
+// Replays the journal, or on a fresh drive imports /disks.txt (or the built-in list), adds the
+// firmware's own disks and the images in /images, and writes the journal. Then hands the
+// collections to media. Called by media::begin() after mounting. Without storage the library
+// lives in RAM only (from the built-in list) and nothing is saved.
+void begin(bool storageOk);
+
+// Runs fn with the library locked. Keep it short: no file I/O, no printing to slow outputs.
+void read(const std::function<void(const library::Library &)> &fn);
+// Runtime flags (call inside read()): the disk's file doesn't exist; its checks are out of date.
+bool missing(const library::Disk &d);
+// Bumps on every change: clients refetch their lists when it moves.
+uint32_t rev();
+struct Counts {
+  uint32_t rev, disks, collections, trashDisks, trashCollections;
+};
+Counts counts();  // cached: cheap enough for the 250 ms state provider
+
+// Writes. Each refreshes media's collections.
+library::Result putDisk(const library::Disk &d);
+library::Result putCollection(const library::Collection &c);
+library::Result putTag(const library::Tag &t);
+// The Trashcan. A disk's file moves to <volume>/trash/<id>-<file> and back on restore (with
+// " (restored)" added to the name if the old one is taken). A disk in the drive, or in the
+// collection in the drive, can't be trashed (Err::Conflict, "Eject it first"). Trashing the
+// collection in the drive ejects it. purge() deletes the record and its file.
+library::Result trash(library::Kind k, const std::string &id);
+library::Result restore(library::Kind k, const std::string &id);
+library::Result purge(library::Kind k, const std::string &id);
+struct EmptyReport {
+  int disks = 0, collections = 0;
+  uint64_t bytes = 0;                // freed
+  std::vector<std::string> problems;  // plain language, one per item that couldn't be removed
+};
+library::Result emptyTrash(EmptyReport *rep);
+uint64_t trashBytes();  // the space the Trashcan's files take (stat per trashed disk)
+// The collection order: the ids given first, in that order; the rest keep theirs after them.
+library::Result reorder(const std::vector<std::string> &ids);
+library::ImportReport importText(const std::string &text);
+std::string exportText();
+
+// Insert a collection by id (disk 1-based, 0 = disk 1), or one disk on its own (quick insert).
+bool insertCollection(const std::string &id, int disk, std::string *err);
+bool insertDisk(const std::string &id, std::string *err);
+
+// Maintenance.
+void reload();                     // re-read the journal (console `reload`)
+bool compact(std::string *msg);    // rewrite the journal now
+int rescan();  // image files in /images the library lacks become disks without a collection; missing flags again
+void addFile(const std::string &path);              // a new image file (newdisk): an unassigned disk
+void filesChanged(const std::vector<std::string> &paths);  // rewritten outside the drive's saves (seed)
+struct Stats {
+  size_t disks, collections, tags, trashDisks, trashCollections;
+  size_t journalBytes, liveBytes, journalLines, skippedLines;
+  uint32_t compactions;
+  std::string lastCompaction;  // ISO time, or "" (not since boot, or the clock wasn't set)
+  bool saved;                  // false: RAM only (no storage, or locked)
+  std::string problem;         // why it isn't saved ("" if it is)
+  size_t pendingChecks;        // disks whose size/CRC/SHA-1/volume aren't known yet
+};
+Stats stats();
+
+// Main loop: notices the collection going into the drive (drive.startup = last; lastInserted).
+void service();
+// The collection to insert at power-up (drive.startup), or "" for none.
+std::string startupCollection();
+
+}  // namespace libstore

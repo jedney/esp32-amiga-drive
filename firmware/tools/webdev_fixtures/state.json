@@ -45,7 +45,9 @@
    "dtr": false,
    "emulator": false
   },
-  "led": "blue"
+  "led": "blue",
+  "setId": "c1",
+  "quick": false
  },
  "tracks": {
   "read": [
@@ -392,5 +394,11 @@
    "ssid": "RetroAmigaDrive",
    "ip": "1.2.3.4"
   }
+ },
+ "library": {
+  "rev": 13,
+  "disks": 10,
+  "collections": 7,
+  "trash": 2
  }
 }

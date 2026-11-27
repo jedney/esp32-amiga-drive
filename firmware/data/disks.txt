@@ -1,5 +1,7 @@
-# Disk sets for the Retro Amiga Drive. `insert <name>` on the console inserts disk 1 of a set;
-# the BOOT button then cycles through the set's disks. The first set is inserted at power-up.
+# Collections (disk sets) for a fresh Retro Amiga Drive: the drive imports this list into its
+# library the first time it starts without one (afterwards the library is kept in /db and this
+# file is renamed disks.txt.imported). `insert <name>` on the console inserts disk 1 of a set;
+# the BOOT button then cycles through the set's disks. The first is inserted at power-up.
 # name,disk1[,disk2...]     up to 10 disks, numbered 1..N
 # path = builtin:<name>     compiled into the firmware (always write-protected)
 #        embedded:<name>    diskimages/<name>.adf linked into the firmware (always write-protected)

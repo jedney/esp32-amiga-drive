@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W17).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W24).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -495,8 +495,213 @@ class T:
         check(s["type"] == "bool" and s.get("advanced"), f"ui.wizardDone {s}")
         return f"pages {ids}; tracks 2 x 160; wizardDone {s['value']}"
 
+    # ------------------------------------------------------------ the library
+    def console(self, line):
+        r = self.send("POST", "/api/console", {"line": line})
+        check(r.status_code == 200, f"console {line}: {r.status_code}")
+        return r.json()["text"]
 
-ALL = [f"W{i}" for i in range(1, 18)]
+    def disk_by_path(self, path):
+        for d in self.get("/api/disks").json()["disks"]:
+            if d["path"] == path:
+                return d
+        raise Fail(f"no disk with the file {path}")
+
+    def coll_by_name(self, name):
+        for c in self.get("/api/collections").json()["collections"]:
+            if c["name"].lower() == name.lower():
+                return c
+        return None
+
+    def drop_coll(self, name):
+        c = self.coll_by_name(name)
+        if c:
+            self.send("DELETE", f"/api/collections/{c['id']}?permanent=1")
+
+    def new_coll(self, name, disks):
+        r = self.send("POST", "/api/collections", {"name": name, "disks": disks})
+        check(r.status_code == 201, f"create {name}: {r.status_code} {r.text[:200]}")
+        return r.json()
+
+    def W18(self):
+        """collections: create, read, change, delete, with plain validation errors"""
+        a = self.disk_by_path("builtin:test_a.adf")["id"]
+        b = self.disk_by_path("builtin:test_b.adf")["id"]
+        self.drop_coll("wt coll")
+        self.drop_coll("wt coll 2")
+        rev0 = self.get("/api/state").json()["library"]["rev"]
+        try:
+            c = self.new_coll("wt coll", [a, b])
+            check(c["count"] == 2 and [x["id"] for x in c["diskList"]] == [a, b], f"created {c}")
+            j = self.error_shape(self.send("POST", "/api/collections", {"name": "WT COLL", "disks": [a]}), 409, "conflict")
+            check("already a collection called 'wt coll'" in j["message"], j["message"])
+            j = self.error_shape(self.send("POST", "/api/collections", {"name": "a,b", "disks": [a]}), 400, "invalid")
+            check("commas" in j["message"], j["message"])
+            j = self.error_shape(self.send("POST", "/api/collections", {"name": "eleven", "disks": [a] * 11}), 400, "invalid")
+            check("1 to 10 disks" in j["message"], j["message"])
+            j = self.error_shape(self.send("POST", "/api/collections", {"name": "ghost", "disks": ["d9999"]}), 400, "invalid")
+            check("no disk d9999" in j["message"], j["message"])
+            j = self.error_shape(self.send("POST", "/api/collections", {"name": "", "disks": [a]}), 400, "invalid")
+            check("can't be empty" in j["message"], j["message"])
+            self.error_shape(self.send("PATCH", f"/api/collections/{c['id']}", {"colour": "red"}), 400, "invalid")
+            r = self.send("PATCH", f"/api/collections/{c['id']}", {"name": "wt coll 2", "title": "Web test", "disks": [b, a]})
+            check(r.status_code == 200, f"patch {r.status_code} {r.text[:200]}")
+            g = self.get(f"/api/collections/{c['id']}").json()
+            check(g["name"] == "wt coll 2" and g["title"] == "Web test" and g["disks"] == [b, a], f"after patch {g}")
+            check(any(s["name"] == "wt coll 2" for s in self.get("/api/sets").json()["sets"]), "not in /api/sets")
+            rev1 = self.get("/api/state").json()["library"]["rev"]
+            check(rev1 > rev0, f"library.rev {rev0} -> {rev1}")
+            r = self.send("DELETE", f"/api/collections/{c['id']}?permanent=1")
+            check(r.status_code == 200, f"delete {r.status_code}")
+            self.error_shape(self.get(f"/api/collections/{c['id']}"), 404, "not_found")
+            self.error_shape(self.get("/api/disks/d9999"), 404, "not_found")
+            return f"{c['id']} created, renamed, reordered, deleted; rev {rev0} -> {rev1}; 6 plain refusals"
+        finally:
+            self.drop_coll("wt coll")
+            self.drop_coll("wt coll 2")
+
+    def W19(self):
+        """search: ranking, collection names, filters, the CRC32 duplicate lookup"""
+        j = self.get("/api/disks", params={"q": "test_a"}).json()
+        names = [d["name"] for d in j["disks"]]
+        check(names and all(n == "test_a" for n in names[:2]), f"q=test_a -> {names}")
+        dp = self.get("/api/disks", params={"q": "dpaint"}).json()["disks"]  # the collection's name
+        check(len(dp) >= 4 and all("dp5.2" in d["path"] for d in dp), f"q=dpaint -> {[d['path'] for d in dp]}")
+        prog = self.get("/api/disks", params={"location": "program"}).json()["disks"]
+        check(prog and all(d["system"] and d["readOnly"] for d in prog), "location=program")
+        ta = self.disk_by_path("builtin:test_a.adf")
+        check(ta["crc32"] == "535468db", f"test_a crc32 {ta['crc32']!r} (the background checks may not have run yet)")
+        dup = self.get("/api/disks", params={"crc32": "535468DB", "bytes": 901120}).json()["disks"]
+        check("builtin:test_a.adf" in [d["path"] for d in dup], f"crc lookup {dup}")
+        none = self.get("/api/disks", params={"q": "zz no such disk zz"}).json()
+        check(none["count"] == 0 and none["disks"] == [], f"no match {none}")
+        four = self.get("/api/collections", params={"q": "four"}).json()["collections"]
+        check([c["name"] for c in four] == ["fourdisk"], f"collections q=four -> {four}")
+        self.error_shape(self.get("/api/disks", params={"location": "moon"}), 400, "invalid")
+        return f"test_a first, dpaint by collection, {len(prog)} system disks, crc lookup {len(dup)} match(es)"
+
+    def W20(self):
+        """Trashcan: a disk's file moves to /trash and back, then is deleted for good"""
+        path = "/images/wt_trash.adf"
+        self.console(f"newdisk {path}")
+        d = self.disk_by_path(path)
+        try:
+            r = self.send("DELETE", f"/api/disks/{d['id']}")
+            check(r.status_code == 200 and "Trashcan" in r.json()["message"], f"trash {r.status_code} {r.text[:200]}")
+            trash = self.console("ls /trash")
+            check(f"{d['id']}-wt_trash.adf" in trash, f"ls /trash: {trash}")
+            check("wt_trash.adf" not in self.console("ls /images"), "still in /images")
+            t = self.get("/api/trash").json()
+            check(any(x["id"] == d["id"] for x in t["disks"]) and t["bytes"] >= 901120, f"trash list {t['count']} {t['bytes']}")
+            check(not any(x["id"] == d["id"] for x in self.get("/api/disks").json()["disks"]), "a trashed disk listed")
+            r = self.send("POST", f"/api/trash/disk/{d['id']}/restore")
+            check(r.status_code == 200, f"restore {r.status_code} {r.text[:200]}")
+            check("wt_trash.adf" in self.console("ls /images"), "not back in /images")
+            check(f"{d['id']}-wt_trash.adf" not in self.console("ls /trash"), "still in /trash")
+            g = self.get(f"/api/disks/{d['id']}").json()
+            check(g["path"] == path and not g["missing"] and "trashed" not in g, f"restored {g}")
+        finally:
+            self.send("DELETE", f"/api/disks/{d['id']}?permanent=1")
+        check("wt_trash.adf" not in self.console("ls /images"), "file left after a permanent delete")
+        self.error_shape(self.get(f"/api/disks/{d['id']}"), 404, "not_found")
+        return f"{d['id']}: /images -> /trash -> /images, then deleted"
+
+    def W21(self):
+        """a disk in the drive, or in the collection in the drive, can't be trashed; nor can system disks"""
+        try:
+            self.insert("filea")
+            self.wait_drive(lambda x: x["set"] == "filea" and x["present"])
+            fa = self.disk_by_path("/images/test_a.adf")
+            j = self.error_shape(self.send("DELETE", f"/api/disks/{fa['id']}"), 409, "in_drive")
+            check("Eject it first" in j["message"], j["message"])
+            self.restore_drive()  # dpaint, disk 1
+            d2 = self.disk_by_path("/images/dp5.2_2.adf")
+            j = self.error_shape(self.send("DELETE", f"/api/disks/{d2['id']}"), 409, "in_drive")
+            check("part of the collection in the drive" in j["message"], j["message"])
+            sy = self.disk_by_path("builtin:test_c.adf")
+            self.error_shape(self.send("DELETE", f"/api/disks/{sy['id']}"), 409, "system")
+            check(self.get(f"/api/disks/{fa['id']}").json().get("trashed") is None, "trashed anyway")
+            return "in the drive, in its collection and system disks refused"
+        finally:
+            self.restore_drive()
+
+    def W22(self):
+        """the collection in the drive: renaming or reordering keeps the disk in; removing the disk ejects it"""
+        a = self.disk_by_path("builtin:test_a.adf")["id"]
+        b = self.disk_by_path("builtin:test_b.adf")["id"]
+        self.drop_coll("wt keep")
+        self.drop_coll("wt keep 2")
+        c = self.new_coll("wt keep", [a, b])
+        try:
+            r = self.send("POST", f"/api/collections/{c['id']}/insert", {"disk": 1})
+            check(r.status_code == 200, f"insert {r.status_code} {r.text[:200]}")
+            self.wait_drive(lambda x: x["setId"] == c["id"] and x["present"] and x["disk"] == 1)
+            self.send("PATCH", f"/api/collections/{c['id']}", {"name": "wt keep 2"})
+            d = self.wait_drive(lambda x: x["set"] == "wt keep 2")
+            check(d["present"] and d["disk"] == 1 and d["path"] == "builtin:test_a.adf", f"after rename {d}")
+            self.send("PATCH", f"/api/collections/{c['id']}", {"disks": [b, a]})
+            d = self.wait_drive(lambda x: x["disk"] == 2)
+            check(d["present"] and d["path"] == "builtin:test_a.adf" and d["count"] == 2, f"after reorder {d}")
+            self.send("PATCH", f"/api/collections/{c['id']}", {"disks": [b]})
+            d = self.wait_drive(lambda x: not x["present"] and not x["set"])
+            return "renamed: still disk 1; reordered: now disk 2, still in; disk removed: ejected"
+        finally:
+            self.send("DELETE", f"/api/collections/{c['id']}?permanent=1")
+            self.restore_drive()
+
+    def W23(self):
+        """disks.txt export and import: a round trip changes nothing; a new set becomes a collection"""
+        r = self.get("/api/library/export")
+        check(r.status_code == 200 and r.headers.get("Content-Type", "").startswith("text/plain"), f"export {r.status_code}")
+        check("attachment" in r.headers.get("Content-Disposition", ""), "no download header")
+        text = r.text
+        sets = [l for l in text.splitlines() if l.strip() and not l.startswith("#")]
+        check(any(l.startswith("dpaint,") for l in sets), f"export {sets}")
+        j = self.send("POST", "/api/library/import", {"text": text}).json()
+        check(j["collectionsUnchanged"] == len(sets) and j["collectionsAdded"] == 0 and j["collectionsUpdated"] == 0
+              and j["disksAdded"] == 0, f"round trip {j}")
+        self.drop_coll("wtimport")
+        try:
+            j = self.send("POST", "/api/library/import", {"text": "wtimport,builtin:test_c.adf,builtin:test_d.adf\nbad,nopath\n"}).json()
+            check(j["collectionsAdded"] == 1 and len(j["warnings"]) >= 1, f"import {j}")
+            c = self.coll_by_name("wtimport")
+            check(c and c["count"] == 2, f"imported {c}")
+            self.error_shape(self.send("POST", "/api/library/import", {"txt": "x"}), 400, "invalid")
+            return f"{len(sets)} collections unchanged; wtimport added; {len(j['warnings'])} warning(s)"
+        finally:
+            self.drop_coll("wtimport")
+
+    def W24(self):
+        """the library state, stats and Trashcan page; trashing the collection in the drive ejects it"""
+        ids = [p["id"] for p in self.get("/api/ui").json()["pages"]]
+        check("trash" in ids, f"pages {ids}")
+        lib = self.get("/api/state").json()["library"]
+        for k in ("rev", "disks", "collections", "trash"):
+            check(isinstance(lib.get(k), int), f"library state {lib}")
+        st = self.get("/api/library/stats").json()
+        check(st["saved"] and st["journal"]["bytes"] > 0 and st["disks"] == lib["disks"], f"stats {st}")
+        a = self.disk_by_path("builtin:test_a.adf")["id"]
+        self.drop_coll("wt trashme")
+        c = self.new_coll("wt trashme", [a])
+        try:
+            self.send("POST", f"/api/collections/{c['id']}/insert")
+            self.wait_drive(lambda x: x["setId"] == c["id"] and x["present"])
+            j = self.send("DELETE", f"/api/collections/{c['id']}").json()
+            check(j["ejected"], f"trash in the drive {j}")
+            self.wait_drive(lambda x: not x["present"] and not x["set"])
+            t = self.get("/api/trash").json()
+            check(any(x["id"] == c["id"] for x in t["collections"]), "not in the Trashcan")
+            self.error_shape(self.send("POST", f"/api/collections/{c['id']}/insert"), 404, "not_found")
+            r = self.send("POST", f"/api/trash/coll/{c['id']}/restore")
+            check(r.status_code == 200 and self.coll_by_name("wt trashme"), f"restore {r.status_code}")
+            self.error_shape(self.send("POST", "/api/trash/tag/x/restore"), 404, "not_found")
+            return f"library {lib}; journal {st['journal']['bytes']} bytes; collection trashed from the drive and back"
+        finally:
+            self.send("DELETE", f"/api/collections/{c['id']}?permanent=1")
+            self.restore_drive()
+
+
+ALL = [f"W{i}" for i in range(1, 25)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 

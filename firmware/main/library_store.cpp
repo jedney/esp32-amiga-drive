@@ -1,0 +1,1099 @@
+// library_store.cpp - see library_store.h.
+//
+// The journal (/db/library.jsonl on LittleFS) gets one line per change: open for append, write,
+// fflush, fsync, close. Appending is cheap on LittleFS (unlike a mid-file write). Compaction
+// writes the records to /db/library.jsonl.new and renames it over the journal (atomic on
+// LittleFS); lines appended while it writes go to both files. A power cut can tear at most the
+// last line, which replay skips; the journal is then rewritten at boot so the next append
+// doesn't land on the torn line.
+#include "library_store.h"
+
+#include <dirent.h>
+#include <esp_heap_caps.h>
+#include <nvs.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <memory_resource>
+#include <set>
+
+#include "AdfDir.h"
+#include "AdfFormat.h"
+#include "AmigaMfm.h"
+#include "app.h"
+#include "console.h"
+#include "media.h"
+#include "net.h"
+#include "settings_nvs.h"
+
+namespace libstore {
+
+namespace {
+
+using library::Collection;
+using library::Disk;
+using library::Err;
+using library::Kind;
+using library::Library;
+using library::Result;
+using std::string;
+
+const char *const JOURNAL = "/db/library.jsonl";
+const char *const JOURNAL_NEW = "/db/library.jsonl.new";
+const char *const LAST_KEY = "drive.lastColl";  // NVS (namespace "ard"), written only when it changes
+
+// Strings and containers of the library live in PSRAM: thousands of small strings would
+// otherwise all be internal RAM (allocations under 4 KB stay internal by default).
+class PsramResource : public std::pmr::memory_resource {
+  void *do_allocate(size_t n, size_t align) override {
+    void *p = heap_caps_aligned_alloc(align < 4 ? 4 : align, n ? n : 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) p = heap_caps_aligned_alloc(align < 4 ? 4 : align, n ? n : 1, MALLOC_CAP_8BIT);
+    if (!p) abort();  // no exceptions in the firmware: out of memory is fatal, as for new
+    return p;
+  }
+  void do_deallocate(void *p, size_t, size_t) override { heap_caps_free(p); }
+  bool do_is_equal(const memory_resource &o) const noexcept override { return this == &o; }
+};
+
+SemaphoreHandle_t mtx;
+struct Lock {
+  Lock() { xSemaphoreTakeRecursive(mtx, portMAX_DELAY); }
+  ~Lock() { xSemaphoreGiveRecursive(mtx); }
+};
+
+// Held by the background checks while they have an image file open: esp_littlefs refuses to
+// rename or delete an open file. The Trashcan says it wants it (fileWanted), so a check gives way.
+SemaphoreHandle_t fileMtx;
+std::atomic<int> fileWanted{0};
+struct FileLock {
+  FileLock() {
+    fileWanted++;
+    xSemaphoreTake(fileMtx, portMAX_DELAY);
+    fileWanted--;
+  }
+  ~FileLock() { xSemaphoreGive(fileMtx); }
+};
+
+Library *lib;
+bool fsOk = false;
+std::atomic<uint32_t> rev_{1};
+std::atomic<uint32_t> nDisks{0}, nColls{0}, nTrashDisks{0}, nTrashColls{0};
+std::set<string> missing_;  // disk ids whose file isn't there
+std::set<string> stale_;    // disk ids whose file changed since their checks
+std::set<string> failed_;   // disk ids whose checks couldn't be made (not retried until reload)
+size_t journalLines = 0, skippedLines = 0;
+uint32_t compactions = 0;
+string lastCompaction;
+string problem;  // why changes aren't saved
+
+string isoNow() {
+  if (!net::timeValid()) return "";
+  const time_t t = time(nullptr);
+  struct tm g;
+  gmtime_r(&t, &g);
+  char b[24];
+  strftime(b, sizeof b, "%Y-%m-%dT%H:%M:%SZ", &g);
+  return b;
+}
+
+string S(const library::Str &s) { return string(s.data(), s.size()); }
+
+// ------------------------------------------------------------------ files
+bool internal(const string &path) { return !path.empty() && path[0] == '/'; }
+
+bool exists(const string &path) {
+  struct stat st;
+  return internal(path) && stat(media::fullPath(path).c_str(), &st) == 0;
+}
+
+long sizeOf(const string &path) {
+  struct stat st;
+  return internal(path) && stat(media::fullPath(path).c_str(), &st) == 0 ? (long)st.st_size : -1;
+}
+
+bool fileMissing(const string &path) {
+  if (diskset::isProgramImage(path)) return media::programSize(path) < 0;
+  return !exists(path);  // sd: paths count as missing until the SD card is supported
+}
+
+void mkdirs(const string &dir) {
+  if (!exists(dir)) mkdir(media::fullPath(dir).c_str(), 0775);
+}
+
+// Where a trashed disk's file goes: /trash/<id>-<file> on the same volume.
+string trashPathOf(const Disk &d) {
+  const string p = S(d.path);
+  const size_t slash = p.rfind('/');
+  return "/trash/" + S(d.id) + "-" + p.substr(slash == string::npos ? 0 : slash + 1);
+}
+
+// "/images/x.adf" -> "/images/x (restored).adf" (then " (restored 2)", ...).
+string restoredName(const string &path, int n) {
+  const size_t slash = path.rfind('/');
+  const size_t dot = path.rfind('.');
+  const size_t cut = dot != string::npos && (slash == string::npos || dot > slash) ? dot : path.size();
+  return path.substr(0, cut) + (n == 1 ? " (restored)" : " (restored " + std::to_string(n) + ")") + path.substr(cut);
+}
+
+bool writeWhole(const string &path, const string &text) {
+  FILE *f = fopen(media::fullPath(path).c_str(), "wb");
+  if (!f) return false;
+  bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+  ok = fflush(f) == 0 && ok;
+  ok = fsync(fileno(f)) == 0 && ok;
+  return fclose(f) == 0 && ok;
+}
+
+// The journal file. While a compaction writes the new file, appended lines are also kept, to
+// be added to the new file before it replaces the old one.
+struct FileSink : library::JournalSink {
+  bool compacting = false;
+  std::vector<string> pending;
+  bool append(const string &line) override {
+    FILE *f = fopen(media::fullPath(JOURNAL).c_str(), "ab");
+    if (!f) return false;
+    bool ok = fwrite(line.data(), 1, line.size(), f) == line.size() && fputc('\n', f) != EOF;
+    ok = fflush(f) == 0 && ok;
+    ok = fsync(fileno(f)) == 0 && ok;
+    ok = fclose(f) == 0 && ok;
+    if (ok) {
+      journalLines++;
+      if (compacting) pending.push_back(line);
+    }
+    return ok;
+  }
+};
+
+// RAM only (no storage): accepts every line, saves nothing.
+struct NullSink : library::JournalSink {
+  bool append(const string &) override { return true; }
+};
+
+// Collects lines (the first-boot import, written as one file afterwards).
+struct MemorySink : library::JournalSink {
+  bool append(const string &) override { return true; }
+};
+
+FileSink fileSink;
+NullSink nullSink;
+
+// ------------------------------------------------------------------ after a change
+void recount() {
+  nDisks = lib->diskCount();
+  nColls = lib->collectionCount();
+  nTrashDisks = lib->diskCount(true);
+  nTrashColls = lib->collectionCount(true);
+}
+
+// Under the library lock: media gets the new collections (no I/O), clients a new rev.
+void changed() {
+  recount();
+  media::setSets(lib->toSets());
+  rev_++;
+}
+
+void checkMissing(const Disk &d) {
+  if (fileMissing(S(d.path))) missing_.insert(S(d.id));
+  else missing_.erase(S(d.id));
+}
+
+void checkAllMissing() {
+  missing_.clear();
+  for (const Disk *d : lib->disks()) checkMissing(*d);
+}
+
+// ------------------------------------------------------------------ journal
+// Reads the journal line by line into replay(). *cleanEnd: the file ends with a newline.
+library::ReplayReport replayFile(bool *cleanEnd) {
+  *cleanEnd = true;
+  FILE *f = fopen(media::fullPath(JOURNAL).c_str(), "rb");
+  if (!f) {
+    library::ReplayReport r;
+    r.ok = false;
+    r.error = "The library file couldn't be opened.";
+    return r;
+  }
+  char buf[512];
+  bool eof = false;
+  library::ReplayReport r = lib->replay([&](string &line) {
+    line.clear();
+    if (eof) return false;
+    for (;;) {
+      if (!fgets(buf, sizeof buf, f)) {
+        eof = true;
+        if (!line.empty()) *cleanEnd = false;  // a last line without its newline
+        return !line.empty();
+      }
+      line += buf;
+      if (!line.empty() && line.back() == '\n') {
+        line.pop_back();  // replay() counts the newline itself
+        return true;
+      }
+    }
+  });
+  fclose(f);
+  return r;
+}
+
+// Rewrites the journal from the library. Under the lock only while taking the snapshot and
+// while swapping the files.
+bool compactNow(string *msg) {
+  if (!fsOk || lib->lockedWhy().size() || problem.size()) {
+    if (msg) *msg = "The library isn't saved to storage, so there's nothing to compact.";
+    return false;
+  }
+  string text;
+  size_t before;
+  {
+    Lock l;
+    before = lib->journalBytes();
+    lib->compact([&](const string &line) {
+      text += line;
+      text += '\n';
+    });
+    fileSink.compacting = true;
+    fileSink.pending.clear();
+  }
+  const uint32_t t0 = millis();
+  bool ok = writeWhole(JOURNAL_NEW, text);
+  Lock l;
+  size_t bytes = text.size();
+  if (ok && !fileSink.pending.empty()) {
+    FILE *f = fopen(media::fullPath(JOURNAL_NEW).c_str(), "ab");
+    ok = f != nullptr;
+    for (const string &line : fileSink.pending) {
+      if (!ok) break;
+      ok = fwrite(line.data(), 1, line.size(), f) == line.size() && fputc('\n', f) != EOF;
+      bytes += line.size() + 1;
+    }
+    if (f) {
+      ok = fflush(f) == 0 && fsync(fileno(f)) == 0 && ok;
+      ok = fclose(f) == 0 && ok;
+    }
+  }
+  if (ok) ok = rename(media::fullPath(JOURNAL_NEW).c_str(), media::fullPath(JOURNAL).c_str()) == 0;
+  fileSink.compacting = false;
+  fileSink.pending.clear();
+  if (!ok) {
+    unlink(media::fullPath(JOURNAL_NEW).c_str());
+    if (msg) *msg = "The library couldn't be rewritten; the old file is kept.";
+    CONSOLE.println("  ! library: compaction failed; the journal is unchanged");
+    return false;
+  }
+  lib->compacted(bytes);
+  compactions++;
+  lastCompaction = isoNow();
+  char b[120];
+  snprintf(b, sizeof b, "library: journal compacted, %u -> %u bytes in %lu ms", (unsigned)before, (unsigned)bytes,
+           (unsigned long)(millis() - t0));
+  CONSOLE.println(b);
+  if (msg) *msg = b + 9;
+  return true;
+}
+
+// ------------------------------------------------------------------ first boot
+string readText(const string &path) {
+  string text;
+  FILE *f = fopen(media::fullPath(path).c_str(), "rb");
+  if (!f) return text;
+  char buf[512];
+  size_t n;
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) text.append(buf, n);
+  fclose(f);
+  return text;
+}
+
+// The firmware's own disks, as system disks, whether or not a collection uses them.
+int addProgramDisks() {
+  int n = 0;
+  for (const string &p : media::programImages()) {
+    if (lib->diskByPath(p)) continue;
+    Disk d;
+    const size_t c = p.find(':');
+    string name = Library::cleanName(p.substr(c + 1, p.rfind('.') > c ? p.rfind('.') - c - 1 : string::npos));
+    d.name.assign(name.empty() ? "System disk" : name);
+    d.path.assign(p);
+    if (lib->putDisk(d).ok()) n++;
+  }
+  return n;
+}
+
+// Image files in /images that no record uses: unassigned disks.
+int addLooseImages() {
+  int n = 0;
+  DIR *dir = opendir(media::fullPath("/images").c_str());
+  if (!dir) return 0;
+  while (struct dirent *e = readdir(dir)) {
+    const string name = e->d_name;
+    if (name.size() < 5 || strcasecmp(name.c_str() + name.size() - 4, ".adf") != 0) continue;
+    const string path = "/images/" + name;
+    if (lib->diskByPath(path)) continue;
+    const string err = Library::checkPath(path);
+    if (!err.empty()) {
+      CONSOLE.printf("  ! library: %s skipped: %s\n", path.c_str(), err.c_str());
+      continue;
+    }
+    Disk d;
+    string nm = Library::cleanName(name.substr(0, name.size() - 4));
+    d.name.assign(nm.empty() ? "Disk" : nm);
+    d.path.assign(path);
+    if (lib->putDisk(d).ok()) n++;
+  }
+  closedir(dir);
+  return n;
+}
+
+// A fresh drive: the collections from /disks.txt (or the built-in list), every system disk and
+// every loose image, written as one new journal.
+void firstBoot() {
+  string text = readText("/disks.txt");
+  const bool fromFile = !text.empty();
+  MemorySink mem;
+  lib->clear();
+  lib->setSink(&mem);
+  const library::ImportReport rep = lib->importDisksTxt(fromFile ? text.c_str() : media::builtinDisksTxt());
+  const int sys = addProgramDisks();
+  const int loose = fsOk ? addLooseImages() : 0;
+  CONSOLE.printf("library: new, from %s: %d collections, %d disks; %d system disks, %d other images\n",
+                 fromFile ? "/disks.txt" : "the built-in list", rep.collectionsAdded, rep.disksAdded, sys, loose);
+  for (const string &w : rep.warnings) CONSOLE.printf("  ! disks.txt %s\n", w.c_str());
+  if (!fsOk) {
+    lib->setSink(&nullSink);
+    return;
+  }
+  mkdirs("/db");
+  string journal;
+  const size_t bytes = lib->compact([&](const string &line) {
+    journal += line;
+    journal += '\n';
+  });
+  if (writeWhole(JOURNAL_NEW, journal) &&
+      rename(media::fullPath(JOURNAL_NEW).c_str(), media::fullPath(JOURNAL).c_str()) == 0) {
+    lib->compacted(bytes);
+    lib->setSink(&fileSink);
+    if (fromFile) rename(media::fullPath("/disks.txt").c_str(), media::fullPath("/disks.txt.imported").c_str());
+  } else {
+    problem = "The library couldn't be written to storage. Changes last until the next restart.";
+    CONSOLE.printf("  ! library: %s\n", problem.c_str());
+    lib->setSink(&nullSink);
+  }
+}
+
+void load() {
+  problem.clear();
+  journalLines = skippedLines = 0;
+  lib->lock("");
+  if (!fsOk) {
+    problem = "The drive's storage isn't working, so changes last until the next restart.";
+    firstBoot();
+    return;
+  }
+  if (!exists(JOURNAL)) {
+    firstBoot();
+  } else {
+    bool cleanEnd;
+    const uint32_t t0 = millis();
+    const library::ReplayReport r = replayFile(&cleanEnd);
+    journalLines = r.lines;
+    skippedLines = r.skipped;
+    if (!r.ok) {
+      // Newer firmware wrote it: keep the file as it is, run with an empty library.
+      problem = r.error;
+      lib->lock(r.error);
+      lib->setSink(nullptr);
+      CONSOLE.printf("  ! library: %s\n", r.error.c_str());
+      return;
+    }
+    lib->setSink(&fileSink);
+    CONSOLE.printf("library: %u disks, %u collections from %s (%u lines, %u bytes) in %lu ms\n",
+                   (unsigned)lib->diskCount(), (unsigned)lib->collectionCount(), JOURNAL, (unsigned)r.lines,
+                   (unsigned)r.bytes, (unsigned long)(millis() - t0));
+    if (r.skipped) {
+      string at;
+      for (size_t n : r.skippedLines) at += (at.empty() ? "" : ", ") + std::to_string(n);
+      CONSOLE.printf("  ! library: skipped %u damaged line(s) (line %s): the change in each was lost\n",
+                     (unsigned)r.skipped, at.c_str());
+    }
+    // A torn last line must go before the next append lands on it.
+    if (r.skipped || !cleanEnd) compactNow(nullptr);
+    if (const int n = addProgramDisks()) CONSOLE.printf("library: %d new system disk(s)\n", n);
+  }
+  checkAllMissing();
+  if (lib->shouldCompact()) compactNow(nullptr);
+}
+
+// ------------------------------------------------------------------ background checks
+// One disk per call, in the storage task's spare time: size, CRC32, SHA-1, volume name, DOS type.
+bool pickCheck(string *id, string *path) {
+  Lock l;
+  const bool unsaved = media::unsaved();
+  for (const Disk *d : lib->disks()) {
+    const string i = S(d->id);
+    if (failed_.count(i) || missing_.count(i)) continue;
+    const bool stale = stale_.count(i) != 0;
+    if (!stale && !d->sha1.empty()) continue;
+    const bool inUse = media::fileInUse(S(d->path));
+    // A file in the drive may lag behind its RAM copy: check it once it's out (or saved).
+    if (inUse && (stale || unsaved)) continue;
+    *id = i;
+    *path = S(d->path);
+    return true;
+  }
+  return false;
+}
+
+void checkOne() {
+  string id, path;
+  if (!pickCheck(&id, &path)) return;
+  const bool program = diskset::isProgramImage(path);
+  const long size = program ? media::programSize(path) : sizeOf(path);
+  if (size <= 0) {
+    Lock l;
+    failed_.insert(id);
+    return;
+  }
+  // The file stays open only while fileMtx is held, and never with the library lock (the
+  // Trashcan takes the library lock, then fileMtx, to move or delete a file).
+  xSemaphoreTake(fileMtx, portMAX_DELAY);
+  FILE *f = program ? nullptr : fopen(media::fullPath(path).c_str(), "rb");
+  constexpr uint32_t CHUNK = 8192;
+  // PSRAM: heap_caps_malloc(MALLOC_CAP_8BIT) alone would take internal RAM first.
+  uint8_t *buf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!buf) buf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_8BIT);
+  uint8_t boot[512] = {}, root[512] = {};
+  const uint32_t rootAt = (uint32_t)size / 2;  // the root block sits in the middle of an ADF
+  adffmt::Sha1 sha;
+  uint32_t crc = 0;
+  bool ok = buf != nullptr && (program || f), unreadable = !program && !f;
+  for (uint32_t off = 0; ok && off < (uint32_t)size;) {
+    // A load or save is waiting, or the Trashcan wants a file: give way, try again later.
+    if (media::storageQueued() || fileWanted > 0) {
+      ok = false;
+      break;
+    }
+    const uint32_t n = std::min<uint32_t>(CHUNK, (uint32_t)size - off);
+    ok = program ? media::readProgram(path, off, buf, n) : fread(buf, 1, n, f) == n;
+    if (!ok) {
+      unreadable = true;
+      break;
+    }
+    crc = adffmt::crc32(buf, n, crc);
+    sha.update(buf, n);
+    if (off == 0) memcpy(boot, buf, std::min<uint32_t>(512, n));
+    if (rootAt >= off && rootAt + 512 <= off + n) memcpy(root, buf + (rootAt - off), 512);
+    off += n;
+    taskYIELD();
+  }
+  if (f) fclose(f);
+  xSemaphoreGive(fileMtx);
+  heap_caps_free(buf);
+  if (unreadable) {
+    Lock l;
+    failed_.insert(id);
+  }
+  if (!ok) return;
+  // Volume name and DOS type, from the boot and root blocks seen on the way.
+  const bool adf = size == amfm::DD_IMAGE_BYTES || size == amfm::HD_IMAGE_BYTES;
+  string volume, dos;
+  if (adf) {
+    struct Blocks {
+      const uint8_t *root;
+      uint32_t rootBlock;
+    } b{root, (uint32_t)size / 512 / 2};
+    adfdir::ReadBlock rb = [](void *ctx, uint32_t n, uint8_t *out) {
+      const Blocks *bl = (const Blocks *)ctx;
+      if (n != bl->rootBlock) return false;
+      memcpy(out, bl->root, 512);
+      return true;
+    };
+    if (adfdir::volumeName(rb, &b, (uint32_t)size / 512, volume)) volume = adfdir::latin1ToUtf8(volume);
+    else volume.clear();
+    if (memcmp(boot, "DOS", 3) == 0) dos = adfdir::dosTypeName(boot[3]);
+  }
+  Lock l;
+  const Disk *d = lib->disk(id);
+  if (!d || !d->trashed.empty() || S(d->path) != path) return;  // changed meanwhile: next time
+  Disk n(*d);
+  n.bytes = (uint32_t)size;
+  n.hd = size == amfm::HD_IMAGE_BYTES;
+  n.crc32.assign(adffmt::crcHex(crc));
+  n.sha1.assign(sha.hex());
+  n.volume.assign(volume);
+  n.dos.assign(dos);
+  stale_.erase(id);
+  if (n.bytes == d->bytes && n.hd == d->hd && n.crc32 == d->crc32 && n.sha1 == d->sha1 && n.volume == d->volume &&
+      n.dos == d->dos)
+    return;  // unchanged: nothing to write
+  if (lib->putDisk(n).ok()) {
+    recount();
+    rev_++;
+  } else {
+    failed_.insert(id);
+  }
+}
+
+void idleWork() {
+  bool doCompact;
+  {
+    Lock l;
+    doCompact = lib->shouldCompact() && !problem.size() && lib->lockedWhy().empty();
+  }
+  if (doCompact) {
+    compactNow(nullptr);
+    return;
+  }
+  checkOne();
+}
+
+void onFlushed(const string &path) {
+  Lock l;
+  if (const Disk *d = lib->diskByPath(path)) stale_.insert(S(d->id));
+}
+
+// ------------------------------------------------------------------ the collection in the drive
+string loadLast() {
+  nvs_handle_t h;
+  string v;
+  if (nvs_open("ard", NVS_READONLY, &h) != ESP_OK) return v;
+  size_t n = 0;
+  if (nvs_get_str(h, LAST_KEY, nullptr, &n) == ESP_OK && n > 1) {
+    v.resize(n);
+    nvs_get_str(h, LAST_KEY, &v[0], &n);
+    v.resize(n - 1);
+  }
+  nvs_close(h);
+  return v;
+}
+
+void saveLast(const string &id) {
+  nvs_handle_t h;
+  if (nvs_open("ard", NVS_READWRITE, &h) != ESP_OK) return;
+  if (nvs_set_str(h, LAST_KEY, id.c_str()) == ESP_OK) nvs_commit(h);
+  nvs_close(h);
+}
+
+string lastSeen;     // the collection last seen in the drive
+string lastStored;   // drive.lastColl as stored
+
+// ------------------------------------------------------------------ console
+using console::Args;
+using console::Out;
+
+string flags(const Disk &d) {
+  string f;
+  if (d.system) f += " system";
+  else if (d.readOnly) f += " read-only";
+  if (d.hd) f += " HD";
+  if (missing_.count(S(d.id))) f += " MISSING";
+  if (!d.trashed.empty()) f += " in-Trashcan";
+  return f;
+}
+
+void printDisk(Out &out, const Disk &d) {
+  out.printf("%s  %s\n", d.id.c_str(), d.name.c_str());
+  out.printf("  file      %s%s\n", d.path.c_str(), flags(d).c_str());
+  if (!d.title.empty()) out.printf("  title     %s\n", d.title.c_str());
+  if (d.bytes) out.printf("  size      %lu bytes\n", (unsigned long)d.bytes);
+  if (!d.volume.empty() || !d.dos.empty()) out.printf("  volume    %s (%s)\n", d.volume.c_str(), d.dos.empty() ? "not DOS" : d.dos.c_str());
+  if (!d.crc32.empty()) out.printf("  crc32     %s   sha1 %s\n", d.crc32.c_str(), d.sha1.c_str());
+  else out.println("  checks    not made yet");
+  string used;
+  for (const Collection *c : lib->collectionsUsing(d.id)) used += (used.empty() ? "" : ", ") + S(c->name) + " (" + S(c->id) + ")";
+  out.printf("  in        %s\n", used.empty() ? "no collection" : used.c_str());
+  if (!d.notes.empty()) out.printf("  notes     %s\n", d.notes.c_str());
+  out.printf("  added     %s   updated %s\n", d.added.empty() ? "?" : d.added.c_str(), d.updated.empty() ? "?" : d.updated.c_str());
+}
+
+bool cmdDisk(const Args &a, Out &out) {
+  Lock l;
+  if (a.size() > 1) {
+    if (const Disk *d = lib->disk(a.rest)) {
+      printDisk(out, *d);
+      return true;
+    }
+  }
+  const std::vector<string> ids = lib->search(a.rest);
+  for (const string &id : ids) {
+    const Disk *d = lib->disk(id);
+    out.printf("  %-6s %-32s %s%s\n", d->id.c_str(), d->name.c_str(), d->path.c_str(), flags(*d).c_str());
+  }
+  out.printf("  %u disk%s%s\n", (unsigned)ids.size(), ids.size() == 1 ? "" : "s", a.rest.empty() ? "" : " found");
+  return true;
+}
+
+bool cmdColl(const Args &a, Out &out) {
+  Lock l;
+  const Collection *c = a.size() > 1 ? lib->collectionByName(a.rest) : nullptr;
+  if (!c && a.size() > 1) c = lib->collection(a.rest);
+  if (c) {
+    out.printf("%s  %s%s\n", c->id.c_str(), c->name.c_str(), c->trashed.empty() ? "" : "  (in the Trashcan)");
+    if (!c->title.empty()) out.printf("  title %s\n", c->title.c_str());
+    const string why = lib->blockedReason(*c);
+    if (!why.empty()) out.printf("  ! %s\n", why.c_str());
+    int n = 1;
+    for (const library::Str &id : c->disks) {
+      const Disk *d = lib->disk(id);
+      if (d) out.printf("  %2d  %-6s %-28s %s%s\n", n++, d->id.c_str(), d->name.c_str(), d->path.c_str(), flags(*d).c_str());
+      else out.printf("  %2d  %s (no such disk)\n", n++, id.c_str());
+    }
+    return true;
+  }
+  if (a.size() > 1) {
+    out.printf("  no collection '%s' (type 'coll' for the list)\n", a.rest.c_str());
+    return true;
+  }
+  for (const Collection *x : lib->collections()) {
+    const string why = lib->blockedReason(*x);
+    out.printf("  %-6s %-24s %u disk%s%s\n", x->id.c_str(), x->name.c_str(), (unsigned)x->disks.size(),
+               x->disks.size() == 1 ? "" : "s", why.empty() ? "" : "  (can't be inserted: a disk is in the Trashcan)");
+  }
+  out.printf("  %u collections\n", (unsigned)lib->collectionCount());
+  return true;
+}
+
+bool cmdTrash(const Args &a, Out &out) {
+  if (a[1] == "empty") {
+    EmptyReport rep;
+    const Result r = emptyTrash(&rep);
+    out.printf("  %s\n", r.message.c_str());
+    for (const string &p : rep.problems) out.printf("  ! %s\n", p.c_str());
+    return true;
+  }
+  if (a.size() > 1) return false;
+  const uint64_t bytes = trashBytes();
+  Lock l;
+  for (const Disk *d : lib->disks(true)) out.printf("  disk  %-6s %-28s %s  (since %s)\n", d->id.c_str(), d->name.c_str(), d->path.c_str(), d->trashed.c_str());
+  for (const Collection *c : lib->collections(true)) out.printf("  coll  %-6s %-28s (since %s)\n", c->id.c_str(), c->name.c_str(), c->trashed.c_str());
+  out.printf("  %u disks, %u collections in the Trashcan; %lu KB\n", (unsigned)lib->diskCount(true),
+             (unsigned)lib->collectionCount(true), (unsigned long)(bytes / 1024));
+  return true;
+}
+
+bool cmdLibrary(const Args &a, Out &out) {
+  if (a[1] == "stats" || a.size() == 1) {
+    const Stats s = stats();
+    out.printf("library: %u disks, %u collections, %u tags; Trashcan %u disks, %u collections\n", (unsigned)s.disks,
+               (unsigned)s.collections, (unsigned)s.tags, (unsigned)s.trashDisks, (unsigned)s.trashCollections);
+    out.printf("journal: %s  %u bytes (%u live), %u lines read at boot, %u skipped; %lu compactions%s%s\n", JOURNAL,
+               (unsigned)s.journalBytes, (unsigned)s.liveBytes, (unsigned)s.journalLines, (unsigned)s.skippedLines,
+               (unsigned long)s.compactions, s.lastCompaction.empty() ? "" : ", last ", s.lastCompaction.c_str());
+    out.printf("checks waiting: %u   rev %lu\n", (unsigned)s.pendingChecks, (unsigned long)rev());
+    if (!s.saved) out.printf("  ! not saved: %s\n", s.problem.c_str());
+    return true;
+  }
+  if (a[1] == "compact") {
+    string msg;
+    compact(&msg);
+    out.printf("  %s\n", msg.c_str());
+    return true;
+  }
+  if (a[1] == "export") {
+    out.print(exportText().c_str());
+    return true;
+  }
+  if (a[1] == "rescan") {
+    out.printf("  %d image file(s) added as disks without a collection\n", rescan());
+    return true;
+  }
+  return false;
+}
+
+void registerCommands() {
+  using namespace console;
+  add({"coll", "[name|id]", "list the collections, or show one (its disks, in order)",
+       "List the collections (groups of disks), or show the disks of one.", "drive", 0, cmdColl});
+  add({"disk", "[id|search]", "show a disk, or search the library (name, title, volume, keywords, collections)",
+       "Show a disk from the library, or find disks by name.", "storage", 0, cmdDisk});
+  add({"trash", "[empty]", "list the Trashcan, or empty it (deletes the files)",
+       "List the disks and collections in the Trashcan, or empty it for good.", "storage", 0, cmdTrash});
+  add({"library", "stats|compact|export|rescan",
+       "library counts and journal size; rewrite the journal; print it as disks.txt; add image files in /images it lacks",
+       "Library counts and maintenance.", "storage", 0, cmdLibrary});
+}
+
+void registerSettings() {
+  settings::Registry &r = settings::registry();
+  settings::Def d;
+  d.key = "drive.startup";
+  d.label = "At power-up";
+  d.tip = "Which collection goes into the drive when it starts.";
+  d.type = settings::Type::Enum;
+  d.def = "first";
+  d.options = {{"first", "First collection", "The first collection in your list."},
+               {"last", "Last used", "The collection that was in the drive last time."},
+               {"none", "Empty drive", "Start with no disk in the drive."}};
+  d.order = 2;
+  r.add(d);
+}
+
+}  // namespace
+
+// ------------------------------------------------------------------ public
+
+void begin(bool storageOk) {
+  static PsramResource psram;
+  mtx = xSemaphoreCreateRecursiveMutex();
+  fileMtx = xSemaphoreCreateMutex();
+  fsOk = storageOk;
+  registerSettings();
+  registerCommands();
+  Lock l;
+  lib = new Library(&psram);
+  lib->setClock(isoNow);
+  load();
+  lastStored = loadLast();
+  changed();
+  media::setStorageHooks(idleWork, onFlushed);
+}
+
+void read(const std::function<void(const Library &)> &fn) {
+  Lock l;
+  fn(*lib);
+}
+
+bool missing(const Disk &d) { return missing_.count(S(d.id)) != 0; }
+uint32_t rev() { return rev_; }
+Counts counts() { return {rev_, nDisks, nColls, nTrashDisks, nTrashColls}; }
+
+Result putDisk(const Disk &d) {
+  Lock l;
+  Result r = lib->putDisk(d);
+  if (r.ok()) {
+    if (const Disk *n = lib->disk(r.id)) checkMissing(*n);
+    changed();
+  }
+  return r;
+}
+
+Result putCollection(const Collection &c) {
+  Lock l;
+  Result r = lib->putCollection(c);
+  if (r.ok()) changed();
+  return r;
+}
+
+Result putTag(const library::Tag &t) {
+  Lock l;
+  Result r = lib->putTag(t);
+  if (r.ok()) changed();
+  return r;
+}
+
+namespace {
+// A disk that is in the drive, or part of the collection in the drive, stays put.
+Result inDrive(const Disk &d) {
+  const string path = S(d.path);
+  if (media::fileInUse(path))
+    return Result::fail(Err::InUse, S(d.name) + " is in the drive (or still being saved). Eject it first.");
+  const media::Status st = media::status();
+  if (st.setId != "quick")
+    for (const string &p : st.disks)
+      if (p == path)
+        return Result::fail(Err::InUse, S(d.name) + " is part of the collection in the drive (" + st.setName + "). Eject it first.");
+  return {};
+}
+}  // namespace
+
+Result trash(Kind k, const string &id) {
+  Lock l;
+  if (k != Kind::Disk) {
+    Result r = lib->trash(k, id);  // a collection in the drive is ejected by setSets()
+    if (r.ok()) changed();
+    return r;
+  }
+  const Disk *d = lib->disk(id);
+  if (!d || d->system || !d->trashed.empty()) return lib->trash(k, id);  // its error
+  Result busy = inDrive(*d);
+  if (!busy.ok()) return busy;
+  FileLock fl;  // not while a background check has the file open
+  const string from = S(d->path), to = trashPathOf(*d);
+  bool moved = false;
+  if (internal(from) && exists(from)) {
+    mkdirs("/trash");
+    if (rename(media::fullPath(from).c_str(), media::fullPath(to).c_str()) != 0)
+      return Result::fail(Err::Storage, "The disk's file couldn't be moved to the Trashcan, so nothing was changed.");
+    moved = true;
+  }
+  Result r = lib->trash(k, id);
+  if (!r.ok() && moved) rename(media::fullPath(to).c_str(), media::fullPath(from).c_str());
+  if (r.ok()) changed();
+  return r;
+}
+
+Result restore(Kind k, const string &id) {
+  Lock l;
+  if (k != Kind::Disk) {
+    Result r = lib->restore(k, id);
+    if (r.ok()) changed();
+    return r;
+  }
+  const Disk *d = lib->disk(id);
+  if (!d || d->trashed.empty()) return lib->restore(k, id);  // its error
+  FileLock fl;
+  const string from = trashPathOf(*d), orig = S(d->path);
+  string to = orig;
+  for (int n = 1; n < 100 && (exists(to) || lib->diskByPath(to)); n++) to = restoredName(orig, n);
+  bool moved = false;
+  if (internal(to) && exists(from)) {
+    if (rename(media::fullPath(from).c_str(), media::fullPath(to).c_str()) != 0)
+      return Result::fail(Err::Storage, "The disk's file couldn't be moved back from the Trashcan, so nothing was changed.");
+    moved = true;
+  }
+  Result r = lib->restore(k, id, to == orig ? "" : to);
+  if (!r.ok() && moved) rename(media::fullPath(to).c_str(), media::fullPath(from).c_str());
+  if (r.ok()) {
+    if (const Disk *n = lib->disk(id)) checkMissing(*n);
+    changed();
+  }
+  return r;
+}
+
+Result purge(Kind k, const string &id) {
+  Lock l;
+  string file;
+  if (k == Kind::Disk) {
+    const Disk *d = lib->disk(id);
+    if (d && !d->system) {
+      if (d->trashed.empty()) {
+        Result busy = inDrive(*d);
+        if (!busy.ok()) return busy;
+        file = S(d->path);
+      } else {
+        file = trashPathOf(*d);
+      }
+    }
+  }
+  Result r = lib->purge(k, id);
+  if (!r.ok()) return r;
+  if (internal(file) && exists(file)) {
+    FileLock fl;
+    if (unlink(media::fullPath(file).c_str()) != 0) CONSOLE.printf("  ! library: %s couldn't be deleted\n", file.c_str());
+  }
+  missing_.erase(id);
+  stale_.erase(id);
+  changed();
+  return r;
+}
+
+uint64_t trashBytes() {
+  std::vector<string> files;
+  {
+    Lock l;
+    for (const Disk *d : lib->disks(true)) files.push_back(trashPathOf(*d));
+  }
+  uint64_t n = 0;
+  for (const string &f : files) n += std::max<long>(0, sizeOf(f));
+  return n;
+}
+
+Result emptyTrash(EmptyReport *rep) {
+  std::vector<string> disks, colls;
+  {
+    Lock l;
+    for (const Disk *d : lib->disks(true)) disks.push_back(S(d->id));
+    for (const Collection *c : lib->collections(true)) colls.push_back(S(c->id));
+  }
+  for (const string &id : colls) {
+    Result r = purge(Kind::Collection, id);
+    if (r.ok()) rep->collections++;
+    else rep->problems.push_back(r.message);
+  }
+  for (const string &id : disks) {
+    long size = -1;
+    {
+      Lock l;
+      if (const Disk *d = lib->disk(id)) size = sizeOf(trashPathOf(*d));
+    }
+    Result r = purge(Kind::Disk, id);
+    if (r.ok()) {
+      rep->disks++;
+      if (size > 0) rep->bytes += (uint64_t)size;
+    } else {
+      rep->problems.push_back(r.message);
+    }
+  }
+  Result r;
+  char b[120];
+  snprintf(b, sizeof b, "Emptied the Trashcan: %d disk%s and %d collection%s, %lu KB freed.", rep->disks,
+           rep->disks == 1 ? "" : "s", rep->collections, rep->collections == 1 ? "" : "s", (unsigned long)(rep->bytes / 1024));
+  r.message = b;
+  if (!rep->problems.empty()) r.err = Err::Storage;
+  return r;
+}
+
+Result reorder(const std::vector<string> &ids) {
+  Lock l;
+  std::vector<const Collection *> all = lib->collections();
+  std::vector<string> order;
+  for (const string &id : ids) {
+    const Collection *c = lib->collection(id);
+    if (!c || !c->trashed.empty()) return Result::fail(Err::Invalid, "There's no collection " + id + ".");
+    if (std::find(order.begin(), order.end(), id) == order.end()) order.push_back(id);
+  }
+  for (const Collection *c : all)
+    if (std::find(order.begin(), order.end(), S(c->id)) == order.end()) order.push_back(S(c->id));
+  Result r;
+  for (size_t i = 0; i < order.size(); i++) {
+    const Collection *c = lib->collection(order[i]);
+    if (c->order == (int)i) continue;
+    Collection n(*c);
+    n.order = (int)i;
+    r = lib->putCollection(n);
+    if (!r.ok()) break;
+  }
+  changed();
+  return r;
+}
+
+library::ImportReport importText(const string &text) {
+  Lock l;
+  library::ImportReport rep = lib->importDisksTxt(text.c_str());
+  checkAllMissing();
+  changed();
+  return rep;
+}
+
+string exportText() {
+  Lock l;
+  return lib->exportDisksTxt();
+}
+
+bool insertCollection(const string &id, int disk, string *err) {
+  string name;
+  {
+    Lock l;
+    const Collection *c = lib->collection(id);
+    if (!c || !c->trashed.empty()) {
+      *err = c ? S(c->name) + " is in the Trashcan. Restore it first." : "There's no collection " + id + ".";
+      return false;
+    }
+    name = S(c->name);
+  }
+  return media::insert(name, disk, err);
+}
+
+bool insertDisk(const string &id, string *err) {
+  diskset::DiskRef ref;
+  string name;
+  {
+    Lock l;
+    const Disk *d = lib->disk(id);
+    if (!d || !d->trashed.empty()) {
+      *err = d ? S(d->name) + " is in the Trashcan. Restore it first." : "There's no disk " + id + ".";
+      return false;
+    }
+    ref.path = S(d->path);
+    ref.readOnly = d->readOnly || d->system;
+    name = S(d->name);
+  }
+  return media::insertQuick(name, ref, err);
+}
+
+void reload() {
+  Lock l;
+  failed_.clear();
+  stale_.clear();
+  load();
+  changed();
+}
+
+bool compact(string *msg) { return compactNow(msg); }
+
+int rescan() {
+  Lock l;
+  const int n = fsOk ? addLooseImages() : 0;
+  failed_.clear();
+  checkAllMissing();
+  changed();
+  return n;
+}
+
+void addFile(const string &path) {
+  Lock l;
+  if (lib->diskByPath(path)) return;
+  Disk d;
+  const size_t slash = path.rfind('/');
+  string name = path.substr(slash == string::npos ? 0 : slash + 1);
+  if (name.size() > 4 && strcasecmp(name.c_str() + name.size() - 4, ".adf") == 0) name.resize(name.size() - 4);
+  name = Library::cleanName(name);
+  d.name.assign(name.empty() ? "Disk" : name);
+  d.path.assign(path);
+  const Result r = lib->putDisk(d);
+  if (r.ok()) {
+    CONSOLE.printf("  added to the library as %s (no collection yet)\n", r.id.c_str());
+    if (const Disk *n = lib->disk(r.id)) checkMissing(*n);
+    changed();
+  } else {
+    CONSOLE.printf("  ! not added to the library: %s\n", r.message.c_str());
+  }
+}
+
+void filesChanged(const std::vector<string> &paths) {
+  Lock l;
+  for (const string &p : paths) {
+    if (const Disk *d = lib->diskByPath(p)) {
+      stale_.insert(S(d->id));
+      failed_.erase(S(d->id));
+      checkMissing(*d);
+    } else if (exists(p)) {
+      addFile(p);
+    }
+  }
+}
+
+Stats stats() {
+  Stats s{};
+  {
+    Lock l;
+    s.disks = lib->diskCount();
+    s.collections = lib->collectionCount();
+    s.tags = lib->tagCount();
+    s.trashDisks = lib->diskCount(true);
+    s.trashCollections = lib->collectionCount(true);
+    s.journalBytes = lib->journalBytes();
+    s.liveBytes = lib->liveBytes();
+    s.journalLines = journalLines;
+    s.skippedLines = skippedLines;
+    s.compactions = compactions;
+    s.lastCompaction = lastCompaction;
+    s.problem = problem;
+    s.saved = problem.empty();
+    for (const Disk *d : lib->disks())
+      if ((d->sha1.empty() || stale_.count(S(d->id))) && !failed_.count(S(d->id)) && !missing_.count(S(d->id))) s.pendingChecks++;
+  }
+  return s;
+}
+
+void service() {
+  static uint32_t last = 0;
+  if (millis() - last < 500) return;
+  last = millis();
+  const string id = media::currentSetId();
+  if (id.empty() || id == "quick" || id == lastSeen) return;
+  lastSeen = id;
+  if (id != lastStored) {  // kept whatever drive.startup says, so switching to "last" works at once
+    saveLast(id);
+    lastStored = id;
+  }
+  Lock l;
+  if (lib->touchInserted(id).ok()) rev_++;
+}
+
+string startupCollection() {
+  const string mode = settings::registry().get("drive.startup");
+  if (mode == "none") return "";
+  const diskset::ParseResult sets = media::setsCopy();
+  if (mode == "last" && !lastStored.empty())
+    for (const diskset::SetDef &s : sets.sets)
+      if (s.id == lastStored && s.blocked.empty()) return s.name;
+  for (const diskset::SetDef &s : sets.sets)
+    if (s.blocked.empty()) return s.name;
+  return "";
+}
+
+}  // namespace libstore

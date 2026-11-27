@@ -129,8 +129,10 @@ export default class DrivePage extends Page {
     art.dataset.led = d.led === 'saving' ? (d.present ? 'blue' : 'off') : (d.led || 'off');
 
     const has = d.present && !d.loading;
-    $('.df0-set').textContent = d.set || (has ? 'Disk' : 'No collection');
-    $('.df0-set').dataset.tip = d.set ? `The collection in the drive: ${d.set}.` : 'No collection is in the drive.';
+    const setName = d.quick ? `Quick insert: ${(d.set || '').replace(/^\(quick\) /, '')}` : d.set;
+    $('.df0-set').textContent = setName || (has ? 'Disk' : 'No collection');
+    $('.df0-set').dataset.tip = d.quick ? 'A single disk put in on its own, not as part of a collection.'
+      : d.set ? `The collection in the drive: ${d.set}.` : 'No collection is in the drive.';
     $('.df0-disk').textContent = d.count ? `Disk ${d.disk || d.pending || '–'} of ${d.count}` : '';
     const vol = [];
     if (has) {
@@ -237,39 +239,46 @@ export default class DrivePage extends Page {
     }
   }
 
+  // The library's collections, searchable by name or title; one that can't go in (a disk in the
+  // Trashcan) is shown greyed with the reason as its tip.
   async chooseCollection() {
-    let sets;
+    let colls;
     try {
-      sets = (await this.api.get('/api/sets')).sets;
+      colls = (await this.api.get('/api/collections')).collections;
     } catch (e) {
       toast(e.message, { level: 'error' });
       return;
     }
     let chosen = null;
-    const list = sets.map(s => `<button type="button" class="set-item" data-name="${esc(s.name)}"
-        data-tip="Put the first disk of ${esc(s.name)} in the drive.">${icon('disk', 'icon small')} <span>${esc(s.name)}</span>
-        <span class="muted">${s.disks.length} ${s.disks.length === 1 ? 'disk' : 'disks'}</span></button>`).join('');
+    const list = colls.map(c => {
+      const n = `${c.count} ${c.count === 1 ? 'disk' : 'disks'}`;
+      const tip = c.blocked ? c.blocked : `Put the first disk of ${c.name} in the drive.`;
+      const title = c.title && c.title !== c.name ? ` <span class="muted">${esc(c.title)}</span>` : '';
+      return `<button type="button" class="set-item" data-id="${esc(c.id)}" data-find="${esc(`${c.name} ${c.title}`.toLowerCase())}"
+        ${c.blocked ? 'aria-disabled="true"' : ''} data-tip="${esc(tip)}">${icon('disk', 'icon small')} <span>${esc(c.name)}${title}</span>
+        <span class="muted">${c.blocked ? 'a disk is in the Trashcan' : n}</span></button>`;
+    }).join('');
     const p = requester({
       title: 'Insert a collection', ok: 'Close', okTip: 'Close this list and change nothing.', cancel: null,
       html: `<search><input type="search" class="set-filter" placeholder="Search" aria-label="Search collections"
-          data-tip="Type part of a name to show only matching collections."></search>
+          data-tip="Type part of a name or title to show only matching collections."></search>
         <div class="set-list">${list || '<p class="muted">The drive has no collections.</p>'}</div>`,
     });
     const d = document.querySelector('dialog.requester:last-of-type');
     const filter = d.querySelector('.set-filter');
     filter.addEventListener('input', () => {
-      const q = filter.value.trim().toLowerCase();
-      for (const b of d.querySelectorAll('.set-item')) b.hidden = q && !b.dataset.name.toLowerCase().includes(q);
+      const words = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      for (const b of d.querySelectorAll('.set-item')) b.hidden = !words.every(w => b.dataset.find.includes(w));
     });
     d.querySelector('.set-list').addEventListener('click', e => {
       const b = e.target.closest('.set-item');
-      if (!b) return;
-      chosen = b.dataset.name;
+      if (!b || b.getAttribute('aria-disabled') === 'true') return;
+      chosen = b.dataset.id;
       d.close();
     });
     requestAnimationFrame(() => filter.focus());
     await p;
-    if (chosen) this.insert(chosen);
+    if (chosen) this.act(this.$('.insert'), `/api/collections/${encodeURIComponent(chosen)}/insert`);
   }
 
   // ---------------------------------------------------------------- files and counters

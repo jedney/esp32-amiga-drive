@@ -15,6 +15,7 @@
 #include "console.h"
 #include "drive_log.h"
 #include "gw_device.h"
+#include "library_store.h"
 #include "media.h"
 #include "net.h"
 #include "settings_nvs.h"
@@ -95,9 +96,9 @@ bool cmdAdf(const Args &, Out &out) {
 
 // ------------------------------------------------------------------ disk sets and the changer
 bool cmdDisks(const Args &, Out &out) {
-  const diskset::ParseResult &r = media::sets();
+  const diskset::ParseResult r = media::setsCopy();
   for (const diskset::SetDef &s : r.sets) {
-    out.printf("  %-12s", s.name.c_str());
+    out.printf("  %-12s %-5s", s.name.c_str(), s.id.c_str());
     for (size_t i = 0; i < s.disks.size(); i++)
       out.printf("%s%s%s", i ? ", " : " ", s.disks[i].readOnly ? "!" : "", s.disks[i].path.c_str());
     out.println();
@@ -111,7 +112,7 @@ bool cmdStatus(const Args &, Out &out) {
   return true;
 }
 bool cmdReload(const Args &, Out &) {
-  media::reload();
+  libstore::reload();
   return true;
 }
 bool cmdInsert(const Args &a, Out &) {
@@ -165,7 +166,7 @@ bool cmdLs(const Args &a, Out &out) {
 
 bool cmdNewdisk(const Args &a, Out &) {
   if (a.size() < 2) return false;
-  media::newDisk(a[1].c_str());
+  if (media::newDisk(a[1].c_str())) libstore::addFile(a[1]);
   return true;
 }
 
@@ -176,7 +177,9 @@ bool cmdSync(const Args &, Out &out) {
 
 bool cmdSeed(const Args &a, Out &out) {
   media::flushNow(30000);  // an ejected image may still be saving
-  out.println(media::seed(a[1] == "force") ? "ok" : "failed");
+  const bool ok = media::seed(a[1] == "force");
+  libstore::filesChanged(media::seedPaths());  // their records: checks made again, missing cleared
+  out.println(ok ? "ok" : "failed");
   return true;
 }
 
@@ -202,9 +205,9 @@ bool cmdBench(const Args &a, Out &out) {
 
 void printStatus(Out &out) {
   media::Status s = media::status();
-  out.printf("firmware %s   storage: flash %s   disk sets: %u from %s\n", esp_app_get_description()->version,
-             media::storageOk() ? "ok" : "FAILED", (unsigned)media::sets().sets.size(),
-             media::usingBuiltinList() ? "the built-in list" : "/disks.txt");
+  const libstore::Counts c = libstore::counts();
+  out.printf("firmware %s   storage: flash %s   library: %lu collections, %lu disks\n", esp_app_get_description()->version,
+             media::storageOk() ? "ok" : "FAILED", (unsigned long)c.collections, (unsigned long)c.disks);
   if (!s.setName.empty()) {
     out.printf("set: %s  disk %d/%d", s.setName.c_str(), s.disk + 1, s.count);
     if (s.pendingDisk >= 0)
@@ -252,14 +255,14 @@ void begin() {
        "drive", 0, cmdRemove});
   add({"status", "", "set, disk k/N, cylinder, head, motor, selected unit, disk change, write protect, ...",
        "What the drive is doing right now.", "drive", WEB, cmdStatus});
-  add({"disks", "", "list the disk sets", "List the collections the drive knows.", "drive", 0, cmdDisks});
-  add({"reload", "", "re-read /disks.txt", "Read the list of collections again.", "drive", WEB, cmdReload});
+  add({"disks", "", "list the collections (disk sets): name, id, disks", "List the collections the drive knows.", "drive", 0, cmdDisks});
+  add({"reload", "", "re-read the library from its journal (/db/library.jsonl)", "Read the library of disks and collections again from storage.", "drive", WEB, cmdReload});
   add({"adf", "", "volume name, free space and root directory of the inserted disk",
        "Show the name, free space and files of the disk in the drive.", "drive", WEB, cmdAdf});
   add({"opt", "gap|wp|trace|jitter <value>", "short forms of set drive.gapMs, drive.forceWp, log.trace, drive.jitter",
        "Change a drive option.", "drive", 0, cmdOpt});
   add({"ls", "[dir]", "list files in storage", "List the files stored on the drive.", "storage", 0, cmdLs});
-  add({"newdisk", "<path>", "create an empty 880 KB image file (e.g. to 'gw write' an ADF onto)",
+  add({"newdisk", "<path>", "create an empty 880 KB image file and add it to the library (e.g. to 'gw write' an ADF onto)",
        "Create an empty disk image file.", "storage", 0, cmdNewdisk});
   add({"sync", "", "save written sectors to the image file now (normally 1.5 s after the last write)",
        "Save the Amiga's changes to storage now.", "storage", WEB | SLOW, cmdSync});

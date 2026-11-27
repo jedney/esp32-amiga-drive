@@ -10,10 +10,12 @@ void beginDrive();     // api_drive.cpp: insert, next, eject, sync, dir, stats, 
 void beginSettings();  // api_settings.cpp: settings schema and values, PATCH
 void beginConsole();   // api_console.cpp: console commands, run a line, the log
 void beginNet();       // api_net.cpp: net status, Wi-Fi scan, join, forget; provider net
+void beginLibrary();   // api_library.cpp: disks, collections, Trashcan, import/export, stats; provider library
 
 inline void begin() {
   beginSystem();
   beginDrive();
+  beginLibrary();
   beginSettings();
   beginConsole();
   beginNet();

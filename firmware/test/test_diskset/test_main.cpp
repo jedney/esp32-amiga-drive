@@ -262,6 +262,42 @@ void test_find_set_and_disk() {
   TEST_ASSERT_EQUAL_INT(-1, findSetAndDisk(r, "", &disk));
 }
 
+// A replaced set list keeps the selected set: remap() moves it to its new index and disk numbers
+// without any event, so the disk stays in; next() then continues from the remapped disk.
+void test_remap_keeps_disk_in() {
+  Changer c;
+  c.setGapMs(100);
+  c.insertSet(3, 4, 0, 2);  // set 3, disk 3 in
+  drain(c);
+  c.stepPulse();
+  c.remap(1, 5, 4, -1);  // now set 1, five disks, the same disk is number 5
+  TEST_ASSERT_EQUAL_UINT32(0, drain(c).size());
+  TEST_ASSERT_EQUAL_INT(1, c.set());
+  TEST_ASSERT_EQUAL_INT(5, c.count());
+  TEST_ASSERT_EQUAL_INT(4, c.disk());
+  TEST_ASSERT_FALSE(c.diskChangeLatched());  // no change seen by the host
+  TEST_ASSERT_TRUE(c.next(1000));
+  c.poll(1100);
+  auto ev = drain(c);
+  TEST_ASSERT_EQUAL_INT(0, ev.back().disk);  // wrapped from 5 of 5
+  TEST_ASSERT_EQUAL_INT(1, ev.back().set);
+  // During a gap the pending disk is remapped (or falls back to disk 1).
+  TEST_ASSERT_TRUE(c.next(2000));
+  c.remap(0, 2, -1, 7);
+  TEST_ASSERT_EQUAL_INT(0, c.pendingDisk());
+  c.poll(3000);
+  ev = drain(c);
+  TEST_ASSERT_EQUAL_INT(0, ev.back().set);
+  TEST_ASSERT_EQUAL_INT(0, ev.back().disk);
+}
+
+void test_parse_leaves_id_and_blocked_empty() {
+  ParseResult r = parse("gamea,builtin:test_a.adf\n");
+  TEST_ASSERT_EQUAL_UINT32(1, r.sets.size());
+  TEST_ASSERT_TRUE(r.sets[0].id.empty());
+  TEST_ASSERT_TRUE(r.sets[0].blocked.empty());
+}
+
 void test_remove_and_cancel_pending() {
   Changer c;
   c.insertSet(0, 2, 0);
@@ -386,6 +422,8 @@ int main(int, char **) {
   RUN_TEST(test_insert_other_set_ejects_first);
   RUN_TEST(test_insert_chosen_disk);
   RUN_TEST(test_find_set_and_disk);
+  RUN_TEST(test_remap_keeps_disk_in);
+  RUN_TEST(test_parse_leaves_id_and_blocked_empty);
   RUN_TEST(test_remove_and_cancel_pending);
   RUN_TEST(test_failed_media_then_next);
   RUN_TEST(test_gap_survives_millis_wraparound);

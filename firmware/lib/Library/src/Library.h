@@ -1,0 +1,285 @@
+// Library.h - the library: the user's disks, collections (the console's "disk sets") and RFID
+// tags, held in memory and saved as an append-only journal of JSON lines (docs/DESIGN.md,
+// "Collections and the library"). Plain C++17 + ArduinoJson, no ESP-IDF dependencies.
+//
+// Every change is validated, written as one journal line through a JournalSink and only then
+// applied in memory, so memory and journal always agree. replay() rebuilds the library from the
+// journal (a torn or malformed line is skipped and counted); compact() writes the current
+// records as a fresh journal. Strings and containers use the std::pmr::memory_resource given
+// to the constructor (PSRAM on the drive).
+//
+// Not thread-safe: the owner (main/library_store.cpp) serialises every call.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+
+#include <functional>
+#include <map>
+#include <memory_resource>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "DiskSet.h"
+
+namespace library {
+
+constexpr int SCHEMA = 1;          // the journal's "v"; a higher one is refused
+constexpr size_t MAX_NAME = 64;    // disk and collection names (characters)
+constexpr size_t MAX_TITLE = 128;  // titles, publisher (characters)
+constexpr size_t MAX_NOTES = 2000;
+constexpr size_t MAX_KEYWORDS = 20, MAX_KEYWORD = 32;
+constexpr size_t MAX_PATH = 200;   // bytes
+constexpr size_t MAX_NICKNAME = 40;
+constexpr size_t COMPACT_SLACK = 16 * 1024;
+
+using Str = std::pmr::string;
+template <class T>
+using Vec = std::pmr::vector<T>;
+using Alloc = std::pmr::polymorphic_allocator<char>;
+
+enum class Kind { Disk, Collection, Tag };
+const char *kindName(Kind k);                    // "disk", "coll", "tag"
+bool parseKind(std::string_view s, Kind *k);     // also accepts "collection"
+
+// Records. Each is allocator-aware: in the library's containers its strings live in the
+// library's memory resource; a copy made with the plain copy constructor uses the default heap.
+struct Disk {
+  using allocator_type = Alloc;
+  explicit Disk(const allocator_type &a = {});
+  Disk(const Disk &o, const allocator_type &a) : Disk(a) { *this = o; }
+  Disk(Disk &&o, const allocator_type &a) : Disk(a) { *this = std::move(o); }
+  Disk(const Disk &) = default;
+  Disk(Disk &&) = default;
+  Disk &operator=(const Disk &) = default;
+  Disk &operator=(Disk &&) = default;
+
+  Str id;          // "d42"
+  Str name;        // shown in lists; 1-64 characters, no control characters or commas
+  Str title;       // the software's title ("Deluxe Paint V"), optional
+  Str notes;
+  Vec<Str> keywords;
+  Str path;        // "/images/x.adf", "sd:/...", "builtin:test_a.adf", "embedded:name"
+  uint32_t bytes = 0;
+  bool hd = false;
+  Str crc32;       // 8 lower-case hex digits, "" until computed
+  Str sha1;        // 40 lower-case hex digits, "" until computed
+  Str volume;      // AmigaDOS volume name (UTF-8), "" for none
+  Str dos;         // "OFS", "FFS-INTL", ... ; "" for a non-DOS disk or not yet read
+  bool readOnly = false;
+  bool system = false;  // a builtin:/embedded: image: always read-only, never deleted
+  Str label;       // label art path (labels feature), "" for none
+  Str publisher;
+  int year = 0;    // 0 = unknown
+  Str added, updated, trashed;  // ISO 8601 UTC, "" unknown; trashed "" = not in the Trashcan
+};
+
+struct Collection {
+  using allocator_type = Alloc;
+  explicit Collection(const allocator_type &a = {});
+  Collection(const Collection &o, const allocator_type &a) : Collection(a) { *this = o; }
+  Collection(Collection &&o, const allocator_type &a) : Collection(a) { *this = std::move(o); }
+  Collection(const Collection &) = default;
+  Collection(Collection &&) = default;
+  Collection &operator=(const Collection &) = default;
+  Collection &operator=(Collection &&) = default;
+
+  Str id;          // "c7"
+  Str name;        // unique (case-insensitive) among collections not in the Trashcan
+  Str title, notes;
+  Vec<Str> disks;  // disk ids, disk 1..N (1-10)
+  Str cover;       // one of its disk ids, or ""
+  int order = 0;   // position in the list; the first is the default at power-up
+  Str added, updated, lastInserted, trashed;
+};
+
+struct Tag {
+  using allocator_type = Alloc;
+  explicit Tag(const allocator_type &a = {});
+  Tag(const Tag &o, const allocator_type &a) : Tag(a) { *this = o; }
+  Tag(Tag &&o, const allocator_type &a) : Tag(a) { *this = std::move(o); }
+  Tag(const Tag &) = default;
+  Tag(Tag &&) = default;
+  Tag &operator=(const Tag &) = default;
+  Tag &operator=(Tag &&) = default;
+
+  Str uid;         // hex, upper case: 8, 14 or 20 digits (4, 7 or 10 bytes)
+  Str coll;        // collection id
+  int disk = 1;    // 1-based
+  Str nickname;
+  Str lastSeen;
+};
+
+// Where journal lines go (a file on the drive, a string in the tests).
+class JournalSink {
+public:
+  virtual bool append(const std::string &line) = 0;  // one line, without the newline
+  virtual ~JournalSink() = default;
+};
+
+// InUse is the owner's: the disk is in the drive (the library itself doesn't know the drive).
+enum class Err { None, Invalid, NotFound, Conflict, System, Storage, Locked, InUse };
+
+struct Result {
+  Err err = Err::None;
+  std::string message;  // plain language, for the user
+  std::string id;       // the record written (a new id for a new record)
+  bool ok() const { return err == Err::None; }
+  static Result fail(Err e, std::string m) { return {e, std::move(m), ""}; }
+};
+
+struct ReplayReport {
+  bool ok = true;            // false: the journal was refused (error says why); the library is empty
+  std::string error;
+  size_t lines = 0, records = 0, skipped = 0;
+  std::vector<size_t> skippedLines;  // 1-based, at most 20
+  size_t bytes = 0;
+};
+
+struct ImportReport {
+  int disksAdded = 0, collectionsAdded = 0, collectionsUpdated = 0, collectionsUnchanged = 0;
+  std::vector<std::string> warnings;  // disks.txt parse warnings and refused entries
+};
+
+struct Filter {
+  enum class Location { Any, Internal, Sd, Program } location = Location::Any;
+  int hd = -1;              // -1 any, 0 DD only, 1 HD only
+  int readOnly = -1;        // -1 any, 0 writable, 1 read-only (incl. system)
+  int missing = -1;         // -1 any, 0 present, 1 missing (needs the callback)
+  bool unassigned = false;  // only disks no collection uses
+};
+
+// "internal" ("/..."), "sd" ("sd:/..."), "program" (builtin:/embedded:).
+const char *locationOf(std::string_view path);
+
+class Library {
+public:
+  explicit Library(std::pmr::memory_resource *mr = std::pmr::get_default_resource());
+
+  // Where changes are written. Without a sink (or when locked) every write is refused.
+  void setSink(JournalSink *s) { sink_ = s; }
+  // "now" as ISO 8601 UTC, or "" while the clock isn't set.
+  void setClock(std::function<std::string()> fn) { clock_ = std::move(fn); }
+  // Refuses every write with this message (e.g. a journal from newer firmware). "" unlocks.
+  void lock(const std::string &why) { locked_ = why; }
+  const std::string &lockedWhy() const { return locked_; }
+
+  // ------------------------------------------------------------ writes
+  // A record with an empty id is new (an id is assigned); otherwise it replaces the record with
+  // that id, which must exist. Timestamps are set here. Disks: path unique among disks not in
+  // the Trashcan; system disks keep their path and stay read-only. Collections: 1-10 disks, each
+  // known; disks newly added must not be in the Trashcan; the name unique.
+  Result putDisk(const Disk &d);
+  Result putCollection(const Collection &c);
+  Result putTag(const Tag &t);
+  // Trashcan. trash() refuses system disks. restore() of a collection whose name is now taken
+  // renames it "<name> (restored)". restore() of a disk takes the (possibly new) file path.
+  Result trash(Kind k, const std::string &id);
+  Result restore(Kind k, const std::string &id, const std::string &newPath = "");
+  // Deletes the record. A purged disk is removed from every collection that used it, and a
+  // purged collection's tags are deleted.
+  Result purge(Kind k, const std::string &id);
+  // Records the time a collection went into the drive (one journal line).
+  Result touchInserted(const std::string &collId);
+
+  // ------------------------------------------------------------ reads (pointers stay valid until the next write)
+  const Disk *disk(std::string_view id) const;
+  const Collection *collection(std::string_view id) const;
+  const Collection *collectionByName(std::string_view name) const;  // case-insensitive, not trashed
+  const Tag *tag(std::string_view uid) const;
+  const Disk *diskByPath(std::string_view path) const;  // not trashed
+  std::vector<const Disk *> disks(bool trashed = false) const;           // by name
+  std::vector<const Collection *> collections(bool trashed = false) const;  // by order, then name
+  std::vector<const Tag *> tags() const;
+  std::vector<const Collection *> collectionsUsing(std::string_view diskId) const;  // not trashed
+  size_t diskCount(bool trashed = false) const;
+  size_t collectionCount(bool trashed = false) const;
+  size_t tagCount() const { return tags_.size(); }
+  // Why a collection can't be inserted ("" if it can): a disk in the Trashcan or unknown, no disks.
+  std::string blockedReason(const Collection &c) const;
+
+  // Disks matching every word of `query` (case-insensitive) in the name, title, file name, volume,
+  // keywords, notes, publisher or the names of collections that use them; ranked: the whole name, then names that
+  // start with the query, then the rest; by name within each rank. An empty query matches all.
+  std::vector<std::string> search(const std::string &query, const Filter &f = {},
+                                  const std::function<bool(const Disk &)> &missing = {}) const;
+  // Collections (not trashed) matching every word in the name, title, notes or disk names; by order.
+  std::vector<std::string> searchCollections(const std::string &query) const;
+
+  // ------------------------------------------------------------ journal
+  // Rebuilds the library from journal lines (`next` returns false at the end). Clears it first.
+  ReplayReport replay(const std::function<bool(std::string &line)> &next);
+  // The current records as a fresh journal: the meta line first, then disks, collections, tags
+  // (trashed ones included). Returns the bytes emitted (each line + 1 for its newline).
+  size_t compact(const std::function<void(const std::string &line)> &emit) const;
+  size_t journalBytes() const { return journalBytes_; }
+  size_t liveBytes() const;  // what compact() would write
+  bool shouldCompact() const { return journalBytes_ > 2 * liveBytes() + COMPACT_SLACK; }
+  void compacted(size_t bytes) { journalBytes_ = bytes; }  // the journal was rewritten
+  void clear();
+
+  // ------------------------------------------------------------ disks.txt
+  // Collections (not trashed, by order) as a diskset list: each SetDef carries the collection id,
+  // the disks' paths and read-only flags (system disks are always read-only), and `blocked`
+  // when it can't be inserted. Problems go into warnings.
+  diskset::ParseResult toSets() const;
+  // Imports a disks.txt: a disk per new path (system for builtin:/embedded:, read-only for '!'),
+  // a collection per set, in file order. A set whose name exists replaces that collection's
+  // disks. Writes through the sink as it goes.
+  ImportReport importDisksTxt(const char *text);
+  std::string exportDisksTxt() const;
+
+  // Validation used by the writes, for callers that build names (e.g. from file names).
+  static std::string checkName(std::string_view name, const char *what);  // "" if fine
+  static std::string checkPath(std::string_view path);
+  static std::string cleanName(std::string_view raw);  // a valid name from a file name, "" if none
+
+  std::pmr::memory_resource *resource() const { return mr_; }
+
+private:
+  struct Less {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const { return a < b; }
+  };
+  template <class T>
+  using Map = std::pmr::map<Str, T, Less>;
+
+  std::string now() const { return clock_ ? clock_() : std::string(); }
+  std::string newId(char prefix);
+  void noteId(std::string_view id);
+  bool write(const std::string &line);
+  Result writeFail() const;
+  Result checkDisk(const Disk &d, const Disk *old) const;
+  Result checkCollection(const Collection &c, const Collection *old) const;
+  Result checkTag(const Tag &t) const;
+  std::string metaLine() const;
+  bool applyRecord(const void *jsonObject, std::string *err);
+  std::string uniqueCollectionName(std::string_view base, std::string_view exceptId) const;
+  void storeDisk(const Disk &d);
+  void storeCollection(const Collection &c);
+  void storeTag(const Tag &t);
+  void erase(Kind k, std::string_view id);
+  void noteSize(const std::string &key, size_t bytes);  // 0 = the record is gone
+
+  std::pmr::memory_resource *mr_;
+  Map<Disk> disks_;
+  Map<Collection> colls_;
+  Map<Tag> tags_;
+  Map<uint32_t> sizes_;  // each record's journal line length ("d:d4", "c:c2", "t:<uid>")
+  size_t live_ = 0;      // their sum
+  uint32_t nextDisk_ = 1, nextColl_ = 1;
+  JournalSink *sink_ = nullptr;
+  std::function<std::string()> clock_;
+  std::string locked_;
+  size_t journalBytes_ = 0;
+};
+
+// One record as a journal line, and back (exposed for the web API and the tests).
+std::string diskLine(const Disk &d);
+std::string collectionLine(const Collection &c);
+std::string tagLine(const Tag &t);
+
+// Case-insensitive (ASCII) equality.
+bool iequals(std::string_view a, std::string_view b);
+
+}  // namespace library

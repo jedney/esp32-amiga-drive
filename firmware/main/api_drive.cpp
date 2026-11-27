@@ -35,6 +35,8 @@ const char *busName(gw::Bus b) { return b == gw::BUS_IBMPC ? "ibmpc" : b == gw::
 void driveState(JsonObject o) {
   const media::Status m = media::status();
   o["set"] = m.setName;
+  o["setId"] = m.setId;              // the collection id; "quick" for a quick insert
+  o["quick"] = m.setId == "quick";
   o["disk"] = m.disk + 1;  // 1-based; 0 = none
   o["pending"] = m.pendingDisk + 1;
   o["gapMs"] = m.gapRemainingMs;
@@ -200,12 +202,14 @@ esp_err_t getSets(web::Req &q) {
   const diskset::ParseResult r = media::setsCopy();
   const media::Status s = media::status();
   JsonDocument d;
-  d["source"] = media::usingBuiltinList() ? "builtin" : "disks.txt";
+  d["source"] = "library";
   d["current"] = s.setName;
   JsonArray sets = d["sets"].to<JsonArray>();
   for (const diskset::SetDef &set : r.sets) {
     JsonObject o = sets.add<JsonObject>();
     o["name"] = set.name;
+    o["id"] = set.id;
+    o["blocked"] = set.blocked;
     JsonArray disks = o["disks"].to<JsonArray>();
     for (const diskset::DiskRef &ref : set.disks) {
       JsonObject k = disks.add<JsonObject>();

@@ -4,7 +4,8 @@
   The drive is a Greaseweazle-compatible floppy controller on the native USB port, used by the
   emulators' FloppyBridge plugin (docs/DESIGN.md). Version: version.txt.
 
-  A "disk set" is a line in /disks.txt (or the built-in list):
+  A collection ("disk set" on the console) is up to 10 disks from the library (library_store.*,
+  a journal in internal storage; a fresh drive imports /disks.txt or the built-in list):
     insert <set>   eject any disk, insert disk 1 of the set
     BOOT button    eject, wait the gap, insert the next disk (wraps); hold 1.5 s = remove;
                    hold 10 s = setup network on (holding it during reset enters the ROM bootloader)
@@ -29,6 +30,7 @@
 #include "drive_log.h"
 #include "gw_device.h"
 #include "hwtest.h"
+#include "library_store.h"
 #include "logtee.h"
 #include "media.h"
 #include "net.h"
@@ -62,8 +64,9 @@ static void setup() {
   // refusal is a programming error: say which, then stop here, where the bench sees it at once.
   for (const std::string &r : settings::registry().rejected()) CONSOLE.printf("  ! settings: %s\n", r.c_str());
   assert(settings::registry().rejected().empty() && "a setting or settings group was refused");
-  // The first set is in the drive at power-up.
-  if (!media::sets().sets.empty()) media::insert(media::sets().sets[0].name.c_str());
+  // The collection at power-up: the first, the last used, or none (drive.startup).
+  const std::string startup = libstore::startupCollection();
+  if (!startup.empty()) media::insert(startup, 0, nullptr);
   drivecmds::printStatus(CONSOLE);
 }
 
@@ -98,6 +101,7 @@ static void loop() {
   }
 
   media::poll();
+  libstore::service();
   gwdev::logHostChanges();
   eventlog::service();
   statusled::service();

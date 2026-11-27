@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.16)
 # Firmware version: version.txt (ESP-IDF reads it as PROJECT_VER).
 # Local components: the Greaseweazle protocol, its USB device stack, the MFM/flux track engine,
 # disk sets, event log, built-in media reader, settings registry, log ring, IP allowlist and web
-# helpers (the captive DNS reply).
+# helpers (the captive DNS reply), image checksums and the library (disks and collections).
 set(EXTRA_COMPONENT_DIRS
     ${CMAKE_CURRENT_LIST_DIR}/lib/AmigaMfm
     ${CMAKE_CURRENT_LIST_DIR}/lib/DiskSet
@@ -15,7 +15,9 @@ set(EXTRA_COMPONENT_DIRS
     ${CMAKE_CURRENT_LIST_DIR}/lib/Settings
     ${CMAKE_CURRENT_LIST_DIR}/lib/LogRing
     ${CMAKE_CURRENT_LIST_DIR}/lib/IpAllowlist
-    ${CMAKE_CURRENT_LIST_DIR}/lib/WebUtil)
+    ${CMAKE_CURRENT_LIST_DIR}/lib/WebUtil
+    ${CMAKE_CURRENT_LIST_DIR}/lib/AdfFormat
+    ${CMAKE_CURRENT_LIST_DIR}/lib/Library)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 

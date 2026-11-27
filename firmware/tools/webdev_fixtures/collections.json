@@ -1,0 +1,139 @@
+{
+ "rev": 13,
+ "current": "",
+ "collections": [
+  {
+   "id": "c1",
+   "name": "dpaint",
+   "title": "",
+   "notes": "",
+   "disks": [
+    "d1",
+    "d2",
+    "d3",
+    "d4"
+   ],
+   "count": 4,
+   "cover": "",
+   "order": 0,
+   "added": "",
+   "updated": "",
+   "lastInserted": "2026-11-27T10:06:12Z",
+   "blocked": "",
+   "inserted": false,
+   "missing": 0
+  },
+  {
+   "id": "c2",
+   "name": "gamea",
+   "title": "",
+   "notes": "",
+   "disks": [
+    "d5"
+   ],
+   "count": 1,
+   "cover": "",
+   "order": 1,
+   "added": "",
+   "updated": "",
+   "lastInserted": "2026-11-27T10:13:48Z",
+   "blocked": "",
+   "inserted": false,
+   "missing": 0
+  },
+  {
+   "id": "c3",
+   "name": "gameb",
+   "title": "",
+   "notes": "",
+   "disks": [
+    "d6"
+   ],
+   "count": 1,
+   "cover": "",
+   "order": 2,
+   "added": "",
+   "updated": "",
+   "lastInserted": "2026-11-27T10:06:24Z",
+   "blocked": "",
+   "inserted": false,
+   "missing": 0
+  },
+  {
+   "id": "c4",
+   "name": "twodisk",
+   "title": "",
+   "notes": "",
+   "disks": [
+    "d7",
+    "d8"
+   ],
+   "count": 2,
+   "cover": "",
+   "order": 3,
+   "added": "",
+   "updated": "",
+   "lastInserted": "",
+   "blocked": "",
+   "inserted": false,
+   "missing": 0
+  },
+  {
+   "id": "c5",
+   "name": "fourdisk",
+   "title": "",
+   "notes": "",
+   "disks": [
+    "d5",
+    "d6",
+    "d7",
+    "d8"
+   ],
+   "count": 4,
+   "cover": "",
+   "order": 4,
+   "added": "",
+   "updated": "",
+   "lastInserted": "",
+   "blocked": "",
+   "inserted": false,
+   "missing": 0
+  },
+  {
+   "id": "c6",
+   "name": "filea",
+   "title": "",
+   "notes": "",
+   "disks": [
+    "d9"
+   ],
+   "count": 1,
+   "cover": "",
+   "order": 5,
+   "added": "",
+   "updated": "",
+   "lastInserted": "2026-11-27T10:05:59Z",
+   "blocked": "",
+   "inserted": false,
+   "missing": 0
+  },
+  {
+   "id": "c7",
+   "name": "savetest",
+   "title": "",
+   "notes": "",
+   "disks": [
+    "d10"
+   ],
+   "count": 1,
+   "cover": "",
+   "order": 6,
+   "added": "",
+   "updated": "",
+   "lastInserted": "2026-11-27T10:11:54Z",
+   "blocked": "",
+   "inserted": false,
+   "missing": 0
+  }
+ ]
+}
