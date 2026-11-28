@@ -1,7 +1,7 @@
 # CLAUDE.md – Retro Amiga Drive
 
 ## What this project is
-A 3D-printed Commodore A1011-style external floppy drive built around an **ESP32-S3 N16R8**. The drive presents sets of Amiga disk images to **WinUAE** (Windows) and **Amiberry** (Linux/macOS) by emulating **one Greaseweazle floppy controller** over USB CDC, driven by the emulators' built-in **FloppyBridge** plugin. The BOOT button (GPIO0) cycles through a disk set (press: next disk; hold 1.5 s: remove; hold 10 s: setup network on; held during reset: ROM bootloader). The product will select sets with an RFID tag in each printed disk, and play drive sounds.
+A 3D-printed Commodore A1011-style external floppy drive built around an **ESP32-S3 N16R8**. The drive presents sets of Amiga disk images to **WinUAE** (Windows) and **Amiberry** (Linux/macOS) by emulating **one Greaseweazle floppy controller** over USB CDC, driven by the emulators' built-in **FloppyBridge** plugin. The BOOT button (GPIO0) cycles through a disk set (press: next disk; hold 1.5 s: remove; hold 10 s: setup network on; held during reset: ROM bootloader). An RFID tag in each printed disk selects its collection (DESIGN §16); drive sounds come later.
 
 ## Git
 - Repository: https://github.com/jedney/esp32-amiga-drive (**private** since 27 Nov 2026), branch `main`. One repository for the firmware, the 3D models (`hardware/`) and, later, the admin tool.
@@ -60,8 +60,9 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
 - **Hardware checks:** you can't see the board, so ask the user for anything visual (the LED) or emulator-based. `gw` finds the drive without `--device` (Greaseweazle VID/PID); the emulator must be closed, as it holds the port.
   - `gw info`
   - `gw read --format amiga.amigados out.adf`
+- **RFID checks:** console `rfid` (reader and tag), `rfid tags`, `rfid sim <uid>|off` (a simulated tag: everything but the radio, also without a reader). You can't present real tags: ask the user (TEST_PLAN R2–R4).
 - **SD card checks:** console `sd` (state), `sd test [MB]` (read/write check in the background; result in the log), `sd simulate remove|back|other|off` (hot removal without touching the card: DESIGN §14). W25–W29 need a mounted card. You can't pull or swap the card: ask the user for the physical checks.
-- **Web checks:** `tools/webtest.py --host amigadrive.local` (W1–W42; Python 3.13 venv with `tools/requirements-dev.txt`; W41 needs `--gw "<command that runs gw>"`). W35 uploads to the drive's memory: it holds only about four 880 KB images, so the other upload checks use the SD card. W8 changes the allowlist through the UART console (`--uart COM15`) and always restores it. `--loop <s>` repeats W1–W7 as web load for the USB tests.
+- **Web checks:** `tools/webtest.py --host amigadrive.local` (W1–W46; Python 3.13 venv with `tools/requirements-dev.txt`; W41 needs `--gw "<command that runs gw>"`). W35 uploads to the drive's memory: it holds only about four 880 KB images, so the other upload checks use the SD card. W8 changes the allowlist through the UART console (`--uart COM15`) and always restores it. W43–W46 use simulated RFID tags (`POST /api/rfid/sim`). `--loop <s>` repeats W1–W7 as web load for the USB tests.
 - **Web UI without flashing:** `tools/webdev.py --drive <ip>` (open `http://localhost:8080/?ws=<ip>`; the WebSocket needs `set web.devOrigin http://localhost:8080` on the drive, reset it afterwards) or `--mock` (`?mock=1`, fixtures in `tools/webdev_fixtures/`, which must never hold real network names, addresses or MACs: the repository may be shared).
 - **USB latency probe:** `tools/latency_probe.py --mode mixed --seconds 60` (Python 3.13 venv with `pyserial`; finds the drive by VID:PID). Worst reply must stay under 250 ms (FloppyBridge gives up at 2.2 s), with no timeout and no corrupt stream. Run it after any change that adds work on the device. Never let a test host change serial settings mid-run: on Windows each pyserial `timeout` change sends SET_LINE_CODING to the drive.
 
@@ -105,7 +106,7 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
   - **Commands** are registered with `console::add` (`main/console.h`) by the module that owns them, in its `begin()`, and print to the `console::Out &` they're given, not to `CONSOLE`. `help` is generated.
   - **Settings** are declared once in the registry (`settings::registry()`, `main/settings_nvs.h`; `lib/Settings`) in the owning module's `begin()`, and saved in NVS (namespace `ard`). Keys are `group.name`, at most 15 characters. A module reacts through `onChange(key, cb, true)`; code on the USB path reads cached atomics, never the registry.
   - **Log ring:** everything printed to `CONSOLE`, every `[evt]` line and every ESP-IDF log line also goes to a 64 KB ring in PSRAM (`main/logtee.*`, `lib/LogRing`); console `log [n]` shows it. Listeners (`logtee::onLine`) run with the ring locked and may only copy.
-- **Pins:** the whole allocation is in `main/pins.h` (DESIGN §10); take pins from there, never as literals. BOOT 0, LED 48, I2S amp LRC 42/BCLK 41/DOUT 40/SD 39, RC522 on SPI3 SS 4/SCK 5/MOSI 6/MISO 7/IRQ 15/RST 16, SD card (a 3.3 V SPI module, no card-detect pin; the user's answers, 27–28 Nov 2026) on SPI2 IO_MUX pins CS 10/MOSI 11/SCK 12/MISO 13 (SPI at 40 MHz, forced past the 20 MHz the card agrees to: `sd.mhz`; the user keeps this SPI module, no 4-bit SD mode for now), USB 19/20, UART0 43/44. `pins::idle()` holds the amp off, the RC522 in reset and both chip selects high until their drivers exist (the SD card's CS belongs to `main/sdcard.*` once it starts: `pins::claimSd()`).
+- **Pins:** the whole allocation is in `main/pins.h` (DESIGN §10); take pins from there, never as literals. BOOT 0, LED 48, I2S amp LRC 42/BCLK 41/DOUT 40/SD 39, RC522 (3.3 V, confirmed 29 Nov 2026) on SPI3 SS 4/SCK 5/MOSI 6/MISO 7/IRQ 15 (unused: polled)/RST 16 (driver `main/rfid.*`, which owns RST and SS: `pins::claimRfid()`), SD card (a 3.3 V SPI module, no card-detect pin; the user's answers, 27–28 Nov 2026) on SPI2 IO_MUX pins CS 10/MOSI 11/SCK 12/MISO 13 (SPI at 40 MHz, forced past the 20 MHz the card agrees to: `sd.mhz`; the user keeps this SPI module, no 4-bit SD mode for now), USB 19/20, UART0 43/44. `pins::idle()` holds the amp off, the RC522 in reset and both chip selects high until their drivers exist (the SD card's CS belongs to `main/sdcard.*` once it starts: `pins::claimSd()`; the RC522's RST and SS to `main/rfid.*`).
 - **Status LED:** WS2812 on **GPIO48**, driven by `led_strip` (RMT). Blue 1% = disk in, green 2% = reading, red 2% = writing, red 1% = writes not yet saved to flash, off = no disk. No hold time: it mirrors activity every loop pass (~2 ms).
 - **Storage:**
   - Images are in onboard flash (LittleFS, 5.3 MB, partition `spiffs` 0x550000 at 0x610000) or on the SD card. The flash also holds two 3 MB app slots (`app0`, `app1`) for firmware updates with rollback, and the read-only catalogue `amigadb` (data subtype 0x40, 0x490000 at 0xB60000: the file rounded up to 64 KB, no spare room) (`partitions.csv`). Changing the table erases LittleFS; a bigger catalogue needs a new table, flashed over USB.
@@ -119,9 +120,14 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
   - **Every file operation on `/sd` holds an `sdcard::Busy`** for its whole length (open to close) and gives up with "The SD card isn't in." when it's false. The `sd` task alone mounts and unmounts; it polls the card (CMD13) only while no `Busy` is held, and waits for them before unmounting. Never touch `/sd` without one.
   - The storage task keeps the inserted SD image's file open between saves (closed on eject, `media::flushNow`, card removal). Changes to an image whose card was taken out are kept as orphans in PSRAM until the same card comes back (lost at power-off).
   - SD transfers into PSRAM bounce through a temporary 8 KB internal DMA buffer the SD driver allocates per transfer; the bus and driver hold ~7 KB of internal RAM. Watch `sys.heapMin`.
+- **RFID** (`lib/Rc522`, `lib/RfidTracker`, `main/rfid.*`, `main/api_rfid.cpp`; DESIGN §16):
+  - **Only a tag's UID is read; nothing is ever written to a tag.** Any ISO 14443-A tag works (NTAG stickers 7 bytes, MIFARE Classic 4 bytes); the user hasn't chosen the printed floppies' tags yet.
+  - The `rfid` task (core 1, priority 2) polls every 150 ms and never touches USB or the media lock; the main loop (`rfid::service()`) acts on arrivals and departures. A tag leaving ejects only the collection that tag put in. A reader that stops answering isn't a tag leaving: the disk stays in.
+  - `lastSeen` is written at most once an hour per tag (journal wear).
 - **Licences:**
   - Greaseweazle (`usb.py`, firmware): Unlicense. Fine to follow closely.
   - Adafruit_Floppy: MIT. Keep its notice if you copy code.
+  - Arduino MFRC522 library (github.com/miguelbalboa/rfid): Unlicense (checked 29 Nov 2026). `lib/Rc522` is written from the datasheet and ISO 14443-3, with that library read for behaviour; fine to follow closely.
   - FloppyBridge and Amiberry code: MPL-2.0 / GPL. **Read it to understand behaviour, but do not copy it.**
 
 ## Reference sources (read-only, not part of the build)
@@ -152,14 +158,16 @@ firmware/                                                the ESP-IDF project
     main/sdcard.* (the SD card: SPI2 bus, mount, presence polling, Busy, format, sd test; `sd`), main/storage.* (path resolution, where new files go, move jobs; `storage`),
     main/catalogue.* (the software catalogue: mapped per use, boot CRC check; `catalogue`), main/api_catalogue.cpp (its API),
     main/api_upload.cpp (uploads, blank disks, downloads, the storage rescan and import, PUT storage files; the Library/Collections pages are registered in api_library),
-    main/hwtest.* (temporary `hw` bring-up tests: RFID, amp)
+    main/rfid.* (the RC522 on SPI3: polling task, what tags do, simulation; `rfid`), main/api_rfid.cpp (the RFID API, the rfid provider, the RFID Tags page),
+    main/hwtest.* (temporary `hw beep` bring-up test: the amp)
   lib/AmigaMfm/  lib/DiskSet/  lib/GwProtocol/  lib/GwUsb/  lib/EventLog/  lib/BuiltinMedia/  lib/Settings/  lib/LogRing/
   lib/Library/ (disks, collections, tags; journal replay/compaction, search, disks.txt import/export; DiskName: what a file name says)  lib/AdfFormat/ (CRC32, SHA-1, blank formatted disks)  lib/JsonAlloc/ (JsonDoc: JSON documents with a settable allocator)
   lib/IpAllowlist/  lib/WebUtil/ (DnsReply.h: captive DNS packet builder; WebUtil.h: URL/query/route parsing, Host/Origin guard, ETags, UTF-8)
   lib/StoragePaths/ (internal and sd: paths, user path checks, safe image file names, track rounding, the card removal debouncer)
   lib/AmigaDb/ (the catalogue reader over a (pointer, length) view: CRC lookup, tiered title search, IDs, images, URLs; -O2)
+  lib/Rc522/ (MFRC522 driver over SpiBus/ResetPin/Clock: WUPA, anticollision, SELECT, HLTA; UIDs only)  lib/RfidTracker/ (arrived/left from the polls)
   web/                                                   the admin web UI (packed into the firmware by tools/pack_web.py): index.html, app.js (shell),
-                                                         core/ (api, ws, store, router, registry, tips, ui, wizard, uploads, catalogue, zip, crc32, fold, diskname), components/ (ard-* elements), pages/ (page.js base, drive, library, collections, library-shared, storage, console, settings + settings-panels, trash, about),
+                                                         core/ (api, ws, store, router, registry, tips, ui, wizard, uploads, catalogue, zip, crc32, fold, diskname), components/ (ard-* elements), pages/ (page.js base, drive, library, collections, library-shared, rfid, storage, console, settings + settings-panels, trash, about),
                                                          css/ (layers, reset, tokens, base, components, themes, print), fonts/ (Topaz Unicode, ISC), img/ (generated icons)
   include/builtin_media.h                                generated: built-in disks + default disk sets
   data/disks.txt, data/images/                           the LittleFS image (spiffs-flash): disks.txt + images/filea/test_a.adf, images/savetest/test_b.adf
@@ -169,12 +177,12 @@ firmware/                                                the ESP-IDF project
   testdisks/                                             reference TEST_A-D ADFs (generated)
   tools/make_test_media.py, tools/latency_probe.py      test media; USB reply-latency probe (TEST_PLAN L1/L2; --dump DIR saves corrupt streams)
   tools/usb_check.ps1                                    USB integrity check, independent of the probe (PowerShell 7; SourceBytes + ReadFlux; TEST_PLAN L3)
-  tools/pack_web.py, tools/check_web.py, tools/webdev.py (+ webdev_fixtures/), tools/webtest.py, tools/requirements-dev.txt   web UI packer; tip check; dev server (proxy/mock); board API checks W1–W42
+  tools/pack_web.py, tools/check_web.py, tools/webdev.py (+ webdev_fixtures/), tools/webtest.py, tools/requirements-dev.txt   web UI packer; tip check (and `node --check` of every script, where Node is installed); dev server (proxy/mock); board API checks W1–W46
   tools/check_web_logic.mjs                              the web page's fold, file-name parser and CRC32 against the shared vectors (Node)
   tools/make_icons.py, tools/icons.txt                  the web UI's pixel-art icons
   tools/build_amigadb.py, tools/test_build_amigadb.py    the catalogue converter (amiga_min.json -> build/amigadb.bin) and its checks
   platformio.ini, test/test_*/                           host unit tests only
-hardware/case/, hardware/floppy/                         printable models (STL, Git LFS)
+hardware/drive/, hardware/floppy/                        printable models (STL, Git LFS); hardware/drive/README.md: limits, the RFID reader position
 docs/DESIGN.md  docs/greaseweazle-protocol.md  docs/TEST_PLAN.md  docs/web-api.md  docs/WEB_UI.md
 reference/                                               read-only clones (git-ignored)
 ```

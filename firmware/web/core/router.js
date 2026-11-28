@@ -7,8 +7,8 @@ import { dev } from './api.js';
 let onRoute = () => {};
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
-/** A link to an app path, keeping the developer parameters (?ws=, ?mock=). */
-export const href = path => path + dev.query;
+/** A link to an app path (which may have a query of its own), keeping the developer parameters (?ws=, ?mock=). */
+export const href = path => path + (dev.query && path.includes('?') ? '&' + dev.query.slice(1) : dev.query);
 
 function render(url) {
   const run = () => onRoute(url);

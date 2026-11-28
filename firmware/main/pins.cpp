@@ -15,16 +15,19 @@ void output(gpio_num_t pin, int level) {
 }  // namespace
 
 namespace {
-bool sdClaimed = false;
+bool sdClaimed = false, rfidClaimed = false;
 }
 
 void idle() {
   output(AMP_SD, 0);    // amplifier off: no hiss or pops until the sound driver runs
-  output(RFID_RST, 0);  // RC522 in hard power-down
-  output(RFID_SS, 1);   // deselected
+  if (!rfidClaimed) {
+    output(RFID_RST, 0);  // RC522 in hard power-down
+    output(RFID_SS, 1);   // deselected
+  }
   if (!sdClaimed) output(SD_CS, 1);  // deselected
 }
 
 void claimSd() { sdClaimed = true; }
+void claimRfid() { rfidClaimed = true; }
 
 }  // namespace pins

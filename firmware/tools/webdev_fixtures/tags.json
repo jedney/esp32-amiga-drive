@@ -1,0 +1,24 @@
+{
+ "tags": [
+  {
+   "uid": "04A1B2C3D4E580",
+   "coll": "c5",
+   "disk": 2,
+   "nickname": "fourdisk disk 2",
+   "lastSeen": "2026-11-29T09:12:00Z",
+   "collName": "fourdisk",
+   "of": 4,
+   "trashed": false
+  },
+  {
+   "uid": "1A2B3C4D",
+   "coll": "c1",
+   "disk": 1,
+   "nickname": "Deluxe Paint",
+   "lastSeen": "",
+   "collName": "dpaint",
+   "of": 4,
+   "trashed": false
+  }
+ ]
+}

@@ -9,6 +9,7 @@
     insert <set>   eject any disk, insert disk 1 of the set
     BOOT button    eject, wait the gap, insert the next disk (wraps); hold 1.5 s = remove;
                    hold 10 s = setup network on (holding it during reset enters the ROM bootloader)
+    RFID tag       a printed floppy's tag on the reader puts its collection in; taking it away ejects
 
   Console commands live in the modules that own them (console::add); `help` lists them.
   Settings are in the registry (settings_nvs.h), saved in NVS; `get` lists them.
@@ -38,6 +39,7 @@
 #include "media.h"
 #include "net.h"
 #include "pins.h"
+#include "rfid.h"
 #include "sdcard.h"
 #include "settings_nvs.h"
 #include "sound.h"
@@ -81,6 +83,7 @@ static void setup() {
   gwdev::begin();
   statusled::begin();
   hwtest::begin();
+  rfid::begin();  // the tag reader: its own task on core 1
   net::begin();  // Wi-Fi last: the drive works without it
   api::begin();  // the web API's routes and live-state providers
   web::begin();  // the admin web page server and its WebSocket hub
@@ -127,6 +130,7 @@ static void loop() {
 
   media::poll();
   libstore::service();
+  rfid::service();
   gwdev::logHostChanges();
   eventlog::service();
   statusled::service();

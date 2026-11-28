@@ -19,7 +19,7 @@ constexpr gpio_num_t I2S_BCLK = GPIO_NUM_41;
 constexpr gpio_num_t I2S_DOUT = GPIO_NUM_40;
 constexpr gpio_num_t AMP_SD = GPIO_NUM_39;  // high = on, low = shutdown
 
-// RFID reader (RC522): SPI3, <= 10 MHz
+// RFID reader (RC522, 3.3 V): SPI3 through the GPIO matrix, 4 MHz (<= 10 MHz). Driver: rfid.*.
 constexpr gpio_num_t RFID_SS = GPIO_NUM_4;
 constexpr gpio_num_t RFID_SCK = GPIO_NUM_5;
 constexpr gpio_num_t RFID_MOSI = GPIO_NUM_6;
@@ -41,5 +41,7 @@ constexpr gpio_num_t SD_MISO = GPIO_NUM_13;
 void idle();
 // The SD card driver owns SD_CS from now on: idle() leaves it alone.
 void claimSd();
+// The RFID driver (rfid.*) owns RFID_RST and RFID_SS from now on: idle() leaves them alone.
+void claimRfid();
 
 }  // namespace pins

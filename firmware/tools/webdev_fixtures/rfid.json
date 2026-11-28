@@ -1,0 +1,29 @@
+{
+ "enabled": true,
+ "reader": {
+  "found": true,
+  "ok": true,
+  "state": "ready",
+  "version": "0x92",
+  "chip": "MFRC522 v2.0",
+  "errors": 0,
+  "collisions": 0
+ },
+ "sim": false,
+ "present": {
+  "uid": "04A1B2C3D4E580",
+  "bytes": 7,
+  "atqa": 68,
+  "sak": 0,
+  "sim": false,
+  "kind": "NTAG / MIFARE Ultralight",
+  "mapped": {
+   "coll": "c5",
+   "collName": "fourdisk",
+   "disk": 2,
+   "of": 4,
+   "nickname": "fourdisk disk 2",
+   "trashed": false
+  }
+ }
+}

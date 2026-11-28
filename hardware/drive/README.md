@@ -21,3 +21,10 @@ The model is **solid** (1,239 cm³), so it's only a size/shape reference. It sti
 - hollowing into a shell, split into top and bottom halves
 - mounts for the mechanism, ESP32, RFID antenna and speaker
 - a working eject button
+
+### RFID reader position (open)
+The firmware reads the tag in each printed floppy with an RC522 module (13.56 MHz, 3.3 V; firmware DESIGN §16). Where its antenna goes isn't designed yet. To decide:
+- **Where the floppy sits when it's read:** flat on top of the case over the antenna, or inside the slot with the antenna beside it. The tag's place in the printed floppy follows from that.
+- **Read distance:** RC522 modules typically read cards at a few cm, small stickers and fobs at less. Measure it with the actual tags (firmware TEST_PLAN R2) and keep the plastic between antenna and tag well inside it. Metal (the mechanism, screws) near the antenna shortens it.
+- **Which tags:** not chosen yet: NTAG213/215 stickers (7-byte IDs, thin enough for the floppy's label area) or MIFARE Classic cards/fobs (4-byte IDs). The firmware reads either; only the ID is used.
+- If tags are read from too far away (a floppy lying next to the drive), lower *Reader sensitivity* (setting `rfid.gain`).

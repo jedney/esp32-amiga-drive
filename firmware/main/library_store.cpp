@@ -940,6 +940,12 @@ bool holds(const Collection &c, const string &diskId) {
 }
 }  // namespace
 
+namespace {
+void logNotes(const Result &r) {
+  for (const string &n : r.notes) CONSOLE.printf("library: %s\n", n.c_str());
+}
+}  // namespace
+
 Result putCollection(const Collection &c, int *copied) {
   if (copied) *copied = 0;
   Collection x(c);
@@ -964,6 +970,7 @@ Result putCollection(const Collection &c, int *copied) {
     Lock l;
     Result r = lib->putCollection(x);
     if (r.ok()) changed();
+    logNotes(r);
     return r;
   }
   const string bad = Library::checkName(x.name, "The collection's name");
@@ -989,6 +996,7 @@ Result putCollection(const Collection &c, int *copied) {
     return r;
   }
   changed();
+  logNotes(r);
   if (copied) *copied = (int)made.size();
   CONSOLE.printf("library: %u disk(s) copied for %s (a disk's file belongs to one collection)\n", (unsigned)made.size(),
                  S(x.name).c_str());
@@ -1001,6 +1009,14 @@ Result putTag(const library::Tag &t) {
   if (r.ok()) changed();
   return r;
 }
+
+Result touchTag(const string &uid) {
+  Lock l;
+  Result r = lib->touchTag(uid);
+  if (r.ok() && !r.id.empty()) changed();
+  return r;
+}
+
 
 namespace {
 // A disk that is in the drive, or part of the collection in the drive, stays put.
@@ -1095,6 +1111,7 @@ Result purge(Kind k, const string &id) {
     return Result::fail(Err::Storage, string(sdcard::notIn()) + " The disk's file is on it, so it can't be deleted yet.");
   Result r = lib->purge(k, id);
   if (!r.ok()) return r;
+  logNotes(r);
   if (isFile(file) && exists(file)) {
     FileLock fl;
     if (!deleteFile(file)) CONSOLE.printf("  ! library: %s couldn't be deleted\n", file.c_str());

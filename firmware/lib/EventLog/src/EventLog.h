@@ -32,6 +32,9 @@ enum class Type : uint8_t {
                 // detail = path
   Abandoned,    // the host stopped taking output / sending a write for the stall timeout:
                 // a = 0 output (reply or stream), 1 WriteFlux data, 2 SinkBytes data
+  TagIn,        // an RFID tag arrived on the reader: a = UID length (bytes), b = 1 simulated;
+                // detail = UID (hex)
+  TagOut,       // ... and left: a, b, detail as TagIn
   Count
 };
 
@@ -68,6 +71,7 @@ struct Stats {
   uint64_t readBytes = 0, readTimeUs = 0;
   // media and user
   uint32_t ejects = 0, inserts = 0, buttonPresses = 0, dskchgSets = 0, dskchgClears = 0;
+  uint32_t tagsIn = 0, tagsOut = 0;
   // controller
   uint32_t watchdogs = 0, commsResets = 0, resets = 0, abandoned = 0;
   // storage (write-back cache)

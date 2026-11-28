@@ -47,6 +47,9 @@ library::Result putDisk(const library::Disk &d);
 // drive's memory: call it from a task that may take that long (a web worker, the console).
 library::Result putCollection(const library::Collection &c, int *copied = nullptr);
 library::Result putTag(const library::Tag &t);
+// lastSeen = now (one journal line; nothing while the clock isn't set). rfid.cpp calls it at most
+// once an hour per tag.
+library::Result touchTag(const std::string &uid);
 // The Trashcan. A disk's file moves to <volume>/trash/<id>-<file> and back on restore (with
 // " (restored)" added to the name if the old one is taken). A disk in the drive, or in the
 // collection in the drive, can't be trashed (Err::Conflict, "Eject it first"). Trashing the

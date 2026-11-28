@@ -525,4 +525,29 @@
   /* ---------------------------------------------------------------- the setup wizard */
   dialog.wizard { width: min(36rem, calc(100vw - 2 * var(--gutter))); }
   dialog.wizard .req-body { max-height: 70vh; overflow: auto; }
+
+  /* ---------------------------------------------------------------- RFID Tags */
+  .rfid-reader, .rfid-tags { display: grid; gap: 8px; margin-bottom: 16px; }
+  .rfid-link { margin-bottom: 16px; }
+  .rfid-status { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+  .rfid-status .light { width: 14px; height: 14px; border-radius: 50%; box-shadow: var(--bevel-in); background: var(--muted); }
+  .rfid-status .light[data-state="ready"] { background: var(--read); }
+  .rfid-status .light[data-state="not_responding"] { background: var(--danger); }
+  .tag-card { display: flex; align-items: center; gap: 12px; padding: 12px; box-shadow: var(--bevel-out); max-width: 32rem; }
+  .tag-card .icon { width: 48px; height: 48px; flex: none; }
+  .tag-card[data-state="none"] .icon { opacity: 0.5; }
+  .tag-card[data-state="linked"] { background: color-mix(in srgb, var(--pen-fill) 20%, transparent); }
+  .tag-card .tc-text { display: grid; gap: 2px; min-width: 0; }
+  .tag-card .tc-text > * { overflow-wrap: anywhere; }
+  .tag-card.arrived { animation: tag-in 600ms ease-out; }
+  @keyframes tag-in { from { translate: 0 -12px; outline: 4px solid var(--pen-fill); } to { translate: 0 0; outline: 0 solid transparent; } }
+  .wiz-wait { display: flex; align-items: center; gap: 12px; }
+  .wait-tag .icon { width: 40px; height: 40px; animation: tag-wait 1.2s ease-in-out infinite alternate; }
+  @keyframes tag-wait { from { translate: 0 -6px; } to { translate: 0 6px; } }
+  @media (prefers-reduced-motion: reduce) { .tag-card.arrived, .wait-tag .icon { animation: none; } }
+  table.wiring { border-collapse: collapse; }
+  table.wiring th, table.wiring td { padding: 1px 10px 1px 0; text-align: left; }
+  .rfid-link .field-error, .coll-tags .field-error { background: var(--danger); color: var(--danger-text); padding: 2px 6px; justify-self: start; }
+  .coll-tags ul { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px; }
+  .coll-tags li { overflow-wrap: anywhere; }
 }

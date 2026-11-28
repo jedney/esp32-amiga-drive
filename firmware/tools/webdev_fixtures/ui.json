@@ -25,6 +25,14 @@
    "order": 30
   },
   {
+   "id": "rfid",
+   "title": "RFID Tags",
+   "tip": "Link the tag in a printed floppy to a collection.",
+   "icon": "tag",
+   "module": "pages/rfid.js",
+   "order": 40
+  },
+  {
    "id": "storage",
    "title": "Storage",
    "tip": "Space on the drive and the SD card, and where new files go.",
@@ -69,6 +77,7 @@
   "console": true,
   "wifi": true,
   "sd": true,
-  "catalogue": true
+  "catalogue": true,
+  "rfid": true
  }
 }

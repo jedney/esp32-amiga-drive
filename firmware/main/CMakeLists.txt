@@ -53,9 +53,10 @@ idf_component_register(
          "library_store.cpp" "api_library.cpp"
          "sdcard.cpp" "storage.cpp" "api_storage.cpp"
          "catalogue.cpp" "api_catalogue.cpp" "api_upload.cpp"
+         "rfid.cpp" "api_rfid.cpp"
     INCLUDE_DIRS "." "../include"
     REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia Settings LogRing IpAllowlist WebUtil AdfFormat Library
-             StoragePaths JsonAlloc AmigaDb
+             StoragePaths JsonAlloc AmigaDb Rc522 RfidTracker
              joltwallet__littlefs espressif__led_strip nvs_flash log
              esp_app_format esp_hw_support esp_timer esp_driver_uart esp_driver_gpio esp_rom
              esp_driver_spi esp_driver_sdspi esp_driver_i2s fatfs sdmmc

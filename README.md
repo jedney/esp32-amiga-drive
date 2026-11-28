@@ -1,6 +1,6 @@
 # esp32-amiga-drive
 
-A 3D-printed, A1011-style external floppy drive for Amiga emulators. The product will select disks with an RFID tag in each printed disk, and play drive sounds; this firmware is the starting point for it.
+A 3D-printed, A1011-style external floppy drive for Amiga emulators. Each printed floppy carries an RFID tag: put it on the drive and its disks go in, take it away and they come out. Drive sounds come later; this firmware is the starting point for the product.
 
 **Firmware version: see `firmware/version.txt`** (0.1 is the first). An ESP32-S3 presents itself as a **Greaseweazle** USB floppy controller. WinUAE and Amiberry reach it through their built-in **FloppyBridge** plugin, so the Amiga sees an ordinary floppy drive, with real disk changes. Deluxe Paint V installs from the drive's four disks, changing disks with the BOOT button.
 
@@ -53,6 +53,12 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 - Hold for 10 s: turn on the setup network (below). Your saved Wi-Fi is kept and used again after a restart.
 - Holding BOOT while the board resets starts the chip's own bootloader instead (for flashing).
 
+**RFID floppies.** Each printed floppy carries an RFID tag (an NTAG sticker or a MIFARE card or fob: the drive only reads its ID and never writes to it).
+- **Link a tag** on the admin page's **RFID Tags** page: *Link a new tag…*, put the floppy on the drive, choose the collection and which disk it stands for, Save. A tag the drive doesn't know also pops up a message on any page, with *Link it…*. For a game of 3 disks, give each printed floppy its own tag, linked to disk 1, 2 and 3; the BOOT button still changes disks.
+- **Put the floppy on the drive:** its collection goes in at its disk after a moment (if that disk isn't in already). **Take it away:** after 1.5 s the disk comes out, but only the one that tag put in: a disk you inserted another way stays. Settings > RFID tags can change both (insert or nothing; eject or keep), the removal delay and the reader's sensitivity.
+- From the console: `rfid` (the reader and the tag on it), `rfid tags`, `rfid assign <tag id> <collection> [disk]`, `rfid forget <tag id>`.
+- **Hardware:** an RC522 reader module (13.56 MHz), **3.3 V only**, on SPI: SDA/SS 4, SCK 5, MOSI 6, MISO 7, RST 16 (IRQ 15 isn't needed). Without one everything else works; the RFID Tags page shows the wiring.
+
 You can also change disks from the admin page's **DF0:** page (below): Next disk, choose any disk of the collection, Eject, or Insert another collection.
 
 **Admin page.** The drive serves its own admin page, in the colours of Amiga Workbench 1.3 with the Topaz font (or Workbench 3.1 or high contrast: Settings > Appearance). It works offline and on a phone.
@@ -64,14 +70,15 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 - **Console:** the drive's log as it happens (filter by source, level or text; pause, clear, download; choose whether every drive operation is logged), and a command line like the AmigaShell's (`1>`; ↑/↓ for earlier commands, Tab to complete), with buttons for common actions and a searchable list of every command.
 - **Settings:** every setting of the drive, in tabs (Drive, Sound, Wi-Fi, Network access, Time, USB, Log, Admin page). Changes save as you make them; "Show advanced settings" shows the rest. **Wi-Fi** scans for networks and joins one; **Network access** edits who may open the page and warns before a change would lock you out.
 - **Storage:** how full the drive's memory and the SD card are, the card's details, **Safely remove card**, **Format card**, a speed test, where new disk images go, **Move all** images to the card or back (with a progress bar), changes waiting for a card that was taken out, and a file browser for both (download any file; delete files that aren't disks in the library).
+- **RFID Tags:** the tag reader live (ready, the tag on it and what it puts in), **Link a new tag…** (a short wizard), and the tags linked so far (change or forget them). The Collections page shows each collection's tags, with **Link a tag…**.
 - **Trashcan:** the disks and collections you deleted, with when and how much space they take; **Put back** the ones you select, or **Empty Trashcan** to delete them for good.
 - **About:** the firmware version, the drive's health, the licences, **Restart** and **Run setup again**.
 - **First setup:** a phone or computer on the drive's setup network is walked through joining your Wi-Fi, and told the drive's new address.
 - **Every button and setting explains itself:** hold the mouse over it, or press `?` in the top right and tap anything.
 - If the drive goes away (unplugged, restarting), a Guru Meditation band says so until it's back; then the page reloads itself, so a firmware update brings its new page at once.
 - Hold the mouse over the disk's name in the screen bar to see every disk of the collection, with `>` at the one in the drive.
-- More pages (the Library and Collections pages with uploads, RFID tags, labels, backups and updates) come with the features they belong to.
-- The screen bar's **SD** chip shows the card's free space (or "none", "safe to remove"); click it for the Storage page.
+- More pages (labels, backups and updates) come with the features they belong to.
+- The screen bar's **SD** chip shows the card's free space (or "none", "safe to remove"); click it for the Storage page. The **RFID** chip shows the reader (ready, the collection of the tag on it, a new tag); click it for the RFID Tags page.
 
 **Wi-Fi** (IPv4 only).
 - **Open the admin page:** <http://amigadrive.local> once the drive is on your network (or its address, shown by `ip`), or <http://1.2.3.4> from a device on the setup network.
@@ -134,9 +141,9 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | `firmware/CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv`, `dependencies.lock` | N16R8 flash/PSRAM, two 3 MB app slots (OTA) + 5.3 MB LittleFS + the 4.6 MB catalogue partition, the `spiffs-flash` and `amigadb-flash` image targets, pinned component versions |
 | `firmware/catalogue/` | The catalogue's source data (`amiga_min.json`, Git LFS), its README (sources, rebuilding, attribution) and `fold-vectors.json` (search-key examples) |
 | `firmware/sdcard/` | Not in git: a mirror of what goes onto a fresh SD card (`amiga/images/dpaint/dp5.2_1..4.adf`) |
-| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (collections in the drive, images, PSRAM write-back cache), `sdcard.*` (the SD card), `storage.*` (both volumes, moves), `catalogue.*` + `api_catalogue.cpp` (the software catalogue: mapped for each use, console, API), `library_store.*` (the library: journal, Trashcan files, background disk checks), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `web.*` + `web_ws.*` + `webui.*` + `api_*.cpp` (the admin web server, its WebSocket hub, menu manifest and JSON API; `api_drive.cpp` the DF0 page's API and disk toasts, `api_library.cpp` disks, collections and the Trashcan, `api_upload.cpp` uploads, blank disks, downloads and the storage rescan, `api_storage.cpp` storage and the SD card), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
-| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `Library` (the library of disks, collections and tags: journal, search, `disks.txt` import/export; what a file name says: title, disk n of N), `AdfFormat` (CRC32, SHA-1, blank formatted disks), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply; URL, route and Host/Origin checks for the web server), `StoragePaths` (the internal and SD card path scheme, safe file names), `AmigaDb` (the catalogue reader: CRC lookup, title search) |
-| `firmware/web/` | The admin web page (ES modules, custom elements, CSS; no framework), packed into the firmware at build time (`tools/pack_web.py`, which runs the tooltip check `tools/check_web.py`). How to extend it: `docs/WEB_UI.md` |
+| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (collections in the drive, images, PSRAM write-back cache), `sdcard.*` (the SD card), `storage.*` (both volumes, moves), `catalogue.*` + `api_catalogue.cpp` (the software catalogue: mapped for each use, console, API), `library_store.*` (the library: journal, Trashcan files, background disk checks), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `web.*` + `web_ws.*` + `webui.*` + `api_*.cpp` (the admin web server, its WebSocket hub, menu manifest and JSON API; `api_drive.cpp` the DF0 page's API and disk toasts, `api_library.cpp` disks, collections and the Trashcan, `api_upload.cpp` uploads, blank disks, downloads and the storage rescan, `api_storage.cpp` storage and the SD card), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `rfid.*` + `api_rfid.cpp` (the RFID reader, what tags do, its API and page), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
+| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `Library` (the library of disks, collections and tags: journal, search, `disks.txt` import/export; what a file name says: title, disk n of N), `AdfFormat` (CRC32, SHA-1, blank formatted disks), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply; URL, route and Host/Origin checks for the web server), `StoragePaths` (the internal and SD card path scheme, safe file names), `AmigaDb` (the catalogue reader: CRC lookup, title search), `Rc522` (the RFID reader's driver: tag IDs), `RfidTracker` (a tag arriving and leaving) |
+| `firmware/web/` | The admin web page (ES modules, custom elements, CSS; no framework), packed into the firmware at build time (`tools/pack_web.py`, which runs `tools/check_web.py`: every control has a tooltip, and with Node.js installed every script parses). How to extend it: `docs/WEB_UI.md` |
 | `firmware/include/builtin_media.h` | Test disks TEST_A–D compiled into the firmware (generated) |
 | `firmware/data/` | What `spiffs-flash` puts on the drive: `disks.txt` (imported into a fresh library), `images/` |
 | `firmware/diskimages/` | Optional ADFs linked into the firmware as `embedded:<name>` |
@@ -145,14 +152,14 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | `firmware/tools/make_test_media.py` | Regenerates the test disks, `builtin_media.h` and `data/disks.txt` |
 | `firmware/tools/latency_probe.py` | Measures how fast the drive answers Greaseweazle commands over USB, and checks every stream (tests L1, L2; `--dump` saves corrupt streams) |
 | `firmware/tools/build_amigadb.py`, `test_build_amigadb.py` | Builds and checks the catalogue file `build/amigadb.bin` from `catalogue/amiga_min.json` (Python standard library) |
-| `firmware/tools/webtest.py`, `webdev.py` | Checks the web API and UI files on the board (W1–W41); serves `web/` from disk for UI work, against the drive or mock data |
+| `firmware/tools/webtest.py`, `webdev.py` | Checks the web API and UI files on the board (W1–W46); serves `web/` from disk for UI work, against the drive or mock data |
 | `firmware/tools/check_web_logic.mjs` | Checks the web page's copies of the drive's rules (the catalogue's search key, the file-name parser, CRC32) against the shared vectors (Node) |
 | `firmware/tools/make_icons.py`, `icons.txt` | The web UI's 16 × 16 pixel-art icons |
 | `firmware/tools/usb_check.ps1`, `usb_trace.ps1`, `usb_trace_analyse.py` | Independent SourceBytes/flux integrity checker; elevated Windows USB metadata capture and exact received/cancelled byte accounting |
 | `docs/web-api.md` | The web API: guards, errors, endpoints, WebSocket messages |
 | `docs/WEB_UI.md` | The web UI: adding a setting, command, live data or page; themes; components; tips |
 | `docs/usb-packet-loss.md` | Issue #1: current diagnosis, default firmware workaround, saved compatibility override, validation and limitations |
-| `hardware/case/`, `hardware/floppy/` | A1011 reference model at 1:1, and the printed floppy disk parts (STL, via Git LFS) |
+| `hardware/drive/`, `hardware/floppy/` | A1011 reference model at 1:1 (its README: what the case still needs, where the RFID reader goes), and the printed floppy disk parts (STL, via Git LFS) |
 | `docs/` | Design, protocol findings, test plan |
 ## Notes
 - **Versions:** plain ESP-IDF 6.1.0 (no Arduino), with the `joltwallet/littlefs`, `espressif/led_strip`, `bblanchon/arduinojson` (ArduinoJson 7: header-only, MIT, no Arduino dependency) and `espressif/mdns` registry components.

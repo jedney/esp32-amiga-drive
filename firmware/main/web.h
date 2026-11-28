@@ -61,6 +61,8 @@ public:
   bool body(std::string *out, size_t limit = JSON_LIMIT);
   // Reads and parses a JSON body. On failure it has sent 400 {"error":"bad_json"} (or 413).
   bool jsonBody(JsonDocument &doc, size_t limit = JSON_LIMIT);
+  // Reads and drops a body the handler left unread (the dispatcher's job, after the handler).
+  void drain();
 
   // Responses: each sends the whole response once.
   esp_err_t json(int status, const JsonDocument &doc);
@@ -84,6 +86,7 @@ private:
   webutil::Query query_;
   std::deque<std::string> keep_;  // header strings: httpd keeps pointers until the response is sent
   bool responded_ = false;
+  bool bodyRead_ = false;
 };
 
 using Handler = std::function<esp_err_t(Req &)>;

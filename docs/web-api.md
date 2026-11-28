@@ -126,8 +126,9 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `state` | `d: {<provider>: {...}}`; `full: true` on the first one after subscribing | Every 250 ms check, only the providers whose state changed |
 | `log` | `lines` (as `/api/log`), `gap: true` if lines were skipped | Every 100 ms while there are new lines (frames under 8 KB). New lines only: fetch history with `GET /api/log`. |
 | `cmdout` | `id`, `ok`, `text`; `busy: true` if no worker was free | Reply to `cmd` |
-| `toast` | `level` (`info`, `error`), `text` | Events for the user: "Joined …"; a disk going in ("Disk 2 of 4 of dpaint is in.", or an error when its file can't be read); "Disk ejected." (only when no other disk follows); "Changes saved." (only when saving took more than 1 s); an error when a save fails. Drive toasts are raised from the drive's event log in the main loop, never in the USB task. |
+| `toast` | `level` (`info`, `error`), `text` | Events for the user: "Joined …"; "Lemmings (disk 1) inserted from its tag." and the errors of a tag that can't put its collection in; a disk going in ("Disk 2 of 4 of dpaint is in.", or an error when its file can't be read); "Disk ejected." (only when no other disk follows); "Changes saved." (only when saving took more than 1 s); an error when a save fails. Drive toasts are raised from the drive's event log in the main loop, never in the USB task. |
 | `job` | `id`, `kind`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `pct`, `msg`; moves (`kind` `move`) add `diskId`, `name`, `from`, `to` (`internal`/`sd`), `path` (the new file, when done), `done`, `total` (bytes), `batch`, `k`, `n` (k of n in a batch) | Long jobs: moving disk images (§9); `kind` `upload` (`name`; `running` while an uploaded or blank disk is written, then `done` or `failed`) and `rescan` (`done`, `total` files, `name` the file being read; `GET /api/storage/rescan` has the report) (§8); later OTA. Sent on every state change and at most every 250 ms while running. |
+| `rfid` | `event` (`arrived`, `left`), `uid`; a linked tag adds `coll`, `collName`, `disk`; an unknown tag that arrived adds `unknown` (its UID) | A tag arrived on or left the reader (§11). The web UI offers to link an unknown one. |
 | `pong` | | Reply to `ping` |
 
 **Client → server**
@@ -155,6 +156,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `sd` | `present`, `mounted`, `ejected` (safely removed, still in), `type` (`SDSC`, `SDHC`, `SDXC`), `name`, `fs` (`FAT32`…), `sizeMB`, `freeMB`, `cardMB`, `mhz`, `forced` (the clock is above what the card agreed to), `error` (why a card that's there can't be used, plain language) | 500 ms |
 | `storage` | `orphans` (changes waiting for an SD card that was taken out), `orphanSectors`, `jobs` (a move is queued or running) | 500 ms |
 | `catalogue` | `present`, `version`, `records`, `crcOk` (`null` until the boot-time check has run) | 1 s |
+| `rfid` | `enabled`, `reader: {found` (a reader answered since power-up), `ok`, `state` (`starting`, `ready`, `not_responding`, `off`), `version` (`"0x92"`), `chip`, `errors`, `collisions}`, `present` (`null`, or the tag on the reader: `{uid, bytes, atqa, sak, kind, sim, mapped}`; `mapped` is `null` for a tag that isn't linked, else `{coll, collName, disk, of, nickname, trashed}`), `sim` (a simulated tag is set) | 250 ms |
 
 ## 6. Drive (DF0)
 
@@ -431,3 +433,32 @@ One title (the id URL-encoded). →
              "url": "https://images.launchbox-app.com/c088dd33-f92e-4e8a-a87d-880f3bb2d7de.png"}, …]}
 ```
 `url`: `null` when it has none. Disks by disk number, then CRC. Images by kind (`Logo`, `Disc`, `Fanart`, `Screenshot`); `region` `""` with `regionName` "No region recorded" when none. Unknown id → `404 not_found`.
+
+## 11. RFID
+
+Tags in printed floppies (DESIGN §16). A tag's ID is its UID in hex, 8, 14 or 20 digits (4, 7 or 10 bytes); the API accepts either case, and `:`, `-` or spaces between bytes in `/api/rfid/sim`.
+
+### `GET /api/rfid`
+The `rfid` state provider (§5):
+```json
+{"enabled": true, "sim": false,
+ "reader": {"found": true, "ok": true, "state": "ready", "version": "0x92", "chip": "MFRC522 v2.0", "errors": 0, "collisions": 0},
+ "present": {"uid": "04A1B2C3D4E580", "bytes": 7, "atqa": 68, "sak": 0, "sim": false, "kind": "NTAG / MIFARE Ultralight",
+             "mapped": {"coll": "c5", "collName": "fourdisk", "disk": 2, "of": 4, "nickname": "fourdisk disk 2", "trashed": false}}}
+```
+
+### `GET /api/tags[?coll=<collection id>]`
+Every linked tag (or one collection's). → `{"tags": [{"uid": "E992B029", "coll": "c7", "collName": "lemmings", "of": 2, "trashed": false, "disk": 1, "nickname": "Lemmings disk 1", "lastSeen": "2026-11-29T09:12:00Z"}]}`. `lastSeen` is `""` until the tag was on the drive with the clock set; it's saved at most once an hour per tag. `trashed`: the collection is in the Trashcan (the tag does nothing until it's put back).
+
+### `PUT /api/tags/{uid}` `{"coll": "c7", "disk": 1, "nickname": "Lemmings disk 1"}` (async)
+Links the tag, or changes its link. `coll`: a collection id, or a name. `disk` defaults to 1. An empty or missing `nickname` keeps the tag's own, or becomes "<collection> disk <n>" (the collection's name for a one-disk collection). → `{"ok": true, "tag": {…as in GET}, "message": "The tag now puts lemmings, disk 1, in the drive."}`. Refused with `400 invalid`: a bad UID ("A tag's ID is 4, 7 or 10 bytes: 8, 14 or 20 hex digits."), no `coll` ("Choose the collection the tag puts in the drive."), no such collection or one in the Trashcan, a disk outside 1..its disk count ("Disk 3 isn't in lemmings: it has 2 disks."), a nickname over 40 characters. When a collection later loses disks, its tags past the end move to its last disk; deleting a collection for good deletes its tags.
+
+### `DELETE /api/tags/{uid}` (async)
+Forgets the tag. → `{"ok": true, "message": "The drive forgot the tag. It can be linked again at any time."}`; `404 not_found` for a tag that isn't linked.
+
+### `POST /api/rfid/sim` `{"uid": "E992B029"}` / `{"uid": null}`
+Advanced, for tests and for working without a reader: a simulated tag is on the reader until `{"uid": null}`. It arrives and leaves as a real one would (the drive inserts and ejects). → `{"ok": true, "sim": true, "message": "…"}`; `400 invalid` for a bad UID or with RFID turned off (`rfid.enabled`).
+
+**Settings** (group `rfid`): `rfid.enabled`, `rfid.onArrive` (`insert`, `nothing`), `rfid.onLeave` (`eject`, `keep`), `rfid.removeMs` (500–5000), `rfid.gain` (`18`, `23`, `33`, `38`, `43`, `48` dB).
+
+**Console:** `rfid`, `rfid tags`, `rfid assign <uid> <collection> [disk]`, `rfid forget <uid>`, `rfid sim <uid>|off`.

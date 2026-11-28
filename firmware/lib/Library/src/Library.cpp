@@ -616,7 +616,27 @@ Result Library::putCollection(const Collection &in) {
   }
   storeCollection(c);
   r.id = S(c.id);
+  if (old && !clampTags(r.id, r)) return writeFail();
   return r;
+}
+
+bool Library::clampTags(string_view collId, Result &r) {
+  const Collection *c = collection(collId);
+  if (!c) return true;
+  const int last = std::max(1, (int)c->disks.size());
+  std::vector<string> uids;
+  for (const auto &kv : tags_)
+    if (string_view(kv.second.coll) == collId && kv.second.disk > last) uids.push_back(S(kv.first));
+  for (const string &u : uids) {
+    Tag t(tags_.find(string_view(u))->second);
+    const int was = t.disk;
+    t.disk = last;
+    if (!write(tagLine(t))) return false;
+    storeTag(t);
+    r.notes.push_back("tag " + u + (t.nickname.empty() ? "" : " (" + S(t.nickname) + ")") + " now points at disk " +
+                      std::to_string(last) + " of " + S(c->name) + " (was disk " + std::to_string(was) + ")");
+  }
+  return true;
 }
 
 Result Library::putTag(const Tag &in) {
@@ -644,6 +664,21 @@ Result Library::touchInserted(const string &collId) {
   storeCollection(n);
   Result r;
   r.id = collId;
+  return r;
+}
+
+Result Library::touchTag(const string &uid) {
+  if (!locked_.empty()) return Result::fail(Err::Locked, locked_);
+  const Tag *g = tag(uid);
+  if (!g) return Result::fail(Err::NotFound, "There's no tag " + uid + ".");
+  const string t = now();
+  if (t.empty()) return {};
+  Tag n(*g);
+  set(n.lastSeen, t);
+  if (!write(tagLine(n))) return writeFail();
+  storeTag(n);
+  Result r;
+  r.id = uid;
   return r;
 }
 
@@ -725,6 +760,7 @@ Result Library::restore(Kind k, const string &id, const string &newPath) {
 
 Result Library::purge(Kind k, const string &id) {
   if (!locked_.empty()) return Result::fail(Err::Locked, locked_);
+  Result notes;
   if (k == Kind::Disk) {
     const Disk *d = disk(id);
     if (!d) return Result::fail(Err::NotFound, "There's no disk " + id + ".");
@@ -742,6 +778,8 @@ Result Library::purge(Kind k, const string &id) {
       if (!write(collectionLine(n))) return writeFail();
       storeCollection(n);
     }
+    for (const string &cid : users)
+      if (!clampTags(cid, notes)) return writeFail();
   } else if (k == Kind::Collection) {
     if (!collection(id)) return Result::fail(Err::NotFound, "There's no collection " + id + ".");
     std::vector<string> uids;
@@ -758,6 +796,7 @@ Result Library::purge(Kind k, const string &id) {
   erase(k, id);
   Result r;
   r.id = id;
+  r.notes = std::move(notes.notes);
   return r;
 }
 

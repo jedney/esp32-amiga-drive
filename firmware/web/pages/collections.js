@@ -54,7 +54,9 @@ export default class CollectionsPage extends Page {
   onShow(params) {
     this.watch('library.rev', () => this.load(), { now: false });
     this.watch('drive.setId', () => this.load(), { now: false });
-    this.load().then(() => { if (params?.[0]) this.edit(params[0]); });
+    // /collections/new?link=<uid>: from the RFID page's "New collection…"; back there once it's made.
+    this.linkUid = params?.[0] === 'new' ? params.query?.get('link') || '' : '';
+    this.load().then(() => { if (params?.[0]) this.edit(params[0] === 'new' ? null : params[0]); });
   }
 
   async load() {
@@ -220,6 +222,9 @@ export default class CollectionsPage extends Page {
           <ard-button class="e-fillbtn" hidden tip="Add the library's disks of this title, in disk order.">Fill from the library</ard-button></div>
         <label class="inline-field">Cover <span class="select-wrap"><select class="e-cover" data-tip="The disk whose label stands for the collection (in lists and on the label sheet)."></select></span></label>
       </section>
+      ${isNew ? (this.linkUid ? `<p class="note">Once it's made, the RFID page links tag ${esc(this.linkUid)} to it.</p>` : '') : `<section class="coll-tags"><h3>Tags</h3>
+        <ul class="e-tags"><li class="muted">…</li></ul>
+        <div class="btn-row"><ard-button class="e-linktag" icon="tag" tip="Link the tag in a printed floppy to this collection.">Link a tag…</ard-button></div></section>`}
       <div class="btn-row d-actions">
         <ard-button class="e-save" icon="check" tip="Save the changes to this collection.">${isNew ? 'Make collection' : 'Save'}</ard-button>
         ${isNew ? '' : `<ard-button class="e-insert" icon="floppy" tip="Put this collection in the drive, at the disk you choose.">Insert…</ard-button>
@@ -231,6 +236,17 @@ export default class CollectionsPage extends Page {
     this.validate();
     if (c.catalogueId && catalogueOn()) this.loadArt(c.catalogueId);
     this.drawFill();
+    if (!isNew) this.loadTags(ed.id);
+  }
+
+  // The RFID tags that put this collection in the drive.
+  async loadTags(id) {
+    let tags;
+    try { tags = (await this.api.get(`/api/tags?coll=${encodeURIComponent(id)}`)).tags; } catch { tags = null; }
+    const ul = this.$('.editor .e-tags');
+    if (!ul || this.ed?.id !== id) return;
+    ul.innerHTML = !tags ? "<li class=\"muted\">The tags couldn't be loaded.</li>" : !tags.length ? '<li class="muted">No tag puts this collection in the drive yet.</li>'
+      : tags.map(t => `<li>${icon('tag', 'icon small')} ${esc(t.nickname || t.uid)} <span class="muted">· <code>${esc(t.uid)}</code> · disk ${t.disk}</span></li>`).join('');
   }
 
   catText() {
@@ -400,6 +416,8 @@ export default class CollectionsPage extends Page {
       await this.duplicate(b);
     } else if (b.classList.contains('e-del')) {
       await this.remove();
+    } else if (b.classList.contains('e-linktag')) {
+      navigate(`/rfid/link?coll=${encodeURIComponent(ed.id)}`);
     }
   }
 
@@ -425,6 +443,11 @@ export default class CollectionsPage extends Page {
       const c = ed.id ? await this.api.patch(`/api/collections/${encodeURIComponent(ed.id)}`, body, o) : await this.api.post('/api/collections', body, o);
       toast((ed.id ? `${c.name} is saved.` : `Made the collection ${c.name}.`) + (c.copied ? ` ${copiedText(c.copied)}` : ''));
       this.ed = null;
+      if (!ed.id && this.linkUid) {
+        const uid = this.linkUid;
+        this.linkUid = '';
+        return navigate(`/rfid/link/${encodeURIComponent(uid)}?coll=${encodeURIComponent(c.id)}`, { replace: true });
+      }
       await this.load();
       this.edit(c.id, { quiet: true });
       if (!ed.id) navigate(`/collections/${encodeURIComponent(c.id)}`, { replace: true });

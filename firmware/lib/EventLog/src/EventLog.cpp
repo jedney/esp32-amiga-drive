@@ -24,7 +24,7 @@ struct Out {
 const char *const NAMES[] = {"SELECT",   "DESELECT",    "MOTOR",  "SEEK",   "HEAD",   "READFLUX",
                              "WRITEFLUX", "ERASEFLUX",  "NOCLICKSTEP", "DSKCHG", "EJECT", "INSERT",
                              "BUTTON",   "RESET",       "BUS",    "WATCHDOG", "COMMS RESET", "PARAMS",
-                             "LOAD",     "FLUSH", "ABANDONED"};
+                             "LOAD",     "FLUSH", "ABANDONED", "TAG IN", "TAG OUT"};
 static_assert(sizeof(NAMES) / sizeof(NAMES[0]) == (size_t)Type::Count, "one name per event type");
 
 }  // namespace
@@ -87,6 +87,10 @@ size_t format(const Event &e, char *out, size_t n) {
       o.add(e.a == 1 ? " write: no flux data from the host for 3 s"
             : e.a == 2 ? " sink: no data from the host for 3 s"
                        : " output: the host took nothing for 3 s, dropped");
+      break;
+    case Type::TagIn:
+    case Type::TagOut:
+      o.add(" %s (%ld bytes)%s", e.detail, (long)e.a, e.b ? " simulated" : "");
       break;
     case Type::Params:
       o.add(" step %ld us, settle %ld ms, motor %ld ms, watchdog %lu ms", (long)e.a, (long)e.b,
@@ -153,6 +157,8 @@ void Stats::apply(const Event &e) {
     case Type::Watchdog: watchdogs++; break;
     case Type::CommsReset: commsResets++; break;
     case Type::Abandoned: abandoned++; break;
+    case Type::TagIn: tagsIn++; break;
+    case Type::TagOut: tagsOut++; break;
     case Type::Params:
       stepDelayUs = (uint32_t)e.a;
       settleMs = (uint32_t)e.b;

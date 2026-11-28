@@ -32,7 +32,8 @@ core/crc32.js, core/fold.js, core/diskname.js   CRC32; the catalogue's search ke
 components/           custom elements, one per file (§4)
 pages/                one module per page; page.js is the base class:
                         drive.js (DF0:), library.js (Library), collections.js (Collections), library-shared.js (their requesters:
-                        chooseTitle, pickCollection, pickDisks, offerCollections), storage.js (Storage), console.js (Console),
+                        chooseTitle, pickCollection, pickDisks, offerCollections), rfid.js (RFID Tags: the reader, the link
+                        wizard, the tag list), storage.js (Storage), console.js (Console),
                         settings.js + settings-panels.js (Settings), trash.js (Trashcan), about.js (About)
 css/                  layers.css (the order), reset, tokens, base, components, themes, print
 fonts/                Topaz Unicode (WOFF2, Latin-1 subset) and LICENSE.txt
@@ -72,7 +73,7 @@ It's listed by `GET /api/console/commands` (Console page: Tab completion and the
 ```cpp
 state::provide("sd", [](JsonObject o) { o["mounted"] = sdcard::mounted(); o["freeMB"] = …; }, 500);
 ```
-In the page: `this.watch('sd.freeMB', free => …)`. A page that lists library records refetches them when `library.rev` changes (`this.watch('library.rev', () => this.load())`, as `pages/trash.js` does): the provider carries only counts. The screen bar shows an `sd` chip (`drawSd()` in `app.js`: free space, "none", "unusable", "safe to remove") and an `rfid` chip as soon as their provider exists. Long jobs report through WebSocket `job` messages: a page listens with `this._offs.push(on('job', fn))` (`core/ws.js`), as `pages/storage.js` does for moves.
+In the page: `this.watch('sd.freeMB', free => …)`. A page that lists library records refetches them when `library.rev` changes (`this.watch('library.rev', () => this.load())`, as `pages/trash.js` does): the provider carries only counts. The screen bar shows an `sd` chip (`drawSd()` in `app.js`: free space, "none", "unusable", "safe to remove") as soon as its provider exists, and an `rfid` chip (`drawRfid()`) once a reader has answered or a simulated tag is on it. WebSocket messages other than state go to `on(type, fn)` (`core/ws.js`): `app.js` turns an `rfid` message about an unknown tag into a toast with a "Link it…" action. Long jobs report through WebSocket `job` messages: a page listens with `this._offs.push(on('job', fn))` (`core/ws.js`), as `pages/storage.js` does for moves.
 
 ### 2.4 A new page
 1. **Firmware**, in the feature's `begin()`:
@@ -99,7 +100,7 @@ In the page: `this.watch('sd.freeMB', free => …)`. A page that lists library r
      }
    }
    ```
-   `params` is the rest of the path (`/rfid/04A1…` → `['04A1…']`) plus `params.query`. Watches made with `this.watch()` end when the page is hidden. `this.setTitle()` changes the window title.
+   `params` is the rest of the path (`/rfid/link/04A1…` → `['link', '04A1…']`) plus `params.query`. A path given to `navigate()` may carry its own query (`/rfid/link?coll=c7`): `href()` keeps the developer parameters after it. Watches made with `this.watch()` end when the page is hidden. `this.setTitle()` changes the window title.
 3. **An icon**, if none fits: add 16 × 16 pixel art to `tools/icons.txt` and run `python tools/make_icons.py`.
 4. Pages that exist only in the front end can use `registerPage({id, title, tip, icon, module, order})` (`core/registry.js`); the firmware's manifest wins for the same id.
 
@@ -150,7 +151,7 @@ The font is Topaz Unicode (`fonts/LICENSE.txt`), drawn on an 8 × 16 grid: keep 
 | `<ard-gauge tip value max label vertical>` | Storage gauge (the Workbench "full" gauge); red from 90 %. |
 | `<ard-progress label>` | `update(done, total)` shows the bar, percent, speed and time left; `done(text)`. |
 | `<ard-led>` | A floppy icon lit like the drive's LED (`drive.led`): blue, green (reading), red (writing only), off. The LED's "saving" state shows as blue: the crossed-out power icon covers it. |
-| `<ard-toast-stack>` | One, in `index.html`; use `toast(text, {level})`. Errors stay until closed. |
+| `<ard-toast-stack>` | One, in `index.html`; use `toast(text, {level, action})`. Errors stay until closed, and so does a toast with an `action` (`{label, tip, run}`: a button that runs it and closes the toast, such as "Link it…" for a new RFID tag). |
 | `<ard-dropzone tip accept label single>` | Drop files or whole folders, or click to choose; `files` event with `[{file, path}]`. `filesFromDrop(dataTransfer)` (exported) walks a drop's folders for any drop target (the Library window). |
 | `<ard-autocomplete tip placeholder value>` | A text field that offers catalogue titles as you type (folded query, 150 ms debounce): name, type, year, publisher, disks; arrows and Enter or a click fire `pick` with `{title}`; `el.value`, `el.suggest(text)`. A plain field without the catalogue. |
 | `<ard-empty icon text hint action action-tip>` | An empty state with an optional button (`action` event). |
@@ -167,13 +168,13 @@ The font is Topaz Unicode (`fonts/LICENSE.txt`), drawn on an 8 × 16 grid: keep 
 - after a 500 ms long press on touch screens (the tap that follows is swallowed)
 - in **help mode** (the `?` in the screen bar), a tap or click shows the tip instead of acting.
 
-**The build check** (`tools/check_web.py`, run by `pack_web.py`; a failure stops the build) scans `web/**/*.js|html` for the opening tags of `button`, `a href`, `input` (except hidden), `select`, `textarea`, `ard-button`, `ard-cycle`, `ard-toggle`, `ard-slider`, `ard-dropzone`, and for `registerPage()` calls, and reports any without `tip`/`data-tip`. `data-tip-ok` opts out a tag whose container carries the tip. `document.createElement()` of those tags is refused too (the check can't see a tip set later): build them from markup, or mark the line `tip-ok`.
+**The build check** (`tools/check_web.py`, run by `pack_web.py`; a failure stops the build) scans `web/**/*.js|html` for the opening tags of `button`, `a href`, `input` (except hidden), `select`, `textarea`, `ard-button`, `ard-cycle`, `ard-toggle`, `ard-slider`, `ard-dropzone`, and for `registerPage()` calls, and reports any without `tip`/`data-tip`. `data-tip-ok` opts out a tag whose container carries the tip. `document.createElement()` of those tags is refused too (the check can't see a tip set later): build them from markup, or mark the line `tip-ok`. Where Node.js is installed, the same check parses every `.js` file with `node --check`, so a syntax error fails the build rather than a page in the browser (without Node it says the syntax wasn't checked).
 
 ## 6. Working on the UI
 
 - `python tools/webdev.py --mock`, then <http://localhost:8080/?mock=1>: the UI from disk with the API answered from `tools/webdev_fixtures/` (polling, no WebSocket). Reload to see a change.
 - `python tools/webdev.py --drive <ip>`, then <http://localhost:8080/?ws=<ip>>: the real drive's API; for its WebSocket run `set web.devOrigin http://localhost:8080` on the drive (`reset web.devOrigin` afterwards).
-- `python tools/check_web.py web` checks the tips without building.
+- `python tools/check_web.py web` checks the tips (and, with Node, that every script parses) without building.
 - `node tools/check_web_logic.mjs` checks the page's copies of the drive's rules (`core/fold.js`, `core/diskname.js`, `core/crc32.js`) against `catalogue/fold-vectors.json` and `test/test_library/disk_names.json`. Run it after changing either side.
 - The mock server answers the Library and Collections pages too: a disk or collection by id from the list fixtures, uploads, blank disks, import and `storage_rescan.json`.
 - On the board: `tools/webtest.py` W12 fetches every file `index.html` and `app.js` load and every page module in `/api/ui`.

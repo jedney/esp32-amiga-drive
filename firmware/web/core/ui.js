@@ -55,10 +55,10 @@ export function requester({ title = 'Retro Amiga Drive', text = '', html = '', o
   });
 }
 
-/** A toast at the bottom right. Errors stay until closed; others go after 5 s. */
-export function toast(text, { level = 'info', timeout } = {}) {
+/** A toast at the bottom right. Errors, and toasts with an action ({label, tip, run}), stay until closed; others go after 5 s. */
+export function toast(text, { level = 'info', timeout, action = null } = {}) {
   const stack = document.querySelector('ard-toast-stack');
-  if (stack) stack.add(text, level, timeout ?? (level === 'error' ? 0 : 5000));
+  if (stack) return stack.add(text, level, timeout ?? (level === 'error' || action ? 0 : 5000), action);
   else console.log(`[${level}] ${text}`);
 }
 

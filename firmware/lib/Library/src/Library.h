@@ -133,8 +133,9 @@ struct Result {
   Err err = Err::None;
   std::string message;  // plain language, for the user
   std::string id;       // the record written (a new id for a new record)
+  std::vector<std::string> notes;  // side effects worth a log line (tags moved to a collection's last disk)
   bool ok() const { return err == Err::None; }
-  static Result fail(Err e, std::string m) { return {e, std::move(m), ""}; }
+  static Result fail(Err e, std::string m) { return {e, std::move(m), "", {}}; }
 };
 
 struct ReplayReport {
@@ -180,6 +181,9 @@ public:
   // known; disks newly added must not be in the Trashcan; the name unique.
   Result putDisk(const Disk &d);
   Result putCollection(const Collection &c);
+  // Tags: the collection exists and isn't in the Trashcan, 1 <= disk <= its disk count, the
+  // nickname at most 40 characters. When a collection loses disks (putCollection, or a disk
+  // purged), its tags pointing past the end are moved to its last disk, with a note.
   Result putTag(const Tag &t);
   // Trashcan. trash() refuses system disks. restore() of a collection whose name is now taken
   // renames it "<name> (restored)". restore() of a disk takes the (possibly new) file path.
@@ -190,6 +194,9 @@ public:
   Result purge(Kind k, const std::string &id);
   // Records the time a collection went into the drive (one journal line).
   Result touchInserted(const std::string &collId);
+  // Records the time a tag was last on the reader (one journal line; nothing while the clock
+  // isn't set). The caller limits how often (journal wear).
+  Result touchTag(const std::string &uid);
 
   // ------------------------------------------------------------ reads (pointers stay valid until the next write)
   const Disk *disk(std::string_view id) const;
@@ -281,6 +288,8 @@ private:
   Result checkDisk(const Disk &d, const Disk *old) const;
   Result checkCollection(const Collection &c, const Collection *old) const;
   Result checkTag(const Tag &t) const;
+  // Tags of the collection that point past its last disk now point at its last disk.
+  bool clampTags(std::string_view collId, Result &r);
   std::string metaLine() const;
   bool applyRecord(const void *jsonObject, std::string *err);
   std::string uniqueCollectionName(std::string_view base, std::string_view exceptId) const;

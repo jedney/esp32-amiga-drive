@@ -222,6 +222,80 @@ void test_tags() {
   TEST_ASSERT_EQUAL_UINT32(0, f.lib.tagCount());
 }
 
+void test_tag_validation_and_clamping() {
+  Fixture f;
+  const std::string a = f.addDisk("a", "/images/a.adf"), b = f.addDisk("b", "/images/b.adf"),
+                    c3 = f.addDisk("c", "/images/c.adf");
+  const std::string c = f.addColl("three", {a, b, c3});
+  Tag t;
+  t.uid = "E992B029";
+  t.coll = c;
+  t.disk = 3;
+  t.nickname = "Three disk 3";
+  TEST_ASSERT_TRUE(f.lib.putTag(t).ok());
+  t.uid = "77CF858E";
+  t.disk = 1;
+  t.nickname = "";
+  TEST_ASSERT_TRUE(f.lib.putTag(t).ok());
+  // Validation: unknown collection, disk 0, a nickname over 40 characters.
+  Tag bad(t);
+  bad.coll = "c99";
+  TEST_ASSERT_TRUE(f.lib.putTag(bad).err == Err::Invalid);
+  bad = t;
+  bad.disk = 0;
+  TEST_ASSERT_TRUE(f.lib.putTag(bad).err == Err::Invalid);
+  bad = t;
+  bad.nickname = std::string(41, 'x');
+  TEST_ASSERT_TRUE(f.lib.putTag(bad).err == Err::Invalid);
+  bad.nickname = std::string(40, 'x');
+  TEST_ASSERT_TRUE(f.lib.putTag(bad).ok());
+  // A collection in the Trashcan can't get new tags.
+  const std::string other = f.addColl("other", {a});
+  TEST_ASSERT_TRUE(f.lib.trash(Kind::Collection, other).ok());
+  bad = t;
+  bad.coll = other;
+  TEST_ASSERT_TRUE(f.lib.putTag(bad).err == Err::Invalid);
+
+  // The collection shrinks to 2 disks: the disk-3 tag moves to disk 2, with a note.
+  Collection n(*f.lib.collection(c));
+  n.disks.pop_back();
+  Result r = f.lib.putCollection(n);
+  TEST_ASSERT_TRUE_MESSAGE(r.ok(), r.message.c_str());
+  TEST_ASSERT_EQUAL_UINT32(1, r.notes.size());
+  TEST_ASSERT_TRUE(r.notes[0].find("E992B029") != std::string::npos);
+  TEST_ASSERT_TRUE(r.notes[0].find("disk 2 of three (was disk 3)") != std::string::npos);
+  TEST_ASSERT_EQUAL_INT(2, f.lib.tag("E992B029")->disk);
+  TEST_ASSERT_EQUAL_INT(1, f.lib.tag("77CF858E")->disk);
+  // A disk purged: the collection loses it, and the tag follows again.
+  r = f.lib.purge(Kind::Disk, b);
+  TEST_ASSERT_TRUE_MESSAGE(r.ok(), r.message.c_str());
+  TEST_ASSERT_EQUAL_UINT32(1, r.notes.size());
+  TEST_ASSERT_EQUAL_INT(1, f.lib.tag("E992B029")->disk);
+  // The journal agrees: a replay gives the clamped disk.
+  Library back;
+  TEST_ASSERT_TRUE(back.replay(reader(f.sink.text())).ok);
+  TEST_ASSERT_EQUAL_INT(1, back.tag("E992B029")->disk);
+}
+
+void test_touch_tag() {
+  Fixture f;
+  const std::string a = f.addDisk("a", "/images/a.adf");
+  const std::string c = f.addColl("one", {a});
+  Tag t;
+  t.uid = "04A1B2C3D4E580";
+  t.coll = c;
+  TEST_ASSERT_TRUE(f.lib.putTag(t).ok());
+  TEST_ASSERT_EQUAL_STRING("", f.lib.tag(t.uid)->lastSeen.c_str());
+  const size_t lines = f.sink.lines.size();
+  TEST_ASSERT_TRUE(f.lib.touchTag("04A1B2C3D4E580").ok());
+  TEST_ASSERT_EQUAL_UINT32(lines + 1, f.sink.lines.size());
+  TEST_ASSERT_TRUE(f.lib.tag(t.uid)->lastSeen.size() == 20);
+  TEST_ASSERT_TRUE(f.lib.touchTag("00000000").err == Err::NotFound);
+  f.lib.setClock([] { return std::string(); });  // no clock: nothing written
+  TEST_ASSERT_TRUE(f.lib.touchTag("04A1B2C3D4E580").ok());
+  TEST_ASSERT_EQUAL_UINT32(lines + 1, f.sink.lines.size());
+}
+
 void test_failed_write_changes_nothing() {
   Fixture f;
   const std::string a = f.addDisk("a", "/images/a.adf");
@@ -721,6 +795,8 @@ int main(int, char **) {
   RUN_TEST(test_validation_messages);
   RUN_TEST(test_collections_unique_names_and_limits);
   RUN_TEST(test_tags);
+  RUN_TEST(test_tag_validation_and_clamping);
+  RUN_TEST(test_touch_tag);
   RUN_TEST(test_failed_write_changes_nothing);
   RUN_TEST(test_replay_later_lines_win_and_ids_continue);
   RUN_TEST(test_replay_skips_torn_last_line);

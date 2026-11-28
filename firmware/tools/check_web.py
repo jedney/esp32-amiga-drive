@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fails the build when a control in the web UI has no tooltip (docs/WEB_UI.md).
+"""Fails the build when a control in the web UI has no tooltip, or a script doesn't parse (docs/WEB_UI.md).
 
     python tools/check_web.py <web dir>
 
@@ -12,11 +12,17 @@ tip. `data-tip-ok` opts a tag out where something around it carries the tip (a c
 an <ard-field>, the native button inside <ard-button>). Creating one of these elements with
 document.createElement() is refused too, since the check can't see its tip; build it from
 markup instead, or mark the line with a `tip-ok` comment.
+Where Node.js is installed, every .js file is also parsed with `node --check` (ES modules
+included), so a syntax error fails the build instead of a page in the browser. Without Node the
+syntax check is skipped, with a note: Node isn't a build requirement.
 Run by tools/pack_web.py before packing. Standard library only.
 """
 import os
 import re
+import shutil
+import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 TAGS = ("button", "a", "input", "select", "textarea",
         "ard-button", "ard-cycle", "ard-toggle", "ard-slider", "ard-dropzone")
@@ -95,11 +101,30 @@ def check_file(path, rel):
     return problems
 
 
+def syntax_errors(files, web):
+    """`node --check` of each .js file (in parallel); [] without Node."""
+    node = shutil.which("node")
+    if not node:
+        return None
+
+    def one(path):
+        r = subprocess.run([node, "--check", path], capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if r.returncode == 0:
+            return None
+        # Node prints "<file>:<line>", the line, a caret and the error; keep the gist.
+        lines = [l for l in r.stderr.splitlines() if l.strip() and not l.lstrip().startswith(("at ", "Node.js"))]
+        rel = os.path.relpath(path, web).replace(os.sep, "/")
+        return f"{rel}: " + " | ".join(lines[:4])
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return [e for e in ex.map(one, files) if e]
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     web = sys.argv[1]
-    problems, n = [], 0
+    problems, n, scripts = [], 0, []
     for dirpath, dirnames, filenames in os.walk(web):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         for f in sorted(filenames):
@@ -107,12 +132,21 @@ def main():
                 n += 1
                 p = os.path.join(dirpath, f)
                 problems += check_file(p, os.path.relpath(p, web).replace(os.sep, "/"))
+                if f.endswith(".js"):
+                    scripts.append(p)
+    syntax = syntax_errors(scripts, web)
     if problems:
         print("check_web: every control needs a plain-language tip (docs/WEB_UI.md):", file=sys.stderr)
         for p in problems:
             print("  " + p, file=sys.stderr)
+    if syntax:
+        print("check_web: these scripts don't parse (node --check):", file=sys.stderr)
+        for p in syntax:
+            print("  " + p, file=sys.stderr)
+    if problems or syntax:
         sys.exit(1)
-    print(f"check_web: {n} files, every control has a tip")
+    checked = f"{len(scripts)} scripts parse" if syntax is not None else "syntax not checked (no Node.js)"
+    print(f"check_web: {n} files, every control has a tip, {checked}")
 
 
 if __name__ == "__main__":

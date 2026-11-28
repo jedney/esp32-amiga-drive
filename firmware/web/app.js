@@ -173,12 +173,31 @@ function drawSd(s) {
     : s.present ? `The SD card can't be used: ${s.error}` : 'There is no SD card in the drive.');
 }
 
+// The tag reader (rfid {enabled, reader, present}): shown once a reader has answered (or a
+// simulated tag is on it), so a drive built without one shows nothing.
 function drawRfid(r) {
   const c = $('#chips .rfid');
-  c.hidden = r === undefined;
-  if (!r) return;
-  c.querySelector('.t').textContent = r.tag ? `RFID: tag ${String(r.tag).slice(0, 4)}…` : r.ready === false ? 'RFID: off' : 'RFID: ready';
-  chipTip(c, r.tag ? `A tag is on the reader (${r.tag}).` : 'The tag reader is waiting for a printed disk.');
+  c.hidden = !r || !(r.reader?.found || r.present);
+  if (c.hidden) return;
+  const p = r.present, m = p?.mapped;
+  let text, tip;
+  if (!r.enabled) { text = 'RFID: off'; tip = 'Reading tags is turned off (Settings, RFID tags).'; }
+  else if (p) {
+    text = m ? `RFID: ${m.collName}` : 'RFID: new tag';
+    tip = m ? `The tag for ${m.collName}${m.of > 1 ? `, disk ${m.disk}` : ''} is on the reader.` : `A tag that isn't linked to a collection yet is on the reader (${p.uid}).`;
+  } else if (!r.reader.ok) { text = 'RFID: no reader'; tip = 'The tag reader stopped answering. The drive keeps trying.'; }
+  else { text = 'RFID: ready'; tip = 'The tag reader is waiting for a printed floppy.'; }
+  c.querySelector('.t').textContent = text;
+  chipTip(c, tip);
+}
+
+// A tag the drive doesn't know: offer to link it (unless the RFID page is showing, which does).
+function onRfidMessage(m) {
+  if (!m.unknown || current?.id === 'rfid') return;
+  toast(`A new tag is on the drive (${m.unknown}). Link it to a collection?`, {
+    action: { label: 'Link it…', tip: 'Open the RFID Tags page to link this tag to a collection.',
+      run: () => router.navigate(`/rfid/link/${encodeURIComponent(m.unknown)}`) },
+  });
 }
 
 // ---------------------------------------------------------------- pages
@@ -297,6 +316,7 @@ async function main() {
   // Contact is back after the Guru band: the drive restarted or was switched off, often for a
   // firmware update that changes this page too, so load the whole page again.
   ws.on('reconnect', () => location.reload());
+  ws.on('rfid', onRfidMessage);
 
   await router.start(show);
   offerWizard();  // first-time setup, on the setup network only

@@ -17,6 +17,7 @@ void beginLibrary();   // api_library.cpp: disks, collections, Trashcan, import/
 void beginStorage();   // api_storage.cpp: volumes, files, SD card, moves, jobs, orphans; provider storage
 void beginCatalogue(); // api_catalogue.cpp: the software catalogue: status, search, CRC lookup, one title
 void beginUpload();    // api_upload.cpp: uploads, blank disks, downloads, rescan and import of files on storage
+void beginRfid();      // api_rfid.cpp: the reader's state, tags, simulation; provider rfid; the RFID Tags page
 
 // A disk as GET /api/disks/{id} gives it (catalogue link resolved). False if there's no such disk.
 // Takes the library lock, then maps the catalogue: call it with neither held.
@@ -29,6 +30,7 @@ inline void begin() {
   beginStorage();
   beginCatalogue();
   beginUpload();
+  beginRfid();
   beginSettings();
   beginConsole();
   beginNet();

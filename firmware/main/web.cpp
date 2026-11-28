@@ -148,12 +148,19 @@ esp_err_t runRoute(Req &q, const Route &rt) {
       q.error(413, "too_large", "That request is too large for the drive (at most 16 KB).");
       return ESP_FAIL;  // the body is unread: close the connection
     }
-    const std::string type = q.header("Content-Type");
-    if (type.compare(0, 16, "application/json") != 0)
-      return q.error(415, "unsupported_type", "The drive expects this request as JSON (Content-Type: application/json).");
   }
-  esp_err_t e = rt.fn(q);
-  if (!q.responded()) e = q.error(500, "internal", "The drive didn't answer this request.");
+  esp_err_t e;
+  const std::string type = q.header("Content-Type");
+  if (!(rt.flags & RAW_BODY) && q.contentLength() > 0 && type.compare(0, 16, "application/json") != 0) {
+    e = q.error(415, "unsupported_type", "The drive expects this request as JSON (Content-Type: application/json).");
+  } else {
+    e = rt.fn(q);
+    if (!q.responded()) e = q.error(500, "internal", "The drive didn't answer this request.");
+  }
+  // A JSON body the handler didn't read (it refused the request first) would be taken for the
+  // next request on the connection: httpd purges it for an ordinary handler, but not for the
+  // copy an ASYNC route runs on.
+  if (!(rt.flags & RAW_BODY)) q.drain();
   return e;
 }
 
@@ -335,7 +342,20 @@ bool Req::body(std::string *out, size_t limit) {
     }
     got += (size_t)k;
   }
+  bodyRead_ = true;
   return true;
+}
+
+void Req::drain() {
+  if (bodyRead_) return;
+  bodyRead_ = true;
+  char buf[256];
+  for (size_t left = r_->content_len; left;) {
+    const int k = httpd_req_recv(r_, buf, left < sizeof buf ? left : sizeof buf);
+    if (k == HTTPD_SOCK_ERR_TIMEOUT) continue;
+    if (k <= 0) return;
+    left -= (size_t)k;
+  }
 }
 
 bool Req::jsonBody(JsonDocument &doc, size_t limit) {

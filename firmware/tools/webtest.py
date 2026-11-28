@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W42).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W46).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -1256,8 +1256,185 @@ class T:
                 self.purge(i)
             self.restore_drive()
 
+    # ------------------------------------------------------------ RFID (simulated tags)
+    def sim(self, uid):
+        r = self.send("POST", "/api/rfid/sim", {"uid": uid})
+        check(r.status_code == 200, f"sim {uid}: {r.status_code} {r.text[:200]}")
 
-ALL = [f"W{i}" for i in range(1, 43)]
+    def put_tag(self, uid, coll, disk=1, nickname=None):
+        body = {"coll": coll, "disk": disk}
+        if nickname is not None:
+            body["nickname"] = nickname
+        return self.send("PUT", f"/api/tags/{uid}", body)
+
+    def rfid_ws(self):
+        w = self.ws(timeout=1)
+        json.loads(w.recv())
+        w.send(json.dumps({"t": "sub", "topics": ["state", "rfid"]}))
+        return w
+
+    @staticmethod
+    def ws_until(w, pred, timeout):
+        """Reads messages until pred(message) is true; returns it, or None after the timeout."""
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                m = json.loads(w.recv())
+            except websocket.WebSocketTimeoutException:
+                continue
+            if pred(m):
+                return m
+        return None
+
+    def W43(self):
+        """RFID: a known tag (simulated) puts its collection in at its disk; taken away, it ejects after rfid.removeMs"""
+        uid = "0A0B0C0D"
+        two = self.coll_by_name("twodisk")
+        check(two and two["count"] == 2, "no collection twodisk with 2 disks")
+        self.send("POST", "/api/drive/eject")
+        w = self.rfid_ws()
+        try:
+            r = self.put_tag(uid, two["id"], 2)
+            check(r.status_code == 200, f"put tag {r.status_code} {r.text[:200]}")
+            t0 = time.time()
+            self.sim(uid)
+            m = self.ws_until(w, lambda m: m["t"] == "rfid" and m.get("event") == "arrived" and m.get("uid") == uid, 3)
+            check(m and m.get("coll") == two["id"] and m.get("disk") == 2, f"rfid arrived message {m}")
+            self.wait_drive(lambda d: d["set"] == "twodisk" and d["disk"] == 2 and d["present"], timeout=8)
+            t_in = time.time() - t0
+            st = self.get("/api/rfid").json()
+            p = st["present"]
+            check(p and p["uid"] == uid and p["sim"] and p["mapped"] and p["mapped"]["disk"] == 2, f"rfid state {st}")
+            t1 = time.time()
+            self.sim(None)
+            m = self.ws_until(w, lambda m: m["t"] == "rfid" and m.get("event") == "left", 4)
+            check(m and m["uid"] == uid, f"no left message: {m}")
+            self.wait_drive(lambda d: not d["present"] and not d["set"], timeout=4)
+            t_out = time.time() - t1
+            check(t_out >= 1.3, f"ejected after only {t_out:.1f} s (rfid.removeMs is 1.5 s)")
+            tag = next(x for x in self.get("/api/tags").json()["tags"] if x["uid"] == uid)
+            clock = self.get("/api/info").json()["timeValid"]
+            check(tag["lastSeen"] or not clock, f"lastSeen not saved: {tag}")
+            return (f"in after {t_in:.1f} s (disk 2 of twodisk), ejected {t_out:.1f} s after the tag left; "
+                    f"lastSeen {tag['lastSeen'] or '(clock not set)'}")
+        finally:
+            w.close()
+            self.sim(None)
+            self.send("DELETE", f"/api/tags/{uid}")
+            time.sleep(2)
+            self.restore_drive()
+
+    def W44(self):
+        """RFID: an unknown tag gives an rfid message with unknown, and changes nothing in the drive"""
+        uid = "0E0E0E0E0E0E0E"
+        self.send("DELETE", f"/api/tags/{uid}")
+        self.insert("gamea")
+        self.wait_drive(lambda d: d["set"] == "gamea" and d["present"])
+        w = self.rfid_ws()
+        try:
+            self.sim(uid)
+            m = self.ws_until(w, lambda m: m["t"] == "rfid" and "unknown" in m, 3)
+            check(m and m["unknown"] == uid, f"no unknown message: {m}")
+            st = self.get("/api/rfid").json()
+            check(st["present"] and st["present"]["uid"] == uid and st["present"]["mapped"] is None, f"rfid state {st}")
+            check(st["present"]["bytes"] == 7, "7-byte UID")
+            self.sim(None)
+            time.sleep(2.5)
+            d = self.drive_state()
+            check(d["set"] == "gamea" and d["present"], f"the drive changed: {d}")
+            j = self.error_shape(self.send("POST", "/api/rfid/sim", {"uid": "12345"}), 400, "invalid")
+            check("8, 14 or 20 hex digits" in j["message"], j["message"])
+            return "rfid message {unknown: 0E0E0E0E0E0E0E}; gamea stayed in; a bad simulated UID refused"
+        finally:
+            w.close()
+            self.sim(None)
+            self.restore_drive()
+
+    def W45(self):
+        """RFID: tag create/change/forget with plain validation errors; a shrinking collection moves its tags"""
+        uid = "0C0C0C0C"
+        a = self.disk_by_path("builtin:test_a.adf")["id"]
+        b = self.disk_by_path("builtin:test_b.adf")["id"]
+        self.drop_coll("wt tags")
+        c = self.new_coll("wt tags", [a, b])
+        try:
+            j = self.error_shape(self.put_tag("XYZ", c["id"]), 400, "invalid")
+            check("hex digits" in j["message"], j["message"])
+            self.error_shape(self.put_tag("0C0C0C0C0C0C", c["id"]), 400, "invalid")  # 6 bytes
+            j = self.error_shape(self.send("PUT", f"/api/tags/{uid}", {"disk": 1}), 400, "invalid")
+            check("Choose the collection" in j["message"], j["message"])
+            j = self.error_shape(self.put_tag(uid, "c9999"), 400, "invalid")
+            check("no collection" in j["message"], j["message"])
+            j = self.error_shape(self.put_tag(uid, c["id"], 3), 400, "invalid")
+            check("it has 2 disks" in j["message"], j["message"])
+            j = self.error_shape(self.put_tag(uid, c["id"], 1, "x" * 41), 400, "invalid")
+            check("40 characters" in j["message"], j["message"])
+            r = self.put_tag(uid.lower(), c["id"], 2)
+            check(r.status_code == 200, f"put {r.status_code} {r.text[:200]}")
+            t = r.json()["tag"]
+            check(t["uid"] == uid and t["disk"] == 2 and t["nickname"] == "wt tags disk 2" and t["of"] == 2, f"tag {t}")
+            r = self.put_tag(uid, "wt tags", 1, "My floppy")  # by name, and a nickname
+            check(r.status_code == 200 and r.json()["tag"]["nickname"] == "My floppy", f"change {r.text[:200]}")
+            self.put_tag(uid, c["id"], 2, "My floppy")
+            tags = self.get("/api/tags", params={"coll": c["id"]}).json()["tags"]
+            check(len(tags) == 1 and tags[0]["uid"] == uid, f"?coll= {tags}")
+            # The collection loses disk 2: the tag moves to disk 1.
+            r = self.send("PATCH", f"/api/collections/{c['id']}", {"disks": [a]})
+            check(r.status_code == 200, f"patch {r.status_code} {r.text[:200]}")
+            tags = self.get("/api/tags", params={"coll": c["id"]}).json()["tags"]
+            check(tags[0]["disk"] == 1, f"not clamped: {tags}")
+            r = self.send("DELETE", f"/api/tags/{uid}")
+            check(r.status_code == 200, f"forget {r.status_code}")
+            self.error_shape(self.send("DELETE", f"/api/tags/{uid}"), 404, "not_found")
+            check(not self.get("/api/tags", params={"coll": c["id"]}).json()["tags"], "still listed")
+            # Deleting a collection for good deletes its tags.
+            self.put_tag(uid, c["id"], 1)
+            self.send("DELETE", f"/api/collections/{c['id']}?permanent=1")
+            check(all(x["uid"] != uid for x in self.get("/api/tags").json()["tags"]), "the tag outlived its collection")
+            return "validation (UID, collection, disk, nickname), default nickname, by name, ?coll=, clamped 2 -> 1, forget, purge"
+        finally:
+            self.send("DELETE", f"/api/tags/{uid}")
+            self.drop_coll("wt tags")
+
+    def W46(self):
+        """RFID: onLeave=keep keeps the disk; onArrive=nothing inserts nothing; a tag leaving doesn't eject a disk put in another way"""
+        uid = "0D0D0D0D"
+        ga = self.coll_by_name("gamea")
+        check(ga, "no collection gamea")
+        try:
+            check(self.put_tag(uid, ga["id"]).status_code == 200, "put tag")
+            self.send("POST", "/api/drive/eject")
+            check(self.send("PATCH", "/api/settings", {"rfid.onLeave": "keep"}).status_code == 200, "onLeave")
+            self.sim(uid)
+            self.wait_drive(lambda d: d["set"] == "gamea" and d["present"])
+            self.sim(None)
+            time.sleep(2.5)
+            check(self.drive_state()["set"] == "gamea", "ejected with onLeave=keep")
+            self.send("PATCH", "/api/settings", {"rfid.onLeave": "eject"})
+            # A disk inserted from the web isn't ejected by the tag leaving.
+            self.sim(uid)  # gamea is already in: the tag takes it over
+            time.sleep(1)
+            self.insert("gameb")
+            self.wait_drive(lambda d: d["set"] == "gameb" and d["present"])
+            self.sim(None)
+            time.sleep(2.5)
+            check(self.drive_state()["set"] == "gameb", "a tag leaving ejected a disk the web put in")
+            self.send("POST", "/api/drive/eject")
+            check(self.send("PATCH", "/api/settings", {"rfid.onArrive": "nothing"}).status_code == 200, "onArrive")
+            self.sim(uid)
+            time.sleep(2.5)
+            d = self.drive_state()
+            check(not d["present"] and not d["set"], f"onArrive=nothing inserted {d}")
+            return "kept with onLeave=keep; gameb (from the web) stayed when the tag left; nothing inserted with onArrive=nothing"
+        finally:
+            self.sim(None)
+            self.send("PATCH", "/api/settings", {"rfid.onLeave": "eject", "rfid.onArrive": "insert"})
+            self.send("DELETE", f"/api/tags/{uid}")
+            time.sleep(2)
+            self.restore_drive()
+
+
+ALL = [f"W{i}" for i in range(1, 47)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 

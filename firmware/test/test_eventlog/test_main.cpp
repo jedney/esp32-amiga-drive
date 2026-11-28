@@ -32,6 +32,19 @@ static std::string fmt(const Event &e) {
 
 #define LINE(expected, e) TEST_ASSERT_EQUAL_STRING(expected, fmt(e).c_str())
 
+void test_tag_events() {
+  LINE("[evt]      100 ms  TAG IN E992B029 (4 bytes)", ev(Type::TagIn, 100, 4, 0, 0, 0, 0, "", "E992B029"));
+  LINE("[evt]      200 ms  TAG OUT 04A1B2C3D4E580 (7 bytes) simulated", ev(Type::TagOut, 200, 7, 1, 0, 0, 0, "", "04A1B2C3D4E580"));
+  TEST_ASSERT_EQUAL_STRING("TAG IN", typeName(Type::TagIn));
+  TEST_ASSERT_EQUAL_STRING("TAG OUT", typeName(Type::TagOut));
+  Stats s;
+  s.apply(ev(Type::TagIn, 1, 4));
+  s.apply(ev(Type::TagOut, 2, 4));
+  s.apply(ev(Type::TagIn, 3, 7));
+  TEST_ASSERT_EQUAL_UINT32(2, s.tagsIn);
+  TEST_ASSERT_EQUAL_UINT32(1, s.tagsOut);
+}
+
 void test_line_formats() {
   LINE("[evt]    12345 ms  SELECT 0", ev(Type::Select, 12345, 0));
   LINE("[evt]    12345 ms  MOTOR on", ev(Type::Motor, 12345, 0, 1));
@@ -163,6 +176,7 @@ void test_queue_order_and_overflow() {
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_line_formats);
+  RUN_TEST(test_tag_events);
   RUN_TEST(test_storage_events);
   RUN_TEST(test_format_truncates_safely);
   RUN_TEST(test_stats_head_and_direction);

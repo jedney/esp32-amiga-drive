@@ -9,7 +9,6 @@
 #include "app.h"
 #include "console.h"
 #include "driver/i2s_std.h"
-#include "driver/spi_master.h"
 #include "pins.h"
 
 namespace hwtest {
@@ -84,203 +83,12 @@ float slide(float t, float total) {
   const float h = total / 2;
   return t < h ? t / h : (total - t) / h;
 }
-float chirpLevel(float, float) { return 0.3f; }
-void chirp() { tone(1760, 100, chirpLevel); }
 
 void testBeep() {
   CONSOLE.println("amp: 3 s, 880 Hz, volume 0 -> 100 % over 1.5 s, then back to 0");
   const bool ok = tone(880, 3000, slide);
   pins::idle();
   result("beep", ok, ok ? "played (listen: silent -> loud -> silent, no pops)" : "I2S channel setup failed");
-}
-
-// ------------------------------------------------------------------ RFID (RC522, SPI3)
-// Register-level, from the NXP MFRC522 datasheet and ISO/IEC 14443-3. Reads UIDs only.
-enum : uint8_t {
-  CommandReg = 0x01, ComIrqReg = 0x04, ErrorReg = 0x06, FIFODataReg = 0x09, FIFOLevelReg = 0x0A,
-  ControlReg = 0x0C, BitFramingReg = 0x0D, CollReg = 0x0E, ModeReg = 0x11, TxControlReg = 0x14,
-  TxASKReg = 0x15, TModeReg = 0x2A, TPrescalerReg = 0x2B, TReloadRegH = 0x2C, TReloadRegL = 0x2D,
-  VersionReg = 0x37,
-};
-enum : uint8_t { CmdIdle = 0x00, CmdTransceive = 0x0C, CmdSoftReset = 0x0F };
-
-spi_device_handle_t rc;
-
-void wr(uint8_t reg, uint8_t v) {
-  spi_transaction_t t = {};
-  t.flags = SPI_TRANS_USE_TXDATA;
-  t.length = 16;
-  t.tx_data[0] = (uint8_t)((reg << 1) & 0x7E);
-  t.tx_data[1] = v;
-  spi_device_polling_transmit(rc, &t);
-}
-uint8_t rd(uint8_t reg) {
-  spi_transaction_t t = {};
-  t.flags = SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA;
-  t.length = 16;
-  t.tx_data[0] = (uint8_t)(0x80 | ((reg << 1) & 0x7E));
-  spi_device_polling_transmit(rc, &t);
-  return t.rx_data[1];
-}
-void setBits(uint8_t reg, uint8_t m) { wr(reg, rd(reg) | m); }
-void clrBits(uint8_t reg, uint8_t m) { wr(reg, rd(reg) & ~m); }
-
-// ISO/IEC 14443-3 Annex B CRC_A, appended low byte first.
-void crcA(uint8_t *d, size_t n) {
-  uint16_t crc = 0x6363;
-  for (size_t i = 0; i < n; i++) {
-    uint8_t ch = d[i] ^ (uint8_t)crc;
-    ch ^= (uint8_t)(ch << 4);
-    crc = (uint16_t)((crc >> 8) ^ ((uint16_t)ch << 8) ^ ((uint16_t)ch << 3) ^ (ch >> 4));
-  }
-  d[n] = (uint8_t)crc;
-  d[n + 1] = (uint8_t)(crc >> 8);
-}
-
-// Sends `n` bytes (the last with `txBits` valid bits, 0 = 8) and returns the number of bytes
-// received into `out`, or -1 on timeout or error.
-int transceive(const uint8_t *in, size_t n, uint8_t txBits, uint8_t *out, size_t outMax) {
-  wr(CommandReg, CmdIdle);
-  wr(ComIrqReg, 0x7F);     // clear the interrupt flags
-  wr(FIFOLevelReg, 0x80);  // flush the FIFO
-  for (size_t i = 0; i < n; i++) wr(FIFODataReg, in[i]);
-  wr(BitFramingReg, txBits & 0x07);
-  wr(CommandReg, CmdTransceive);
-  setBits(BitFramingReg, 0x80);  // StartSend
-  const uint32_t t0 = millis();
-  uint8_t irq = 0;
-  for (;;) {
-    irq = rd(ComIrqReg);
-    if (irq & 0x30) break;                           // RxIRq or IdleIRq
-    if ((irq & 0x01) || millis() - t0 > 40) break;  // TimerIRq (25 ms) or a safety stop
-  }
-  clrBits(BitFramingReg, 0x80);
-  if (!(irq & 0x30)) return -1;
-  if (rd(ErrorReg) & 0x1B) return -1;  // BufferOvfl, CollErr, ParityErr, ProtocolErr
-  size_t got = rd(FIFOLevelReg);
-  if (got > outMax) got = outMax;
-  for (size_t i = 0; i < got; i++) out[i] = rd(FIFODataReg);
-  return (int)got;
-}
-
-struct Uid {
-  uint8_t b[10];
-  uint8_t len = 0;
-  uint8_t sak = 0;
-  bool operator==(const Uid &o) const { return len == o.len && !memcmp(b, o.b, len); }
-};
-
-// REQA, then anticollision + SELECT for each cascade level, then HLTA (so the card stays quiet
-// to REQA until it leaves the field). Returns false if no card answered.
-bool readUid(Uid &u) {
-  uint8_t buf[12];
-  clrBits(CollReg, 0x80);  // ValuesAfterColl = 0
-  buf[0] = 0x26;           // REQA, 7 bits
-  if (transceive(buf, 1, 7, buf, sizeof buf) != 2) return false;
-  u.len = 0;
-  static const uint8_t SEL[3] = {0x93, 0x95, 0x97};
-  for (int level = 0; level < 3; level++) {
-    uint8_t ac[2] = {SEL[level], 0x20}, r[5];
-    if (transceive(ac, 2, 0, r, sizeof r) != 5) return false;
-    if ((r[0] ^ r[1] ^ r[2] ^ r[3]) != r[4]) return false;  // BCC
-    uint8_t sel[9] = {SEL[level], 0x70, r[0], r[1], r[2], r[3], r[4]};
-    crcA(sel, 7);
-    uint8_t sak[3];
-    if (transceive(sel, 9, 0, sak, sizeof sak) != 3) return false;
-    u.sak = sak[0];
-    if (sak[0] & 0x04) {  // UID not complete: r[0] is the cascade tag 0x88
-      memcpy(u.b + u.len, r + 1, 3);
-      u.len += 3;
-    } else {
-      memcpy(u.b + u.len, r, 4);
-      u.len += 4;
-      uint8_t hlta[4] = {0x50, 0x00};
-      crcA(hlta, 2);
-      transceive(hlta, 4, 0, buf, sizeof buf);  // no answer expected
-      return true;
-    }
-  }
-  return false;
-}
-
-std::string uidText(const Uid &u) {
-  std::string s;
-  char h[4];
-  for (int i = 0; i < u.len; i++) {
-    snprintf(h, sizeof h, i ? ":%02X" : "%02X", u.b[i]);
-    s += h;
-  }
-  return s;
-}
-
-// Waits up to `ms` for a card whose UID isn't `not` (pass len 0 for any card).
-bool waitCard(Uid &u, const Uid &notThis, uint32_t ms) {
-  const uint32_t t0 = millis();
-  while (millis() - t0 < ms) {
-    Uid c;
-    if (readUid(c) && !(c == notThis)) {
-      u = c;
-      return true;
-    }
-    delay(50);
-  }
-  return false;
-}
-
-void testRfid(uint32_t seconds) {
-  const char *name = "rfid";
-  gpio_set_level(pins::RFID_RST, 1);  // out of hard power-down
-  delay(50);
-  spi_bus_config_t bus = {};
-  bus.mosi_io_num = pins::RFID_MOSI;
-  bus.miso_io_num = pins::RFID_MISO;
-  bus.sclk_io_num = pins::RFID_SCK;
-  bus.quadwp_io_num = -1;
-  bus.quadhd_io_num = -1;
-  esp_err_t e = spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_DISABLED);
-  if (e != ESP_OK) { pins::idle(); result(name, false, esp_err_to_name(e)); return; }
-  spi_device_interface_config_t dc = {};
-  dc.mode = 0;
-  dc.clock_speed_hz = 4 * 1000 * 1000;
-  dc.spics_io_num = pins::RFID_SS;
-  dc.queue_size = 1;
-  spi_bus_add_device(SPI3_HOST, &dc, &rc);
-
-  auto finish = [&](bool pass, const char *why) {
-    clrBits(TxControlReg, 0x03);  // antenna off
-    spi_bus_remove_device(rc);
-    spi_bus_free(SPI3_HOST);
-    pins::idle();  // RST low again
-    result(name, pass, why);
-  };
-
-  wr(CommandReg, CmdSoftReset);
-  delay(50);
-  const uint8_t ver = rd(VersionReg);
-  const char *chip = ver == 0x91 ? "MFRC522 v1.0" : ver == 0x92 ? "MFRC522 v2.0" : ver == 0x88 ? "FM17522 clone"
-                   : ver == 0x12 ? "counterfeit MFRC522" : "unknown";
-  CONSOLE.printf("rfid: VersionReg = 0x%02X (%s)\n", ver, chip);
-  if (ver == 0x00 || ver == 0xFF) { finish(false, "no answer on SPI (wiring or power)"); return; }
-
-  wr(TModeReg, 0x80);       // timer starts at the end of each transmission
-  wr(TPrescalerReg, 0xA9);  // 13.56 MHz / (2*169+1) = 40 kHz: 25 us per tick
-  wr(TReloadRegH, 0x03);    // 1000 ticks = 25 ms timeout
-  wr(TReloadRegL, 0xE8);
-  wr(TxASKReg, 0x40);  // 100 % ASK
-  wr(ModeReg, 0x3D);   // CRC preset 0x6363
-  setBits(TxControlReg, 0x03);  // antenna on
-
-  const uint32_t ms = seconds * 1000;
-  Uid none, a, b;
-  CONSOLE.printf(">>> Present card 1 (waiting up to %lu s)\n", (unsigned long)seconds);
-  if (!waitCard(a, none, ms)) { finish(false, "no card 1"); return; }
-  CONSOLE.printf("rfid: card 1 UID %s (%u bytes, SAK 0x%02X)\n", uidText(a).c_str(), a.len, a.sak);
-  chirp();
-  CONSOLE.printf(">>> Remove card 1 and present card 2 (waiting up to %lu s)\n", (unsigned long)seconds);
-  if (!waitCard(b, a, ms)) { finish(false, "no second, different card"); return; }
-  CONSOLE.printf("rfid: card 2 UID %s (%u bytes, SAK 0x%02X)\n", uidText(b).c_str(), b.len, b.sak);
-  chirp();
-  finish(true, "two cards read, UIDs differ");
 }
 
 }  // namespace
@@ -294,13 +102,13 @@ bool cmdHw(const console::Args &a, console::Out &) {
 }  // namespace
 
 void run(const std::string &what, const std::string &arg, const std::string &) {
-  if (what == "rfid") testRfid(arg.empty() ? 60 : (uint32_t)atoi(arg.c_str()));
-  else if (what == "beep") testBeep();
-  else CONSOLE.println("hw rfid [seconds] | hw beep   (the SD card has its own command: sd)");
+  (void)arg;
+  if (what == "beep") testBeep();
+  else CONSOLE.println("hw beep   (the SD card and the RFID reader have their own commands: sd, rfid)");
 }
 
 void begin() {
-  console::add({"hw", "rfid [s]|beep", "bring-up tests (temporary): RFID reader (two cards), amplifier",
+  console::add({"hw", "beep", "bring-up test (temporary): the amplifier",
                 "Hardware bring-up tests.", "diagnostics", console::SLOW, cmdHw});
 }
 
