@@ -45,6 +45,13 @@ std::string uniquePath(std::string_view path, const std::function<bool(const std
 // Inserts `suffix` before the extension: ("/images/x.adf", "-recovered") -> "/images/x-recovered.adf".
 std::string withSuffix(std::string_view path, std::string_view suffix);
 
+// A disk image's file name from the name a user gave (an uploaded file's): drops / \ : * ? " < >
+// | , and control characters (FAT can't hold the first nine; library paths can't hold commas) and
+// invalid UTF-8, collapses spaces, trims spaces and dots at the ends, takes off a .adf / .adz /
+// .adf.gz extension, cuts the result (at a character boundary) so that with ".adf" it is at most
+// 120 bytes, and adds ".adf". "" when nothing usable is left.
+std::string safeImageName(std::string_view given);
+
 // Rounds the byte span [lo, hi) out to whole tracks of trackBytes, within an image of `size`
 // bytes. An empty span stays empty.
 void trackSpan(uint32_t &lo, uint32_t &hi, uint32_t trackBytes, uint32_t size);

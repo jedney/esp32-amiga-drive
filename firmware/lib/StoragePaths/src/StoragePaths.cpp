@@ -1,6 +1,9 @@
 // StoragePaths.cpp - see StoragePaths.h.
 #include "StoragePaths.h"
 
+#include <ctype.h>
+#include <string.h>
+
 namespace storepath {
 
 namespace {
@@ -115,6 +118,63 @@ std::string uniquePath(std::string_view path, const std::function<bool(const std
 std::string withSuffix(std::string_view path, std::string_view suffix) {
   const size_t cut = extAt(path);
   return std::string(path.substr(0, cut)) + std::string(suffix) + std::string(path.substr(cut));
+}
+
+std::string safeImageName(std::string_view given) {
+  // Valid UTF-8 only, the forbidden characters dropped, white space collapsed.
+  std::string o;
+  bool space = false;
+  for (size_t i = 0; i < given.size();) {
+    const unsigned char c = (unsigned char)given[i];
+    size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+    bool ok = len && i + len <= given.size() && !(len == 2 && c < 0xC2);
+    for (size_t k = 1; ok && k < len; k++) ok = ((unsigned char)given[i + k] & 0xC0) == 0x80;
+    if (!ok) {
+      i++;
+      continue;
+    }
+    if (len == 1) {
+      if (c == ' ' || c == '\t') {
+        space = !o.empty();
+        i++;
+        continue;
+      }
+      if (c < 0x20 || c == 0x7F || strchr("/\\:*?\"<>|,", (char)c)) {
+        i++;
+        continue;
+      }
+    }
+    if (space) o += ' ';
+    space = false;
+    o.append(given.substr(i, len));
+    i += len;
+  }
+  auto endsWithNoCase = [&](const char *ext) {
+    const size_t n = strlen(ext);
+    if (o.size() < n) return false;
+    for (size_t k = 0; k < n; k++)
+      if (tolower((unsigned char)o[o.size() - n + k]) != ext[k]) return false;
+    return true;
+  };
+  for (const char *ext : {".adf.gz", ".adf", ".adz"})
+    if (endsWithNoCase(ext)) {
+      o.resize(o.size() - strlen(ext));
+      break;
+    }
+  auto trimEnds = [&]() {
+    size_t a = 0;
+    while (a < o.size() && (o[a] == ' ' || o[a] == '.')) a++;
+    o.erase(0, a);
+    while (!o.empty() && (o.back() == ' ' || o.back() == '.')) o.pop_back();
+  };
+  trimEnds();
+  if (o.size() > 116) {
+    size_t cut = 116;
+    while (cut > 0 && ((unsigned char)o[cut] & 0xC0) == 0x80) cut--;  // not inside a character
+    o.resize(cut);
+    trimEnds();
+  }
+  return o.empty() ? "" : o + ".adf";
 }
 
 void trackSpan(uint32_t &lo, uint32_t &hi, uint32_t trackBytes, uint32_t size) {

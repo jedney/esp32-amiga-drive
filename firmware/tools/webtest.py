@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W34).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W41).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -11,11 +11,15 @@ reset) and always restores it. --loop repeats W1-W7 for that many seconds (web l
 latency test, TEST_PLAN L1-Web) and prints a summary.
 """
 import argparse
+import hashlib
 import json
+import os
 import socket
+import subprocess
 import sys
 import time
 import traceback
+import zlib
 
 import requests
 import websocket
@@ -34,7 +38,8 @@ def check(cond, why):
 
 
 class T:
-    def __init__(self, host, uart):
+    def __init__(self, host, uart, gw=None):
+        self.gw = gw
         self.host = host
         self.base = f"http://{host}"
         self.uart = uart
@@ -969,7 +974,206 @@ class T:
             self.send("PATCH", f"/api/disks/{d2['id']}", {"catalogue": {"id": "deluxe-paint-v-v5-2", "disk": 2, "of": 4}})
 
 
-ALL = [f"W{i}" for i in range(1, 35)]
+    # ------------------------------------------------------------ uploads, blank disks, rescan, downloads
+    def adf(self, name):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdisks", name), "rb") as f:
+            return f.read()
+
+    def upload(self, data, name, **params):
+        return self.s.post(self.base + "/api/disks/upload", params={"name": name, **params}, data=data,
+                           headers={"X-ARD": "1", "Content-Type": "application/octet-stream"}, timeout=120)
+
+    def purge(self, disk_id):
+        self.send("DELETE", f"/api/disks/{disk_id}?permanent=1")
+
+    def W35(self):
+        """upload test_c.adf to internal and SD, download both byte-identical; the record; a catalogue choice"""
+        data = self.adf("test_c.adf")
+        sha = hashlib.sha1(data).hexdigest()
+        crc = f"{zlib.crc32(data) & 0xFFFFFFFF:08x}"
+        made, out = [], []
+        try:
+            for loc in ("internal", "sd"):
+                t0 = time.time()
+                r = self.upload(data, "W35 test_c.adf", location=loc, allowDuplicate="1")
+                dt = time.time() - t0
+                check(r.status_code == 201, f"{loc}: {r.status_code} {r.text[:200]}")
+                j = r.json()
+                made.append(j["id"])
+                check(j["location"] == loc and j["crc32"] == crc and j["sha1"] == sha and j["volume"] == "TEST_C" and
+                      j["dos"] == "OFS" and j["bytes"] == 901120 and not j["hd"], f"{loc} record {j}")
+                check(j["suggest"]["base"] == "W35 test c" or j["suggest"]["base"].startswith("W35"), f"suggest {j['suggest']}")
+                g = self.s.get(self.base + f"/api/disks/{j['id']}/image", timeout=60)
+                check(g.status_code == 200 and g.content == data, f"{loc}: download differs ({g.status_code}, {len(g.content)} bytes)")
+                check('filename="W35 test_c.adf"' in g.headers.get("Content-Disposition", ""), f"disposition {g.headers.get('Content-Disposition')}")
+                out.append(f"{loc} {len(data) / dt / 1048576:.2f} MB/s (write {j['writeMs']} ms)")
+            r = self.upload(data, "W35 linked.adf", location="internal", allowDuplicate="1",
+                            catalogueId="130819", catalogueDisk="1", catalogueOf="2")
+            check(r.status_code == 201, f"linked: {r.status_code} {r.text[:200]}")
+            j = r.json()
+            made.append(j["id"])
+            check(j["catalogue"]["id"] == "130819" and j["catalogue"]["disk"] == 1 and j["catalogue"]["of"] == 2 and
+                  j["catalogue"]["name"] == "Worms" and j["title"] == "Worms", f"linked {j['catalogue']} title {j['title']!r}")
+            self.error_shape(self.upload(data, "x.adf", catalogueId="no-such-title", catalogueDisk="1"), 400, "invalid")
+            return "; ".join(out) + "; the catalogue choice is stored"
+        finally:
+            for i in made:
+                self.purge(i)
+
+    def W36(self):
+        """upload: wrong sizes refused with a plain message (and the body read, so the answer arrives)"""
+        for n in (0, 1000, 901119, 901121, 2 * 1024 * 1024):
+            r = self.upload(b"\0" * n, "wrong.adf")
+            j = self.error_shape(r, 400, "not_adf")
+            check("880 KB" in j["message"], f"message {j['message']!r}")
+        self.error_shape(self.upload(self.adf("test_c.adf"), "///"), 400, "invalid")
+        self.error_shape(self.upload(self.adf("test_c.adf"), "a.adf", location="moon"), 409, "no_target")
+        return "0 B, 1000 B, 901,119, 901,121, 2 MB refused; an empty name and a bad location too"
+
+    def W37(self):
+        """upload: a duplicate (same SHA-1) is refused with the disk's name, then allowDuplicate adds it"""
+        data = self.adf("test_c.adf")
+        made = []
+        try:
+            r = self.upload(data, "W37 first.adf", allowDuplicate="1")
+            check(r.status_code == 201, f"first {r.status_code} {r.text[:200]}")
+            first = r.json()
+            made.append(first["id"])
+            r = self.upload(data, "W37 again.adf")
+            j = self.error_shape(r, 409, "duplicate")
+            check(j["detail"]["id"] in (first["id"],) or j["detail"]["name"], f"detail {j}")
+            r = self.upload(data, "W37 again.adf", allowDuplicate="1")
+            check(r.status_code == 201, f"allowDuplicate {r.status_code} {r.text[:200]}")
+            made.append(r.json()["id"])
+            dups = self.get(f"/api/disks?crc32={first['crc32']}&bytes=901120").json()["disks"]
+            check(len(dups) >= 2, f"crc32 lookup found {len(dups)}")
+            return f"409 duplicate of {j['detail']['name']}; allowDuplicate=1 added {made[1]}"
+        finally:
+            for i in made:
+                self.purge(i)
+
+    def W38(self):
+        """upload: file names made safe, collisions numbered"""
+        data = self.adf("test_c.adf")
+        made = []
+        try:
+            # On the SD card: the drive's own memory holds only a few images.
+            sd = "sd:/amiga/images/"
+            want = [('a/b\\c:d*e?f"g<h>|i,j.ADF', sd + "abcdefghij.adf", "abcdefghij"),
+                    ("  W38   spaced  .adf", sd + "W38 spaced.adf", "W38 spaced"),
+                    ("W38 spaced.adf", sd + "W38 spaced (2).adf", "W38 spaced"),
+                    ("W38 packed.adz", sd + "W38 packed.adf", "W38 packed"),
+                    ("x" * 200, sd + "x" * 116 + ".adf", "x" * 64)]
+            for given, path, name in want:
+                r = self.upload(data, given, location="sd", allowDuplicate="1")
+                check(r.status_code == 201, f"{given!r}: {r.status_code} {r.text[:200]}")
+                j = r.json()
+                made.append(j["id"])
+                check(j["path"] == path and j["name"] == name, f"{given!r} -> {j['path']!r} / {j['name']!r}")
+            return f"{len(want)} names: forbidden characters dropped, spaces tidied, (2) on a collision, 120-byte limit"
+        finally:
+            for i in made:
+                self.purge(i)
+
+    def W39(self):
+        """blank disk: DD FFS, the image's blocks, inserted: the drive reads its volume and free space"""
+        r = self.send("POST", "/api/disks/blank", {"name": "W39 blank", "volume": "W39Saves", "fs": "FFS", "location": "internal"})
+        check(r.status_code == 201, f"blank {r.status_code} {r.text[:200]}")
+        j = r.json()
+        try:
+            check(j["volume"] == "W39Saves" and j["dos"] == "FFS" and j["bytes"] == 901120, f"record {j}")
+            img = self.s.get(self.base + f"/api/disks/{j['id']}/image", timeout=60).content
+            check(len(img) == 901120 and img[:4] == b"DOS\x01" and img[8:12] == b"\x00\x00\x03\x70", "boot block")
+            root = img[880 * 512:881 * 512]
+            check(root[432] == 8 and root[433:441] == b"W39Saves", "root block name")
+            check(sum(int.from_bytes(root[i:i + 4], "big") for i in range(0, 512, 4)) & 0xFFFFFFFF == 0, "root checksum")
+            check(self.send("POST", f"/api/disks/{j['id']}/insert").status_code == 200, "insert")
+            d = {}
+            for _ in range(40):
+                time.sleep(0.25)
+                d = self.get("/api/drive/dir").json()
+                if d.get("present") and d.get("ok"):
+                    break
+            check(d.get("ok") and d["volume"] == "W39Saves" and d["dos"] == "FFS" and d["bitmapValid"] and
+                  d["freeBlocks"] == 1756 and d["entries"] == [], f"drive dir {d}")
+            self.error_shape(self.send("POST", "/api/disks/blank", {"name": "x", "volume": "a:b"}), 400, "invalid")
+            self.error_shape(self.send("POST", "/api/disks/blank", {"name": "x", "fs": "FFS-DC"}), 400, "invalid")
+            return f"{j['id']}: DOS\\1, root W39Saves, checksum good; in the drive: FFS, 1756 blocks free, no files"
+        finally:
+            self.send("POST", "/api/drive/eject")
+            time.sleep(0.5)
+            self.purge(j["id"])
+
+    def W40(self):
+        """rescan: a file written onto the SD card is found (CRC, volume, name), imported, then removed"""
+        data = self.adf("test_c.adf")
+        rel = "/amiga/images/W40 Rescan (1990)(Tester)(Disk 1 of 2).adf"
+        r = self.s.put(self.base + "/api/storage/sd/file", params={"path": rel}, data=data,
+                       headers={"X-ARD": "1", "Content-Type": "application/octet-stream"}, timeout=60)
+        check(r.status_code == 201, f"PUT {r.status_code} {r.text[:200]}")
+        made = None
+        try:
+            self.error_shape(self.s.put(self.base + "/api/storage/sd/file", params={"path": rel}, data=b"x",
+                                        headers={"X-ARD": "1"}, timeout=30), 409, "exists")
+            self.error_shape(self.s.put(self.base + "/api/storage/internal/file", params={"path": "/db/x"}, data=b"x",
+                                        headers={"X-ARD": "1"}, timeout=30), 409, "system")
+            r = self.send("POST", "/api/storage/rescan")
+            check(r.status_code == 202, f"rescan {r.status_code} {r.text[:200]}")
+            s = {}
+            for _ in range(240):
+                time.sleep(0.5)
+                s = self.get("/api/storage/rescan").json()
+                if s["state"] != "running":
+                    break
+            check(s["state"] == "done", f"state {s['state']}: {s['message']}")
+            path = "sd:" + rel
+            f = next((x for x in s["report"]["found"] if x["path"] == path), None)
+            check(f and f["image"] and f["crc32"] == f"{zlib.crc32(data) & 0xFFFFFFFF:08x}" and f["volume"] == "TEST_C",
+                  f"found {f}")
+            check(f["suggest"] == {"base": "W40 Rescan", "n": 1, "of": 2, "year": 1990, "publisher": "Tester"}, f"suggest {f['suggest']}")
+            r = self.send("POST", "/api/disks/import", {"paths": [path, "sd:/amiga/images/no-such.adf"]})
+            j = r.json()
+            check(r.status_code == 200 and len(j["added"]) == 1 and len(j["failed"]) == 1, f"import {j}")
+            made = j["added"][0]["id"]
+            d = self.get(f"/api/disks/{made}").json()
+            check(d["path"] == path and d["title"] == "W40 Rescan" and d["year"] == 1990 and d["publisher"] == "Tester", f"record {d}")
+            again = self.send("POST", "/api/disks/import", {"paths": [path]}).json()
+            check(not again["added"] and again["failed"], f"second import {again}")
+            return f"found in {s['report']['finished'] or 'the scan'} with CRC and volume; imported as {made}; {len(s['report']['missing'])} missing"
+        finally:
+            if made:
+                self.purge(made)  # deletes the file too
+            else:
+                self.send("DELETE", f"/api/storage/sd/files?path={requests.utils.quote(rel)}")
+
+    def W41(self):
+        """download of the disk in the drive: gw write T5 onto a blank disk, then download at once: the writes are in it"""
+        if not self.gw:
+            raise Fail("needs --gw \"<command that runs gw>\" (the Greaseweazle tools) and the emulator closed")
+        r = self.send("POST", "/api/disks/blank", {"name": "W41 target", "volume": "W41", "location": "internal"})
+        check(r.status_code == 201, f"blank {r.status_code}")
+        j = r.json()
+        try:
+            check(self.send("POST", f"/api/disks/{j['id']}/insert").status_code == 200, "insert")
+            time.sleep(2)
+            src = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "testdisks", "test_c.adf")
+            p = subprocess.run(f'{self.gw} write --format amiga.amigados "{src}"', shell=True, capture_output=True, text=True, timeout=300)
+            check(p.returncode == 0, f"gw write failed: {p.stdout[-300:]} {p.stderr[-300:]}")
+            unsaved = self.get("/api/state").json().get("drive", {}).get("unsavedSectors")
+            t0 = time.time()
+            g = self.s.get(self.base + f"/api/disks/{j['id']}/image", timeout=60)
+            dt = time.time() - t0
+            check(g.headers.get("X-ARD-Source") == "drive", "not read from the drive's RAM copy")
+            check(g.content == self.adf("test_c.adf"), "the download doesn't hold the written disk")
+            return f"downloaded {len(g.content)} bytes in {dt:.1f} s from the drive's copy, {unsaved} sectors not yet saved to the file"
+        finally:
+            self.send("POST", "/api/drive/eject")
+            time.sleep(1)
+            self.send("POST", "/api/drive/sync")
+            self.purge(j["id"])
+
+
+ALL = [f"W{i}" for i in range(1, 42)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 
@@ -996,6 +1200,7 @@ def main():
     ap.add_argument("--only", help="comma-separated checks, e.g. W3,W4")
     ap.add_argument("--uart", default="COM15", help="the UART console port, for W8")
     ap.add_argument("--loop", type=float, help="repeat W1-W7 for this many seconds")
+    ap.add_argument("--gw", help='the command that runs the Greaseweazle tools, for W41 (e.g. "python gw.py")')
     a = ap.parse_args()
     host = a.host
     if host.endswith(".local"):  # resolve once: Windows mDNS lookups are slow
@@ -1003,7 +1208,7 @@ def main():
             host = socket.gethostbyname(host)
         except OSError:
             pass
-    t = T(host, a.uart)
+    t = T(host, a.uart, a.gw)
     names = a.only.upper().split(",") if a.only else (LOOP if a.loop else ALL)
     failures = 0
     if a.loop:

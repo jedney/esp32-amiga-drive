@@ -415,6 +415,7 @@ const char *statusText(int s) {
     case 421: return "421 Misdirected Request";
     case 500: return "500 Internal Server Error";
     case 503: return "503 Service Unavailable";
+    case 507: return "507 Insufficient Storage";
     default: return s < 400 ? "200 OK" : "500 Internal Server Error";
   }
 }

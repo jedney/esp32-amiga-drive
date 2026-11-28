@@ -16,6 +16,19 @@ async function walk(entry, prefix, out) {
   }
 }
 
+/** The files of a drop (DataTransfer), whole folders walked: [{file, path}]. */
+export async function filesFromDrop(dt) {
+  const items = [...(dt?.items || [])];
+  const out = [];
+  if (items.length && items[0].webkitGetAsEntry) {
+    const entries = items.map(i => i.webkitGetAsEntry()).filter(Boolean);
+    for (const en of entries) await walk(en, '', out);
+  } else {
+    for (const f of dt?.files || []) out.push({ file: f, path: f.name });
+  }
+  return out;
+}
+
 class ArdDropzone extends HTMLElement {
   connectedCallback() {
     if (this._ready) return;
@@ -41,15 +54,7 @@ class ArdDropzone extends HTMLElement {
       e.preventDefault();
       depth = 0;
       this.removeAttribute('over');
-      const items = [...(e.dataTransfer.items || [])];
-      const out = [];
-      if (items.length && items[0].webkitGetAsEntry) {
-        const entries = items.map(i => i.webkitGetAsEntry()).filter(Boolean);
-        for (const en of entries) await walk(en, '', out);
-      } else {
-        for (const f of e.dataTransfer.files) out.push({ file: f, path: f.name });
-      }
-      this._emit(out);
+      this._emit(await filesFromDrop(e.dataTransfer));
     });
   }
 

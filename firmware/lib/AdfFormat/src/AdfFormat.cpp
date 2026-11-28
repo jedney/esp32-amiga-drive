@@ -123,4 +123,138 @@ std::string crcHex(uint32_t crc) {
   return hex(b, 4);
 }
 
+// ------------------------------------------------------------------ blank formatted disks
+namespace {
+
+constexpr uint32_t BLOCK = 512;
+constexpr int32_t T_HEADER = 2, ST_ROOT = 1;
+constexpr int HT_SIZE = 72;
+
+void put32(uint8_t *b, int longIndex, uint32_t v) {
+  uint8_t *p = b + longIndex * 4;
+  p[0] = (uint8_t)(v >> 24);
+  p[1] = (uint8_t)(v >> 16);
+  p[2] = (uint8_t)(v >> 8);
+  p[3] = (uint8_t)v;
+}
+
+uint32_t get32(const uint8_t *b, int longIndex) {
+  const uint8_t *p = b + longIndex * 4;
+  return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+// Header and bitmap blocks: the longs of the block sum to zero.
+void checksum(uint8_t *b, int at) {
+  put32(b, at, 0);
+  uint32_t s = 0;
+  for (int i = 0; i < 128; i++) s += get32(b, i);
+  put32(b, at, (uint32_t)0 - s);
+}
+
+void putDate(uint8_t *b, int at, const AmigaDate &d) {
+  put32(b, at, d.days);
+  put32(b, at + 1, d.mins);
+  put32(b, at + 2, d.ticks);
+}
+
+}  // namespace
+
+AmigaDate amigaDate(int64_t t) {
+  AmigaDate d;
+  const int64_t EPOCH_1978 = 252460800;  // 1978-01-01T00:00:00Z
+  if (t < EPOCH_1978) return d;
+  const int64_t s = t - EPOCH_1978;
+  d.days = (uint32_t)(s / 86400);
+  const uint32_t r = (uint32_t)(s % 86400);
+  d.mins = r / 60;
+  d.ticks = (r % 60) * 50;
+  return d;
+}
+
+std::string checkVolumeName(const std::string &utf8, std::string *latin1) {
+  std::string o;
+  for (size_t i = 0; i < utf8.size();) {
+    const unsigned char c = (unsigned char)utf8[i];
+    uint32_t cp;
+    if (c < 0x80) {
+      cp = c;
+      i++;
+    } else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size() && ((unsigned char)utf8[i + 1] & 0xC0) == 0x80) {
+      cp = (uint32_t)(c & 0x1F) << 6 | ((unsigned char)utf8[i + 1] & 0x3F);
+      i += 2;
+    } else {
+      return "The disk's name can only use Western European letters (Latin-1).";
+    }
+    if (cp > 0xFF) return "The disk's name can only use Western European letters (Latin-1).";
+    if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0)) return "The disk's name can't contain control characters.";
+    if (cp == ':' || cp == '/') return "The disk's name can't contain ':' or '/'.";
+    o += (char)cp;
+  }
+  if (o.empty()) return "The disk needs a name.";
+  if (o.size() > 30) return "The disk's name can be at most 30 characters.";
+  if (latin1) *latin1 = o;
+  return "";
+}
+
+std::string formatAdf(uint8_t *buf, bool hd, uint8_t dosType, const std::string &volume, int64_t unixNow) {
+  if (dosType > 3) return "The file system must be OFS, FFS, OFS-INTL or FFS-INTL.";
+  std::string name;
+  const std::string why = checkVolumeName(volume, &name);
+  if (!why.empty()) return why;
+  const uint32_t blocks = (hd ? HD_BYTES : DD_BYTES) / BLOCK;
+  const uint32_t root = blocks / 2, bitmap = root + 1;
+  memset(buf, 0, (size_t)blocks * BLOCK);
+
+  // Boot block: "DOS" + type, the root block's number; the checksum stays 0 (not bootable).
+  buf[0] = 'D';
+  buf[1] = 'O';
+  buf[2] = 'S';
+  buf[3] = dosType;
+  put32(buf, 2, root);
+
+  const AmigaDate now = amigaDate(unixNow);
+  uint8_t *r = buf + (size_t)root * BLOCK;
+  put32(r, 0, (uint32_t)T_HEADER);
+  put32(r, 3, HT_SIZE);
+  put32(r, 78, 0xFFFFFFFFu);  // bm_flag: the bitmap is valid
+  put32(r, 79, bitmap);       // bm_pages[0]
+  putDate(r, 105, now);       // root alteration
+  r[432] = (uint8_t)name.size();
+  memcpy(r + 433, name.data(), name.size());
+  putDate(r, 118, now);       // disk alteration
+  putDate(r, 121, now);       // creation
+  put32(r, 127, (uint32_t)ST_ROOT);
+  checksum(r, 5);
+
+  // Bitmap: one bit per block from block 2, 1 = free; the root and the bitmap are used.
+  uint8_t *bm = buf + (size_t)bitmap * BLOCK;
+  for (uint32_t b = 2; b < blocks; b++) {
+    if (b == root || b == bitmap) continue;
+    const uint32_t bit = b - 2;
+    const int at = 1 + (int)(bit / 32);
+    put32(bm, at, get32(bm, at) | 1u << (bit % 32));
+  }
+  checksum(bm, 0);
+  return "";
+}
+
+bool parseDosType(const std::string &name, uint8_t *type) {
+  static const char *const N[] = {"OFS", "FFS", "OFS-INTL", "FFS-INTL"};
+  for (uint8_t i = 0; i < 4; i++) {
+    const char *n = N[i];
+    if (strlen(n) != name.size()) continue;
+    bool same = true;
+    for (size_t k = 0; k < name.size(); k++) {
+      char c = name[k];
+      if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+      same &= c == n[k];
+    }
+    if (same) {
+      *type = i;
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace adffmt

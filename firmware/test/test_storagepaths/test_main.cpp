@@ -125,8 +125,34 @@ void test_presence() {
   TEST_ASSERT_TRUE(p.poll(false));
 }
 
+void test_safe_image_name() {
+  using storepath::safeImageName;
+  TEST_ASSERT_EQUAL_STRING("Lemmings (Disk 1 of 2).adf", safeImageName("Lemmings (Disk 1 of 2).adf").c_str());
+  TEST_ASSERT_EQUAL_STRING("Lemmings.adf", safeImageName("Lemmings.ADF").c_str());
+  TEST_ASSERT_EQUAL_STRING("Lemmings.adf", safeImageName("Lemmings.adz").c_str());
+  TEST_ASSERT_EQUAL_STRING("Lemmings.adf", safeImageName("Lemmings.adf.gz").c_str());
+  TEST_ASSERT_EQUAL_STRING("Lemmings.dms.adf", safeImageName("Lemmings.dms").c_str());
+  TEST_ASSERT_EQUAL_STRING("abcdefghi.adf", safeImageName("a/b\\c:d*e?f\"g<h>|i").c_str());
+  TEST_ASSERT_EQUAL_STRING("a b.adf", safeImageName("  a \t  b  ").c_str());
+  TEST_ASSERT_EQUAL_STRING("a b.adf", safeImageName("a,\x01 b").c_str());
+  TEST_ASSERT_EQUAL_STRING("hidden.adf", safeImageName("..hidden...adf").c_str());
+  TEST_ASSERT_EQUAL_STRING("Svar På Tal.adf", safeImageName("Svar P\xC3\xA5 Tal.adf").c_str());
+  TEST_ASSERT_EQUAL_STRING("ab.adf", safeImageName("a\xFF\xC3" "b").c_str());  // invalid UTF-8 dropped
+  TEST_ASSERT_EQUAL_STRING("", safeImageName("").c_str());
+  TEST_ASSERT_EQUAL_STRING("", safeImageName("///.adf").c_str());
+  // At most 120 bytes with the extension, never cutting a character in two.
+  std::string longName;
+  for (int i = 0; i < 60; i++) longName += "\xC3\xA5";  // 120 bytes of 'å'
+  const std::string s = safeImageName(longName);
+  TEST_ASSERT_TRUE(s.size() <= 120);
+  TEST_ASSERT_EQUAL_STRING(".adf", s.substr(s.size() - 4).c_str());
+  TEST_ASSERT_EQUAL_INT(0, (int)((s.size() - 4) % 2));
+  TEST_ASSERT_EQUAL_INT(120, (int)safeImageName(std::string(200, 'x')).size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_safe_image_name);
   RUN_TEST(test_volumes);
   RUN_TEST(test_vfs_paths);
   RUN_TEST(test_user_paths);

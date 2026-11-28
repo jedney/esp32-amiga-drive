@@ -130,14 +130,77 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    @staticmethod
+    def load(name):
+        with open(os.path.join(FIXTURES, name + ".json"), encoding="utf-8") as fh:
+            return json.load(fh)
+
+    def mock_disk(self, disk_id):
+        """A disk as GET /api/disks/{id} gives it, from disks.json and collections.json."""
+        d = next((x for x in self.load("disks")["disks"] if x["id"] == disk_id), None)
+        if d is None:
+            return None
+        colls = self.load("collections")["collections"]
+        d = dict(d, notes="", label="", collections=[{"id": c["id"], "name": c["name"]} for c in colls if disk_id in c["disks"]])
+        if d.get("catalogue"):
+            e = self.load("catalogue_entry_130819") if d["catalogue"]["id"] == "130819" else \
+                {"name": "Deluxe Paint V v5.2", "type": "Application", "year": 1995, "publisher": "Electronic Arts"}
+            d["catalogue"] = dict(d["catalogue"], name=e["name"], type=e["type"], year=e["year"], publisher=e["publisher"])
+        else:
+            d["candidates"] = []
+        return d
+
+    def mock_collection(self, coll_id):
+        c = next((x for x in self.load("collections")["collections"] if x["id"] == coll_id), None)
+        if c is None:
+            return None
+        disks = {x["id"]: x for x in self.load("disks")["disks"]}
+        c = dict(c, diskList=[{k: disks[i][k] for k in ("id", "name", "path", "volume", "readOnly", "missing")} | {"trashed": False}
+                              for i in c["disks"] if i in disks])
+        if c.get("catalogueId"):
+            c["catalogue"] = {"id": c["catalogueId"], "name": "Deluxe Paint V v5.2", "type": "Application", "year": 1995, "publisher": "Electronic Arts"}
+        return c
+
+    def dynamic_get(self, path):
+        """GETs with an id in the path, answered from the list fixtures."""
+        parts = path.strip("/").split("/")[1:]
+        if len(parts) == 2 and parts[0] == "disks":
+            return self.mock_disk(urllib.parse.unquote(parts[1]))
+        if len(parts) == 3 and parts[0] == "disks" and parts[2] == "dir":
+            return dict(self.load("drive_dir"), id=parts[1], fromDrive=False)
+        if len(parts) == 2 and parts[0] == "collections":
+            return self.mock_collection(urllib.parse.unquote(parts[1]))
+        if len(parts) == 3 and parts[:2] == ["catalogue", "entry"]:
+            return self.load("catalogue_entry_130819")
+        return None
+
+    def mock_new_disk(self, name, **extra):
+        stem = os.path.splitext(name)[0] or "Disk"
+        return {"id": "d99", "name": stem[:64], "title": stem, "path": f"/images/{stem}.adf", "location": "internal",
+                "bytes": 901120, "hd": False, "crc32": "12345678", "sha1": "0" * 40, "volume": stem[:30], "dos": "OFS",
+                "readOnly": False, "system": False, "publisher": "", "year": None, "catalogue": None, "catalogueNone": False,
+                "added": "", "updated": "", "missing": False, "inserted": False, "inSets": 0, "keywords": [], "notes": "",
+                "label": "", "collections": [], "candidates": [], **extra}
+
     def fixture(self, path):
         name = path[len("/api/"):].strip("/").replace("/", "_") or "index"
         if self.command in ("GET", "HEAD"):
             f = os.path.join(FIXTURES, name + ".json")
             if not os.path.isfile(f):
+                dyn = self.dynamic_get(path)
+                if dyn is not None:
+                    return self.reply(200, dyn)
                 return self.error(404, "not_found", f"No fixture {os.path.relpath(f, HERE)} for {path}.")
             with open(f, "rb") as fh:
                 return self.reply(200, fh.read())
+        if path == "/api/disks/upload":  # a raw disk image, not JSON
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            data = self.body()
+            if len(data) not in (901120, 1802240):
+                return self.error(400, "not_adf", "This isn't an Amiga disk image: ADF files are 880 KB or 1.76 MB.")
+            fname = q.get("name", ["Disk.adf"])[0]
+            return self.reply(201, self.mock_new_disk(fname, bytes=len(data), hd=len(data) == 1802240,
+                                                      suggest={"base": os.path.splitext(fname)[0], "n": 0, "of": 0, "year": None, "publisher": ""}))
         data = self.body()
         try:
             req = json.loads(data) if data else {}
@@ -149,6 +212,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, {"ok": True, "text": f"(mock) {req.get('line', '')}\n", "truncated": False})
         if path == "/api/time":
             return self.reply(200, {"set": False, "timeValid": True})
+        if path == "/api/disks/blank":
+            return self.reply(201, self.mock_new_disk(req.get("name") or "Blank disk", volume=req.get("volume") or req.get("name", ""), dos=req.get("fs", "OFS")))
+        if path == "/api/disks/import":
+            added = [{"path": p, "id": f"d{100 + i}", "name": os.path.splitext(p.rsplit("/", 1)[-1])[0]} for i, p in enumerate(req.get("paths", []))]
+            return self.reply(200, {"ok": True, "added": added, "failed": [], "message": f"Added {len(added)} disks to the library."})
+        if path == "/api/storage/rescan":
+            return self.reply(202, self.load("storage_rescan"))
+        if path == "/api/collections" and self.command == "POST":
+            return self.reply(201, dict(req, id="c99", count=len(req.get("disks", [])), diskList=[], order=99, blocked="", inserted=False, missing=0))
+        parts = path.strip("/").split("/")[1:]
+        if self.command == "PATCH" and len(parts) == 2 and parts[0] == "disks":
+            d = self.mock_disk(parts[1])
+            return self.reply(200, dict(d or self.mock_new_disk("Disk"), **req)) if d is not None else self.error(404, "not_found", "There's no such disk.")
+        if self.command == "PATCH" and len(parts) == 2 and parts[0] == "collections":
+            c = self.mock_collection(parts[1])
+            return self.reply(200, dict(c, **req)) if c else self.error(404, "not_found", "There's no such collection.")
+        if path == "/api/collections/reorder":
+            return self.reply(200, self.load("collections"))
         self.reply(200, {"ok": True, "message": "(mock) done"})
 
 

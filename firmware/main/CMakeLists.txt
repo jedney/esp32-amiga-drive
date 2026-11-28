@@ -52,7 +52,7 @@ idf_component_register(
          "web.cpp" "web_ws.cpp" "webui.cpp" "api_system.cpp" "api_drive.cpp" "api_settings.cpp" "api_console.cpp" "api_net.cpp"
          "library_store.cpp" "api_library.cpp"
          "sdcard.cpp" "storage.cpp" "api_storage.cpp"
-         "catalogue.cpp" "api_catalogue.cpp"
+         "catalogue.cpp" "api_catalogue.cpp" "api_upload.cpp"
     INCLUDE_DIRS "." "../include"
     REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia Settings LogRing IpAllowlist WebUtil AdfFormat Library
              StoragePaths JsonAlloc AmigaDb

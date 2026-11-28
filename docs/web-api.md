@@ -26,7 +26,7 @@ The server is `main/web.*` (guards, routing, workers, static files), `main/web_w
 ```json
 {"error": "invalid", "message": "Nothing was changed: Eject gap must be between 300 and 10000 ms.", "detail": {"drive.gapMs": "Eject gap must be between 300 and 10000 ms."}}
 ```
-`detail` is optional. Codes used so far: `forbidden`, `wrong_host`, `not_found`, `method` (405), `too_large`, `unsupported_type`, `bad_json`, `incomplete`, `invalid`, `no_set` (409), `busy`, `unsaved`, `scan_failed`, `internal`; the library (§8): `conflict` (409: a name or file already used, already in or not in the Trashcan), `in_drive` (409: the disk is in the drive, or in the collection in the drive: eject it first), `system` (409: a firmware disk can't be deleted or unprotected), `blocked` (409: a collection with a disk in the Trashcan can't be inserted), `missing` (404: the disk's file isn't there), `storage` (500: the change couldn't be saved; nothing changed), `locked` (503: the library was saved by newer firmware and can't be changed); storage (§9): `no_card` (409: the SD card isn't in), `in_library` (409: the file is a disk in the library, or in the Trashcan), `not_empty` (409: a folder with files in it), `storage` (409 from a move or file operation that can't be done now, e.g. the card is out or full); the catalogue (§10): `catalogue_missing` (503), `bad_query`, `bad_limit`, `bad_crc`.
+`detail` is optional. Codes used so far: `forbidden`, `wrong_host`, `not_found`, `method` (405), `too_large`, `unsupported_type`, `bad_json`, `incomplete`, `invalid`, `no_set` (409), `busy`, `unsaved`, `scan_failed`, `internal`; the library (§8): `conflict` (409: a name or file already used, already in or not in the Trashcan), `in_drive` (409: the disk is in the drive, or in the collection in the drive: eject it first), `system` (409: a firmware disk can't be deleted or unprotected), `blocked` (409: a collection with a disk in the Trashcan can't be inserted), `missing` (404: the disk's file isn't there), `storage` (500: the change couldn't be saved; nothing changed), `locked` (503: the library was saved by newer firmware and can't be changed); storage (§9): `no_card` (409: the SD card isn't in), `in_library` (409: the file is a disk in the library, or in the Trashcan), `not_empty` (409: a folder with files in it), `storage` (409 from a move or file operation that can't be done now, e.g. the card is out or full); the catalogue (§10): `catalogue_missing` (503), `bad_query`, `bad_limit`, `bad_crc`; adding disks (§8): `not_adf` (400: not 880 KB or 1.76 MB), `duplicate` (409, `detail` `{id, name}`: the library has this disk), `no_target` (409: the chosen storage can't be used now), `no_space` (507: not enough free space), `exists` (409: a file is already there).
 
 **Unknown paths.** `/api/*` → `404 {"error":"not_found"}`; a known path with the wrong method → `405 {"error":"method"}`. Any other GET path serves the web UI's file of that name, or `index.html` (client-side routes).
 
@@ -127,7 +127,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `log` | `lines` (as `/api/log`), `gap: true` if lines were skipped | Every 100 ms while there are new lines (frames under 8 KB). New lines only: fetch history with `GET /api/log`. |
 | `cmdout` | `id`, `ok`, `text`; `busy: true` if no worker was free | Reply to `cmd` |
 | `toast` | `level` (`info`, `error`), `text` | Events for the user: "Joined …"; a disk going in ("Disk 2 of 4 of dpaint is in.", or an error when its file can't be read); "Disk ejected." (only when no other disk follows); "Changes saved." (only when saving took more than 1 s); an error when a save fails. Drive toasts are raised from the drive's event log in the main loop, never in the USB task. |
-| `job` | `id`, `kind`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `pct`, `msg`; moves (`kind` `move`) add `diskId`, `name`, `from`, `to` (`internal`/`sd`), `path` (the new file, when done), `done`, `total` (bytes), `batch`, `k`, `n` (k of n in a batch) | Long jobs: moving disk images (§9); later uploads, OTA. Sent on every state change and at most every 250 ms while running. |
+| `job` | `id`, `kind`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `pct`, `msg`; moves (`kind` `move`) add `diskId`, `name`, `from`, `to` (`internal`/`sd`), `path` (the new file, when done), `done`, `total` (bytes), `batch`, `k`, `n` (k of n in a batch) | Long jobs: moving disk images (§9); `kind` `upload` (`name`; `running` while an uploaded or blank disk is written, then `done` or `failed`) and `rescan` (`done`, `total` files, `name` the file being read; `GET /api/storage/rescan` has the report) (§8); later OTA. Sent on every state change and at most every 250 ms while running. |
 | `pong` | | Reply to `ping` |
 
 **Client → server**
@@ -241,7 +241,7 @@ The user's disks and collections (DESIGN §3), in `main/api_library.cpp`. Reads 
 **Validation** (`400 invalid` with a plain message unless noted): names 1–64 characters, no commas or control characters; collection names unique, case-insensitively (`409 conflict`: "There's already a collection called 'X'."); 1–10 disks, each known, none newly added from the Trashcan; one disk per file (`409 conflict`); titles ≤ 128 characters, notes ≤ 2000, ≤ 20 keywords of ≤ 32 characters, year 1970–2100 or null. Unknown fields in a PATCH are refused.
 
 ### `GET /api/disks` (async)
-All disks not in the Trashcan, ranked by `q`, streamed in pieces. → `{"rev": 12, "count": 10, "disks": [...]}`. Query:
+All disks not in the Trashcan, ranked by `q`, streamed in pieces. → `{"rev": 12, "count": 10, "disks": [...]}`. Each `catalogue` link also has the title's `name` while the catalogue is installed (`{"id", "disk", "of", "name"}`), so a list can show and search it. Query:
 - `q`: every word must appear in the name, title, file name, volume, keywords, notes, publisher or the name of a collection that uses it (case-insensitive). Ranked: the whole name, then names starting with `q`, then the rest; by name within each.
 - `crc32` (+ `bytes`): duplicate lookup (the background checks must have run).
 - `location` (`internal`, `sd`, `program`), `hd`, `readOnly`, `missing` (`1`/`0`), `unassigned=1` (no collection uses it).
@@ -260,6 +260,39 @@ The disk's AmigaDOS volume and root directory, read from its file (or, for the d
 
 ### `POST /api/disks/{id}/insert`
 **Quick insert:** the disk goes in on its own, as a transient collection `(quick) <name>` (`drive.setId` `"quick"`), not saved and dropped by the next insert or eject. → `{"ok": true, "message": "Changing disks."}`.
+
+### `POST /api/disks/upload?name=<file name>&location=auto|internal|sd` (async, raw body)
+Adds a disk image: the body is the ADF itself (`Content-Type: application/octet-stream`, `Content-Length` required). Optional query: `collection=<id>` and `disk=<n>` (also put it into that collection, at place n, 1-based; at the end without), `catalogueId=<id>&catalogueDisk=<n>&catalogueOf=<N>` (the user's choice of catalogue title; checked as a PATCH's), `title=` (the disk's title), `allowDuplicate=1`.
+- Before reading the body: the size must be 901,120 or 1,802,240 bytes (`400 not_adf`, "This isn't an Amiga disk image: ADF files are 880 KB or 1.76 MB."); a usable name (`400 invalid`); where it goes (`location`, default `auto` = `storage.images`; `409 no_target` when that is the SD card and it's out); free space (`507 no_space`); one upload at a time (`503 busy`). A refused body up to 2 MB is read and dropped so the answer arrives; a bigger one closes the connection.
+- The body is received into PSRAM with its CRC32 and SHA-1. A live disk with the same SHA-1: `409 duplicate` with `detail: {id, name}` ("This disk is already in your library, as X."), unless `allowDuplicate=1`.
+- The file: the given name made safe (no `/ \ : * ? " < > |`, commas or control characters; spaces collapsed; `.adf` forced; at most 120 bytes; `name (2).adf` when taken) in `/images/` or `sd:<sd.root>/images/`, written as `.part`, `fsync`ed and renamed.
+- The record: name = the file's stem; title = `title`, else the catalogue title, else the name's title (TOSEC and "Disk n of N" names, DESIGN §3); year and publisher from the name or the catalogue; the checks (size, CRC32, SHA-1, volume, DOS type) filled in; `catalogue` = the choice, else the one title holding this CRC32.
+→ `201` with the disk (as `GET /api/disks/{id}`) plus `suggest: {base, n, of, year, publisher}` (what the name says), `writeMs` (the time the file took to write) and, if the collection couldn't take it, `collectionError`. A `job` message (`kind` `upload`) covers the write.
+
+### `POST /api/disks/blank` `{"name": "Saves", "volume": "Saves", "fs": "OFS", "hd": false, "location": "auto"}` (async)
+Makes an empty, formatted AmigaDOS disk and adds it as an upload is. `name` (required) is the disk's name and file name; `volume` the AmigaDOS name (1–30 Latin-1 characters, no `:` or `/`; default: the name, cut to fit); `fs` `OFS` (default), `FFS`, `OFS-INTL`, `FFS-INTL`; `hd` (default false); `location`; optional `collection`, `disk`. Not bootable. → `201` with the disk. `400 invalid` for a bad volume name or file system.
+
+### `GET /api/disks/{id}/image` (async)
+Downloads the disk image (`Content-Disposition: attachment; filename="<name>.adf"`, plus `filename*` in UTF-8). The disk in the drive is read from its RAM copy, so it includes the Amiga's latest writes (header `X-ARD-Source: drive`); a disk change during the download ends it early. `404 missing`, `409 no_card`.
+
+### `POST /api/disks/import` `{"paths": ["sd:/amiga/images/Lemmings (Disk 1 of 2).adf"]}` (async)
+Adds image files already on storage (found by a rescan) as disks without a collection, named after their files (title, year and publisher from the name); the files stay where they are. At most 500. → `{"ok": true, "added": [{"path", "id", "name"}], "failed": [{"path", "message"}], "message": "Added 2 disks to the library."}`.
+
+### `POST /api/storage/rescan` (async), `GET /api/storage/rescan`, `POST /api/storage/rescan/cancel`
+Starts a rescan in the background (a second POST while one runs just answers): every `.adf` file in `/images` and `sd:<sd.root>/images` (4 folders deep) that no disk uses is read; the disks whose files have gone are found. Progress comes as `job` messages (`kind` `rescan`). → `202`/`200`:
+```json
+{"id": 3, "state": "done", "done": 37, "total": 37, "current": "", "message": "Found 37 new disk images; 3 disks are missing.", "started": "…",
+ "report": {"finished": "…", "sd": true, "cancelled": false,
+   "found": [{"path": "sd:/amiga/images/Lemmings (Disk 1 of 2).adf", "location": "sd", "bytes": 901120, "image": true, "readable": true,
+              "crc32": "1a2b3c4d", "volume": "Lemmings", "dos": "OFS", "sameAs": null,
+              "suggest": {"base": "Lemmings", "n": 1, "of": 2, "year": null, "publisher": ""},
+              "catalogue": [{"id": "…", "name": "Lemmings", "disk": 1, "of": 2}]}],
+   "missing": [{"id": "d9", "name": "old game", "path": "sd:/amiga/images/old game.adf", "location": "sd"}]}}
+```
+`state`: `none`, `running`, `done`, `cancelled`. `image`: the size of an ADF; `sameAs`: a disk with the same CRC32 and size (`{id, name}`); `catalogue`: every title holding that CRC32. `report` is the last finished scan (`null` before the first). Cancel stops after the file being read.
+
+### `PUT /api/storage/{vol}/file?path=/amiga/images/x.adf` (async, raw body)
+Writes a file of at most 2 MB onto a volume (folders made as needed), e.g. an image to find with a rescan. Never over an existing file (`409 exists`) or into the library's folder `/db` (`409 system`). → `201 {"ok": true, "path": "sd:/amiga/images/x.adf", "bytes": 901120, "message": "x.adf is saved."}`.
 
 ### `GET /api/collections`
 → `{"rev": 12, "current": "c1", "collections": [...]}` (not in the Trashcan, in order). `?q=`: every word in the name, title, notes or a disk's name or volume. `current`: the collection id in the drive (`"quick"`, or `""`).

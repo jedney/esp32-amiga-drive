@@ -11,6 +11,9 @@
 #include <string>
 #include <vector>
 
+#include <ArduinoJson.h>
+
+#include "DiskName.h"
 #include "DiskSet.h"
 #include "Library.h"
 #include "builtin_media.h"
@@ -647,6 +650,33 @@ void test_replay_3000_disks_quickly() {
   TEST_ASSERT_EQUAL_UINT32(750, r.toSets().sets.size());
 }
 
+// The file-name parser against the shared vectors (web/core/diskname.js passes the same ones:
+// tools/check_web_logic.mjs).
+void test_parse_disk_names() {
+  FILE *f = fopen("test/test_library/disk_names.json", "rb");
+  TEST_ASSERT_NOT_NULL_MESSAGE(f, "test/test_library/disk_names.json missing");
+  std::string text;
+  char buf[4096];
+  for (size_t n; (n = fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+  fclose(f);
+  JsonDocument doc;
+  TEST_ASSERT_FALSE(deserializeJson(doc, text));
+  int count = 0;
+  for (JsonObject v : doc.as<JsonArray>()) {
+    const char *name = v["name"];
+    const NameParts p = parseDiskName(name);
+    const std::string why = std::string("name '") + name + "' -> base '" + p.base + "' n " + std::to_string(p.n) + " of " +
+                            std::to_string(p.of) + " year " + std::to_string(p.year) + " publisher '" + p.publisher + "'";
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(v["base"].as<const char *>(), p.base.c_str(), why.c_str());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(v["n"].as<int>(), p.n, why.c_str());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(v["of"].as<int>(), p.of, why.c_str());
+    TEST_ASSERT_EQUAL_INT_MESSAGE(v["year"].as<int>(), p.year, why.c_str());
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(v["publisher"].as<const char *>(), p.publisher.c_str(), why.c_str());
+    count++;
+  }
+  TEST_ASSERT_TRUE(count >= 30);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
   RUN_TEST(test_create_and_update_disk);
@@ -665,5 +695,6 @@ int main(int, char **) {
   RUN_TEST(test_import_export_round_trip);
   RUN_TEST(test_replay_3000_disks_quickly);
   RUN_TEST(test_catalogue_links);
+  RUN_TEST(test_parse_disk_names);
   return UNITY_END();
 }

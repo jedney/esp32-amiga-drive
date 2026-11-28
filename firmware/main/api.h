@@ -2,6 +2,9 @@
 // (web::on), state providers (state::provide) and UI capabilities in its begin(). Call them
 // before web::begin().
 #pragma once
+#include <ArduinoJson.h>
+
+#include <string>
 
 namespace api {
 
@@ -13,6 +16,11 @@ void beginNet();       // api_net.cpp: net status, Wi-Fi scan, join, forget; pro
 void beginLibrary();   // api_library.cpp: disks, collections, Trashcan, import/export, stats; provider library
 void beginStorage();   // api_storage.cpp: volumes, files, SD card, moves, jobs, orphans; provider storage
 void beginCatalogue(); // api_catalogue.cpp: the software catalogue: status, search, CRC lookup, one title
+void beginUpload();    // api_upload.cpp: uploads, blank disks, downloads, rescan and import of files on storage
+
+// A disk as GET /api/disks/{id} gives it (catalogue link resolved). False if there's no such disk.
+// Takes the library lock, then maps the catalogue: call it with neither held.
+bool diskRecord(const std::string &id, JsonDocument &out);
 
 inline void begin() {
   beginSystem();
@@ -20,6 +28,7 @@ inline void begin() {
   beginLibrary();
   beginStorage();
   beginCatalogue();
+  beginUpload();
   beginSettings();
   beginConsole();
   beginNet();

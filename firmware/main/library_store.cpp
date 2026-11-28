@@ -27,6 +27,7 @@
 #include "AdfDir.h"
 #include "AdfFormat.h"
 #include "AmigaMfm.h"
+#include "DiskName.h"
 #include "StoragePaths.h"
 #include "app.h"
 #include "catalogue.h"
@@ -1171,6 +1172,236 @@ Result moveDisk(const string &id, storepath::Volume to, const std::function<bool
   }
   *newPath = dst;
   return {};
+}
+
+// ------------------------------------------------------------------ new image files
+string roomFor(storepath::Volume v, uint64_t n) {
+  if (v == storepath::Volume::Sd) {
+    if (!sdcard::mounted()) return sdcard::notIn();
+    if (sdcard::info().freeB < n + 64 * 1024) return "There isn't enough free space on the SD card.";
+    return "";
+  }
+  if (v != storepath::Volume::Internal) return "New disks go to the drive's memory or the SD card.";
+  if (!fsOk) return "The drive's own storage isn't working.";
+  if (storage::internalSpace().freeB < n + 64 * 1024)
+    return "There isn't enough space in the drive's memory. Empty the Trashcan, or put an SD card in.";
+  return "";
+}
+
+namespace {
+// A whole file, in 32 KB pieces, fsync'ed (SD: under sdcard::Busy). False if it couldn't be.
+bool writeImageFile(const string &path, const uint8_t *data, size_t n) {
+  std::unique_ptr<sdcard::Busy> busy;
+  if (onSd(path)) {
+    busy.reset(new sdcard::Busy);
+    if (!*busy) return false;
+  }
+  FILE *f = fopen(media::fullPath(path).c_str(), "wb");
+  if (!f) return false;
+  bool ok = true;
+  for (size_t off = 0; ok && off < n;) {
+    const size_t k = std::min<size_t>(32 * 1024, n - off);
+    ok = fwrite(data + off, 1, k, f) == k;
+    off += k;
+    taskYIELD();
+  }
+  ok = fflush(f) == 0 && ok;
+  ok = fsync(fileno(f)) == 0 && ok;
+  ok = fclose(f) == 0 && ok;
+  return ok;
+}
+}  // namespace
+
+Result addImage(const uint8_t *data, size_t n, NewImage &img, string *path, string *collErr) {
+  const string room = roomFor(img.volume, n);
+  if (!room.empty()) return Result::fail(Err::Storage, room);
+  if (!img.collection.empty()) {
+    Lock l;
+    const Collection *c = lib->collection(img.collection);
+    if (!c || !c->trashed.empty()) return Result::fail(Err::NotFound, "There's no collection " + img.collection + ".");
+  }
+  const string dir = storage::imagesDir(img.volume);
+  mkdirs(dir);
+  string dst;
+  {
+    Lock l;
+    dst = storepath::uniquePath(storepath::join(dir, img.fileName),
+                                [&](const string &p) { return lib->diskByPath(p) != nullptr || exists(p) || exists(p + ".part"); });
+  }
+  if (dst.empty()) return Result::fail(Err::Storage, "No free file name was found for the disk.");
+  const string bad = Library::checkPath(dst);
+  if (!bad.empty()) return Result::fail(Err::Invalid, bad);
+  const string part = dst + ".part";
+  const bool sd = onSd(dst);
+  bool ok = writeImageFile(part, data, n);
+  if (ok) ok = renameFile(part, dst);
+  if (!ok) {
+    deleteFile(part);
+    if (sd) sdcard::noteWritten();
+    return Result::fail(Err::Storage, sd ? "Writing to the SD card failed." : "Writing to the drive's memory failed.");
+  }
+  if (sd) sdcard::noteWritten();
+  Lock l;
+  Disk d(img.disk);
+  d.id.clear();
+  d.path.assign(dst);
+  d.bytes = (uint32_t)n;
+  d.hd = n == amfm::HD_IMAGE_BYTES;
+  Result r = lib->putDisk(d);
+  if (!r.ok()) {
+    deleteFile(dst);
+    return r;
+  }
+  if (const Disk *x = lib->disk(r.id)) checkMissing(*x);
+  catLooked_[r.id] = S(d.crc32);  // recognised by the caller already
+  if (!img.collection.empty()) {
+    const Collection *c = lib->collection(img.collection);
+    Collection nc(*c);
+    const size_t at = img.position > 0 && (size_t)img.position <= nc.disks.size() ? (size_t)img.position - 1 : nc.disks.size();
+    nc.disks.insert(nc.disks.begin() + at, library::Str(r.id));
+    const Result cr = lib->putCollection(nc);
+    if (!cr.ok() && collErr) *collErr = cr.message;
+  }
+  changed();
+  CONSOLE.printf("library: new disk %s (%s), %u bytes\n", r.id.c_str(), dst.c_str(), (unsigned)n);
+  *path = dst;
+  return r;
+}
+
+namespace {
+// Image files under `dir` (a storage path), at most `depth` more folders down. SD: the caller
+// holds sdcard::Busy.
+void walkImages(const string &dir, int depth, std::vector<std::pair<string, uint32_t>> *out) {
+  DIR *d = opendir(media::fullPath(dir).c_str());
+  if (!d) return;
+  std::vector<string> subdirs;
+  while (struct dirent *e = readdir(d)) {
+    const string name = e->d_name;
+    if (name == "." || name == "..") continue;
+    const string p = storepath::join(dir, name);
+    struct stat st;
+    if (stat(media::fullPath(p).c_str(), &st) != 0) continue;
+    if (S_ISDIR(st.st_mode)) {
+      if (depth > 0) subdirs.push_back(p);
+      continue;
+    }
+    if (name.size() < 5 || strcasecmp(name.c_str() + name.size() - 4, ".adf") != 0) continue;
+    out->emplace_back(p, (uint32_t)st.st_size);
+  }
+  closedir(d);
+  for (const string &s : subdirs) walkImages(s, depth - 1, out);
+}
+}  // namespace
+
+ScanReport scanStorage(const std::function<bool(size_t, size_t, const string &)> &progress) {
+  ScanReport rep;
+  std::vector<std::pair<string, uint32_t>> files;
+  if (fsOk) walkImages("/images", 4, &files);
+  if (sdcard::mounted()) {
+    sdcard::Busy b;
+    if (b) {
+      walkImages(sdcard::folder("images"), 4, &files);
+      rep.sd = true;
+    }
+  }
+  {
+    Lock l;
+    std::vector<std::pair<string, uint32_t>> fresh;
+    for (auto &f : files)
+      if (!lib->diskByPath(f.first)) fresh.push_back(f);
+    files.swap(fresh);
+  }
+  constexpr uint32_t CHUNK = 32 * 1024;
+  uint8_t *buf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  for (size_t i = 0; i < files.size(); i++) {
+    if (!progress(i, files.size(), files[i].first)) {
+      rep.cancelled = true;
+      break;
+    }
+    FoundFile ff;
+    ff.path = files[i].first;
+    ff.bytes = files[i].second;
+    ff.image = ff.bytes == amfm::DD_IMAGE_BYTES || ff.bytes == amfm::HD_IMAGE_BYTES;
+    if (ff.image && buf) {
+      std::unique_ptr<sdcard::Busy> busy;
+      if (onSd(ff.path)) busy.reset(new sdcard::Busy);
+      FILE *f = (!busy || *busy) ? fopen(media::fullPath(ff.path).c_str(), "rb") : nullptr;
+      uint32_t crc = 0, got = 0;
+      uint8_t boot[4] = {}, root[512] = {};
+      const uint32_t rootAt = ff.bytes / 2;
+      for (size_t n; f && (n = fread(buf, 1, CHUNK, f)) > 0; got += n) {
+        crc = adffmt::crc32(buf, n, crc);
+        if (got == 0) memcpy(boot, buf, 4);
+        if (rootAt >= got && rootAt + 512 <= got + n) memcpy(root, buf + (rootAt - got), 512);
+        taskYIELD();
+      }
+      if (f) fclose(f);
+      ff.readable = f && got == ff.bytes;
+      if (ff.readable) {
+        ff.crc32 = adffmt::crcHex(crc);
+        struct Blocks {
+          const uint8_t *root;
+          uint32_t at;
+        } bl{root, rootAt / 512};
+        adfdir::ReadBlock rb = [](void *ctx, uint32_t n, uint8_t *out) {
+          const Blocks *b = (const Blocks *)ctx;
+          if (n != b->at) return false;
+          memcpy(out, b->root, 512);
+          return true;
+        };
+        string v;
+        if (adfdir::volumeName(rb, &bl, ff.bytes / 512, v)) ff.volume = adfdir::latin1ToUtf8(v);
+        if (memcmp(boot, "DOS", 3) == 0) ff.dos = adfdir::dosTypeName(boot[3]);
+        Lock l;
+        for (const Disk *d : lib->disks())
+          if (S(d->crc32) == ff.crc32 && d->bytes == ff.bytes) {
+            ff.sameAs = S(d->id);
+            ff.sameAsName = S(d->name);
+            break;
+          }
+      }
+    }
+    rep.found.push_back(std::move(ff));
+  }
+  heap_caps_free(buf);
+  Lock l;
+  failed_.clear();
+  checkAllMissing();
+  for (const Disk *d : lib->disks())
+    if (missing_.count(S(d->id))) rep.missing.push_back(S(d->id));
+  rev_++;
+  return rep;
+}
+
+Result importFile(const string &path) {
+  const string bad = Library::checkPath(path);
+  if (!bad.empty()) return Result::fail(Err::Invalid, bad);
+  if (!isFile(path)) return Result::fail(Err::Invalid, "Only files in the drive's memory or on the SD card can be added.");
+  if (sizeOf(path) <= 0) return Result::fail(Err::NotFound, "The file " + path + " isn't there.");
+  string stem(storepath::fileName(path));
+  if (stem.size() > 4 && strcasecmp(stem.c_str() + stem.size() - 4, ".adf") == 0) stem.resize(stem.size() - 4);
+  const library::NameParts np = library::parseDiskName(stem);
+  Lock l;
+  if (const Disk *o = lib->diskByPath(path)) return Result::fail(Err::Conflict, S(o->name) + " already uses " + path + ".");
+  Disk d;
+  const string name = Library::cleanName(stem);
+  d.name.assign(name.empty() ? "Disk" : name);
+  d.title.assign(np.base);
+  d.publisher.assign(np.publisher);
+  d.year = np.year;
+  d.path.assign(path);
+  Result r = lib->putDisk(d);
+  if (!r.ok()) {
+    // The parsed details may not pass validation (a long title): the name and file are enough.
+    d.title.clear();
+    d.publisher.clear();
+    d.year = 0;
+    r = lib->putDisk(d);
+  }
+  if (!r.ok()) return r;
+  if (const Disk *x = lib->disk(r.id)) checkMissing(*x);
+  changed();
+  return r;
 }
 
 uint64_t trashBytes() {

@@ -9,6 +9,22 @@
    "order": 10
   },
   {
+   "id": "library",
+   "title": "Library",
+   "tip": "All your disk images. Add new ones by dragging them here.",
+   "icon": "disk",
+   "module": "pages/library.js",
+   "order": 20
+  },
+  {
+   "id": "collections",
+   "title": "Collections",
+   "tip": "Groups of disks that belong together, like the disks of one game or program.",
+   "icon": "drawer",
+   "module": "pages/collections.js",
+   "order": 30
+  },
+  {
    "id": "storage",
    "title": "Storage",
    "tip": "Space on the drive and the SD card, and where new files go.",

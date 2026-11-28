@@ -1,0 +1,81 @@
+{
+ "id": 1,
+ "state": "done",
+ "done": 3,
+ "total": 3,
+ "current": "",
+ "message": "Found 2 new disk images; 1 disk is missing.",
+ "started": "2026-11-28T08:00:00Z",
+ "report": {
+  "finished": "2026-11-28T08:00:05Z",
+  "sd": true,
+  "cancelled": false,
+  "found": [
+   {
+    "path": "sd:/amiga/images/Lemmings (1991)(Psygnosis)(Disk 1 of 2).adf",
+    "location": "sd",
+    "bytes": 901120,
+    "image": true,
+    "readable": true,
+    "crc32": "0a1b2c3d",
+    "volume": "Lemmings1",
+    "dos": "OFS",
+    "sameAs": null,
+    "suggest": {
+     "base": "Lemmings",
+     "n": 1,
+     "of": 2,
+     "year": 1991,
+     "publisher": "Psygnosis"
+    },
+    "catalogue": []
+   },
+   {
+    "path": "sd:/amiga/images/Lemmings (1991)(Psygnosis)(Disk 2 of 2).adf",
+    "location": "sd",
+    "bytes": 901120,
+    "image": true,
+    "readable": true,
+    "crc32": "0a1b2c3e",
+    "volume": "Lemmings2",
+    "dos": "OFS",
+    "sameAs": null,
+    "suggest": {
+     "base": "Lemmings",
+     "n": 2,
+     "of": 2,
+     "year": 1991,
+     "publisher": "Psygnosis"
+    },
+    "catalogue": []
+   },
+   {
+    "path": "sd:/amiga/images/notes.adf",
+    "location": "sd",
+    "bytes": 1234,
+    "image": false,
+    "readable": true,
+    "crc32": "",
+    "volume": "",
+    "dos": "",
+    "sameAs": null,
+    "suggest": {
+     "base": "notes",
+     "n": 0,
+     "of": 0,
+     "year": null,
+     "publisher": ""
+    },
+    "catalogue": []
+   }
+  ],
+  "missing": [
+   {
+    "id": "d9",
+    "name": "old game",
+    "path": "sd:/amiga/images/old game.adf",
+    "location": "sd"
+   }
+  ]
+ }
+}

@@ -73,6 +73,47 @@ library::Result moveDisk(const std::string &id, storepath::Volume to,
                          const std::function<bool(uint64_t done, uint64_t total)> &progress, std::string *newPath,
                          bool *cancelled);
 
+// New image files: uploads and blank disks. roomFor(): "" if a new file of n bytes fits on the
+// volume (with 64 KB to spare), else a plain-language reason. addImage() writes the image (a whole
+// ADF in RAM) as "<images dir>/<fileName>.part" in 32 KB pieces, fsyncs and renames it (a free
+// name: "x (2).adf" when taken), then adds the record `disk` (its path, bytes, hd and, when
+// empty, added are set here), deleting the file again if that fails. With `collection`, the disk
+// also goes into it at `position` (1-based; 0 = at the end); *collErr says why when it couldn't
+// (the disk is added all the same). r.id: the new disk; *path: its file.
+struct NewImage {
+  storepath::Volume volume = storepath::Volume::Internal;
+  std::string fileName;    // storepath::safeImageName()
+  library::Disk disk;
+  std::string collection;  // a collection id, "" for none
+  int position = 0;
+};
+std::string roomFor(storepath::Volume v, uint64_t n);
+library::Result addImage(const uint8_t *data, size_t n, NewImage &img, std::string *path, std::string *collErr);
+
+// Rescan: image files on the drive's storage the library doesn't have, and disks whose files are
+// gone. Walks /images and (card in) sd:<sd.root>/images, at most 4 folders deep, for .adf files no
+// disk uses; reads each (CRC32, volume name, DOS type) and names a disk with the same CRC32 and
+// size. The missing flags are renewed first. progress(done, total, path) before each file; false
+// stops (the report then has what was read so far, cancelled = true).
+struct FoundFile {
+  std::string path;
+  uint32_t bytes = 0;
+  bool image = false;              // the size of an ADF (880 KB or 1.76 MB)
+  bool readable = true;
+  std::string crc32, volume, dos;  // images only
+  std::string sameAs, sameAsName;  // a disk with the same CRC32 and size, "" for none
+};
+struct ScanReport {
+  std::vector<FoundFile> found;
+  std::vector<std::string> missing;  // disk ids
+  bool sd = false;                   // the SD card was scanned
+  bool cancelled = false;
+};
+ScanReport scanStorage(const std::function<bool(size_t done, size_t total, const std::string &path)> &progress);
+// Adds an image file already on storage (found by a rescan) as a disk without a collection,
+// named after its file (title, year and publisher from the name, lib/Library DiskName.h).
+library::Result importFile(const std::string &path);
+
 // Insert a collection by id (disk 1-based, 0 = disk 1), or one disk on its own (quick insert).
 bool insertCollection(const std::string &id, int disk, std::string *err);
 bool insertDisk(const std::string &id, std::string *err);

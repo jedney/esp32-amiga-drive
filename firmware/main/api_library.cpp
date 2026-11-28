@@ -7,6 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -147,6 +149,24 @@ void collJson(JsonObject o, const Collection &c, const Library &lib, const Now &
 
 // ------------------------------------------------------------------ disks
 
+// Catalogue titles' names by ID, for lists: the catalogue doesn't change while the drive runs, so
+// each ID is looked up once (at most 4096 kept).
+std::mutex catNameMtx;
+std::map<string, string> catNames;
+string catalogueName(const string &id) {
+  if (id.empty()) return "";
+  {
+    std::lock_guard<std::mutex> l(catNameMtx);
+    const auto it = catNames.find(id);
+    if (it != catNames.end()) return it->second;
+  }
+  catalogue::Title t;
+  const string name = catalogue::title(id, &t) ? t.name : "";
+  std::lock_guard<std::mutex> l(catNameMtx);
+  if (catNames.size() < 4096) catNames[id] = name;
+  return name;
+}
+
 int tri(const webutil::Query &q, const char *k) {
   if (!q.has(k)) return -1;
   const string v = q.get(k);
@@ -191,21 +211,31 @@ esp_err_t getDisks(web::Req &q) {
   string head = "{\"rev\":" + std::to_string(rev) + ",\"count\":" + std::to_string(ids.size()) + ",\"disks\":[";
   if (q.chunk(head.data(), head.size()) != ESP_OK) return ESP_FAIL;
   bool first = true;
+  const bool cat = catalogue::present();
   for (size_t i = 0; i < ids.size(); i += 20) {
-    string part;
+    std::vector<JsonDoc> docs;
+    docs.reserve(20);
     libstore::read([&](const Library &lib) {
       for (size_t k = i; k < ids.size() && k < i + 20; k++) {
         const Disk *d = lib.disk(ids[k]);
         if (!d) continue;  // purged meanwhile
-        JsonDoc doc;
-        diskJson(doc.to<JsonObject>(), *d, lib, now, false);
-        if (!first) part += ',';
-        first = false;
-        string one;
-        serializeJson(doc, one);  // serializeJson replaces a string's contents: append it
-        part += one;
+        docs.emplace_back();
+        diskJson(docs.back().to<JsonObject>(), *d, lib, now, false);
       }
     });
+    string part;
+    for (JsonDoc &doc : docs) {
+      // The linked title's name, so a list can show and search it (after the library lock).
+      if (cat && doc["catalogue"].is<JsonObject>()) {
+        const string name = catalogueName(doc["catalogue"]["id"] | "");
+        if (!name.empty()) doc["catalogue"]["name"] = name;
+      }
+      if (!first) part += ',';
+      first = false;
+      string one;
+      serializeJson(doc, one);  // serializeJson replaces a string's contents: append it
+      part += one;
+    }
     webutil::sanitizeUtf8(&part);
     if (q.chunk(part.data(), part.size()) != ESP_OK) return ESP_FAIL;
   }
@@ -774,6 +804,19 @@ void libraryState(JsonObject o) {
 
 }  // namespace
 
+bool diskRecord(const std::string &id, JsonDocument &out) {
+  const Now now = driveNow();
+  bool found = false;
+  libstore::read([&](const Library &lib) {
+    if (const Disk *x = lib.disk(id)) {
+      diskJson(out.to<JsonObject>(), *x, lib, now, true);
+      found = true;
+    }
+  });
+  if (found) resolveDisk(out);
+  return found;
+}
+
 void beginLibrary() {
   web::on(HTTP_GET, "/api/disks", getDisks, web::ASYNC);
   web::on(HTTP_GET, "/api/disks/*", getDisk);
@@ -795,6 +838,10 @@ void beginLibrary() {
   web::on(HTTP_POST, "/api/library/import", postImport, web::ASYNC);
   web::on(HTTP_GET, "/api/library/stats", getStats);
   state::provide("library", libraryState);
+  webui::addPage({"library", "Library", "All your disk images. Add new ones by dragging them here.", "disk",
+                  "pages/library.js", 20, nullptr});
+  webui::addPage({"collections", "Collections", "Groups of disks that belong together, like the disks of one game or program.",
+                  "drawer", "pages/collections.js", 30, nullptr});
   webui::addPage({"trash", "Trashcan", "Disks and collections you deleted. Put them back, or empty it to free space.",
                   "trashcan", "pages/trash.js", 85, nullptr});
 }

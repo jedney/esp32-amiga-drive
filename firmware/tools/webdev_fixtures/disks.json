@@ -5,9 +5,9 @@
   {
    "id": "d1",
    "name": "dp5.2_1",
-   "title": "",
-   "path": "/images/dp5.2_1.adf",
-   "location": "internal",
+   "title": "Deluxe Paint V v5.2",
+   "path": "sd:/amiga/images/dp5.2_1.adf",
+   "location": "sd",
    "bytes": 901120,
    "hd": false,
    "crc32": "964e40fb",
@@ -16,21 +16,27 @@
    "dos": "OFS",
    "readOnly": false,
    "system": false,
-   "publisher": "",
-   "year": null,
+   "publisher": "Electronic Arts",
+   "year": 1995,
    "added": "",
    "updated": "",
    "missing": false,
    "inserted": false,
    "inSets": 1,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": {
+    "id": "deluxe-paint-v-v5-2",
+    "disk": 1,
+    "of": 4
+   }
   },
   {
    "id": "d2",
    "name": "dp5.2_2",
-   "title": "",
-   "path": "/images/dp5.2_2.adf",
-   "location": "internal",
+   "title": "Deluxe Paint V v5.2",
+   "path": "sd:/amiga/images/dp5.2_2.adf",
+   "location": "sd",
    "bytes": 901120,
    "hd": false,
    "crc32": "c826cbe4",
@@ -39,21 +45,27 @@
    "dos": "OFS",
    "readOnly": false,
    "system": false,
-   "publisher": "",
-   "year": null,
+   "publisher": "Electronic Arts",
+   "year": 1995,
    "added": "",
    "updated": "",
    "missing": false,
    "inserted": false,
    "inSets": 1,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": {
+    "id": "deluxe-paint-v-v5-2",
+    "disk": 2,
+    "of": 4
+   }
   },
   {
    "id": "d3",
    "name": "dp5.2_3",
-   "title": "",
-   "path": "/images/dp5.2_3.adf",
-   "location": "internal",
+   "title": "Deluxe Paint V v5.2",
+   "path": "sd:/amiga/images/dp5.2_3.adf",
+   "location": "sd",
    "bytes": 901120,
    "hd": false,
    "crc32": "74bced4d",
@@ -62,21 +74,27 @@
    "dos": "OFS",
    "readOnly": false,
    "system": false,
-   "publisher": "",
-   "year": null,
+   "publisher": "Electronic Arts",
+   "year": 1995,
    "added": "",
    "updated": "",
    "missing": false,
    "inserted": false,
    "inSets": 1,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": {
+    "id": "deluxe-paint-v-v5-2",
+    "disk": 3,
+    "of": 4
+   }
   },
   {
    "id": "d4",
    "name": "dp5.2_4",
-   "title": "",
-   "path": "/images/dp5.2_4.adf",
-   "location": "internal",
+   "title": "Deluxe Paint V v5.2",
+   "path": "sd:/amiga/images/dp5.2_4.adf",
+   "location": "sd",
    "bytes": 901120,
    "hd": false,
    "crc32": "3cb7b52f",
@@ -85,14 +103,20 @@
    "dos": "OFS",
    "readOnly": false,
    "system": false,
-   "publisher": "",
-   "year": null,
+   "publisher": "Electronic Arts",
+   "year": 1995,
    "added": "",
    "updated": "",
    "missing": false,
    "inserted": false,
    "inSets": 1,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": {
+    "id": "deluxe-paint-v-v5-2",
+    "disk": 4,
+    "of": 4
+   }
   },
   {
    "id": "d5",
@@ -115,7 +139,9 @@
    "missing": false,
    "inserted": false,
    "inSets": 2,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": null
   },
   {
    "id": "d9",
@@ -138,7 +164,9 @@
    "missing": false,
    "inserted": false,
    "inSets": 1,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": null
   },
   {
    "id": "d6",
@@ -161,7 +189,9 @@
    "missing": false,
    "inserted": false,
    "inSets": 2,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": null
   },
   {
    "id": "d10",
@@ -184,7 +214,9 @@
    "missing": false,
    "inserted": false,
    "inSets": 1,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": null
   },
   {
    "id": "d7",
@@ -207,7 +239,9 @@
    "missing": false,
    "inserted": false,
    "inSets": 2,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": null
   },
   {
    "id": "d8",
@@ -230,7 +264,9 @@
    "missing": false,
    "inserted": false,
    "inSets": 2,
-   "keywords": []
+   "keywords": [],
+   "catalogueNone": false,
+   "catalogue": null
   }
  ]
 }
