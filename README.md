@@ -30,13 +30,20 @@ A 3D-printed, A1011-style external floppy drive for Amiga emulators. The product
   dpaint,/images/dp5.2_1.adf,/images/dp5.2_2.adf,/images/dp5.2_3.adf,/images/dp5.2_4.adf
   gamea,builtin:test_a.adf
   ```
-  Paths: `/images/<file>` (a file in the drive's flash, from `data/images/`; prefix `!` = write-protected), `builtin:<name>` (the test disks TEST_A–D, compiled into the firmware), `embedded:<name>` (an ADF from `diskimages/`, linked into the firmware). Firmware disks are always write-protected.
+  Paths: `/images/<file>` (a file in the drive's flash, from `data/images/`; prefix `!` = write-protected), `sd:/<path>` (a file on the SD card), `builtin:<name>` (the test disks TEST_A–D, compiled into the firmware), `embedded:<name>` (an ADF from `diskimages/`, linked into the firmware). Firmware disks are always write-protected.
 - **At power-up** the first collection goes in (Settings > Drive > *At power-up*: the first, the last one used, or none).
 - **Deleted** disks and collections go to the **Trashcan** (a page of the admin page, or `trash`), and can be put back until it's emptied. A disk in the drive, or in the collection in the drive, can't be deleted: eject it first.
 - The drive works out each disk's size, CRC32, SHA-1 and volume name by itself, a disk at a time, when it isn't busy.
 - `disks.txt` is also the export format: `library export` (or `GET /api/library/export`) writes one, and importing one adds its collections.
 
 Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are stored as AmigaDOS sectors.
+
+**SD card.** A microSD card in the drive's card module holds disk images (and, later, label pictures); the library and settings always stay in the drive's own memory.
+- **Format:** FAT32 (most cards up to 32 GB come that way). exFAT cards (most over 32 GB) and NTFS aren't readable: the Storage page says so and can **Format card** (it erases it; you type FORMAT to confirm), or format it as FAT32 on a PC.
+- The drive uses the folder `/amiga` on the card (`images/`, `labels/`, `trash/`, `backups/`; setting `sd.root`), and finds the card by itself within 3 s of putting it in. Images on the card load in about 0.43 s (0.26 s from the drive's memory), and the Amiga's changes save in milliseconds.
+- **Where new disk images go:** Storage settings, *Automatic* (the card while it's in, otherwise the drive's memory), *Drive memory* or *SD card*. **Move all to the SD card / to drive memory** on the Storage page moves the images there (each one checked before its original is deleted).
+- **Taking the card out:** use **Safely remove card** first (it saves everything). If you pull it while a disk from it is in the drive, that disk leaves the drive; changes the Amiga made that weren't saved yet are kept in the drive's RAM, and saved as soon as the **same card** goes back in. With another card, the Storage page offers to save them in the drive's memory as a new disk, or to discard them. **They are lost if the drive is switched off first** (the LED stays dim red while they wait).
+- **Hardware:** a 3.3 V SPI microSD module with no card-detect pin, on CS 10, MOSI 11, SCK 12, MISO 13 (SPI at 40 MHz).
 
 **BOOT button (GPIO0):**
 - Press: eject the disk, wait 1.5 s with the drive empty so the Amiga notices, then insert the next disk of the set. It wraps from the last disk back to the first.
@@ -54,13 +61,15 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 - **DF0:** the disk in the drive (collection, disk k of N, volume name, write protection) and buttons to change it: **Next disk**, **Choose disk**, **Eject**, **Insert…** a collection from the library (searchable), and **Save now** while the Amiga's changes aren't saved yet. Below: whether an emulator is using the drive, the head and motor, a map of the disk's 160 tracks that lights green for reads and red for writes, the files on the disk with its free space, and the drive's counters. Messages pop up when a disk goes in or out.
 - **Console:** the drive's log as it happens (filter by source, level or text; pause, clear, download; choose whether every drive operation is logged), and a command line like the AmigaShell's (`1>`; ↑/↓ for earlier commands, Tab to complete), with buttons for common actions and a searchable list of every command.
 - **Settings:** every setting of the drive, in tabs (Drive, Sound, Wi-Fi, Network access, Time, USB, Log, Admin page). Changes save as you make them; "Show advanced settings" shows the rest. **Wi-Fi** scans for networks and joins one; **Network access** edits who may open the page and warns before a change would lock you out.
+- **Storage:** how full the drive's memory and the SD card are, the card's details, **Safely remove card**, **Format card**, a speed test, where new disk images go, **Move all** images to the card or back (with a progress bar), changes waiting for a card that was taken out, and a file browser for both (download any file; delete files that aren't disks in the library).
 - **Trashcan:** the disks and collections you deleted, with when and how much space they take; **Put back** the ones you select, or **Empty Trashcan** to delete them for good.
 - **About:** the firmware version, the drive's health, the licences, **Restart** and **Run setup again**.
 - **First setup:** a phone or computer on the drive's setup network is walked through joining your Wi-Fi, and told the drive's new address.
 - **Every button and setting explains itself:** hold the mouse over it, or press `?` in the top right and tap anything.
 - If the drive goes away (unplugged, restarting), a Guru Meditation band says so until it's back; then the page reloads itself, so a firmware update brings its new page at once.
 - Hold the mouse over the disk's name in the screen bar to see every disk of the collection, with `>` at the one in the drive.
-- More pages (the Library and Collections pages with uploads, RFID tags, labels, storage, backups and updates) come with the features they belong to.
+- More pages (the Library and Collections pages with uploads, RFID tags, labels, backups and updates) come with the features they belong to.
+- The screen bar's **SD** chip shows the card's free space (or "none", "safe to remove"); click it for the Storage page.
 
 **Wi-Fi** (IPv4 only).
 - **Open the admin page:** <http://amigadrive.local> once the drive is on your network (or its address, shown by `ip`), or <http://1.2.3.4> from a device on the setup network.
@@ -77,7 +86,7 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | Blue (dim) | Disk in, idle |
 | Green | Reading |
 | Red | Writing |
-| Red (dim) | Changes not yet saved to flash: don't unplug |
+| Red (dim) | Changes not yet saved (to flash or the SD card), or waiting for an SD card that was taken out: don't unplug |
 | Off | No disk |
 
 **Console** (UART port, 115200 baud). Type `help` for the full list, generated from the commands the firmware has.
@@ -97,14 +106,16 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | `opt gap <ms>`, `opt wp on\|off`, `opt jitter on\|off` | Eject gap, force write protection, add read jitter (short for `set drive.gapMs`, `drive.forceWp`, `drive.jitter`) |
 | `log [n]` | The last n lines the drive printed, including `[evt]` lines and ESP-IDF messages |
 | `stats`, `sync` | Drive counters / save written sectors to flash now |
-| `newdisk <path>`, `seed [force]` | Create an empty image file / restore the writable TEST_A and TEST_B |
+| `newdisk <path>`, `seed [force]` | Create an empty image file (`/images/x.adf` or `sd:/amiga/images/x.adf`) / restore the writable TEST_A and TEST_B |
+| `sd`, `sd test [MB]`, `sd speed`, `sd eject`, `sd mount`, `sd format FORMAT` | The SD card: its state; a read/write check (256 MB by default, result in the log); a 4 MB speed test; safely remove; use again; erase and format |
+| `storage`, `storage move <disk id> sd\|internal`, `ls sd:/…` | Space on both, where new images go; move a disk's file; list the card |
 | `wifi`, `wifi scan`, `wifi join <ssid> [password]`, `wifi forget`, `wifi ap on\|off` | Wi-Fi status and setup (above) |
 | `net allow …`, `ip` | Who may open the admin page; the drive's addresses |
 | `web` | The admin page server: requests, refused connections, WebSocket clients |
 
 **Adding disks:**
 - Put `.adf` files in `data/images/`, list them in `data/disks.txt`, and run `spiffs-flash` (this starts a fresh library). `tools/make_test_media.py` regenerates `data/disks.txt`, so add new collections to its `DISKS_TXT` list too.
-- **Without wiping the drive:** run `newdisk /images/<name>.adf` (it joins the library as a disk without a collection), put it in the drive on its own (`POST /api/disks/<id>/insert`) or in a collection, and copy the image in with the Greaseweazle tools: `gw write --format amiga.amigados <name>.adf`. Drag-and-drop uploads come with the Library page.
+- **Without wiping the drive:** run `newdisk /images/<name>.adf` (or `sd:/amiga/images/<name>.adf` for the SD card; it joins the library as a disk without a collection), put it in the drive on its own (`POST /api/disks/<id>/insert`) or in a collection, and copy the image in with the Greaseweazle tools: `gw write --format amiga.amigados <name>.adf`. Drag-and-drop uploads come with the Library page.
 
 ## Project layout
 | Path | What |
@@ -112,8 +123,8 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | `firmware/` | The ESP-IDF project. Run `idf.py`, `pio` and the tools from here. |
 | `firmware/version.txt` | Firmware version (read by ESP-IDF; shown by the banner and `status`) |
 | `firmware/CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv`, `dependencies.lock` | N16R8 flash/PSRAM, two 3 MB app slots (OTA) + 9.9 MB LittleFS, the `spiffs-flash` image target, pinned component versions |
-| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (collections in the drive, images, PSRAM write-back cache), `library_store.*` (the library: journal, Trashcan files, background disk checks), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `web.*` + `web_ws.*` + `webui.*` + `api_*.cpp` (the admin web server, its WebSocket hub, menu manifest and JSON API; `api_drive.cpp` the DF0 page's API and disk toasts, `api_library.cpp` disks, collections and the Trashcan), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
-| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `Library` (the library of disks, collections and tags: journal, search, `disks.txt` import/export), `AdfFormat` (CRC32, SHA-1), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply; URL, route and Host/Origin checks for the web server) |
+| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (collections in the drive, images, PSRAM write-back cache), `sdcard.*` (the SD card), `storage.*` (both volumes, moves), `library_store.*` (the library: journal, Trashcan files, background disk checks), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `web.*` + `web_ws.*` + `webui.*` + `api_*.cpp` (the admin web server, its WebSocket hub, menu manifest and JSON API; `api_drive.cpp` the DF0 page's API and disk toasts, `api_library.cpp` disks, collections and the Trashcan, `api_storage.cpp` storage and the SD card), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
+| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `Library` (the library of disks, collections and tags: journal, search, `disks.txt` import/export), `AdfFormat` (CRC32, SHA-1), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply; URL, route and Host/Origin checks for the web server), `StoragePaths` (the internal and SD card path scheme) |
 | `firmware/web/` | The admin web page (ES modules, custom elements, CSS; no framework), packed into the firmware at build time (`tools/pack_web.py`, which runs the tooltip check `tools/check_web.py`). How to extend it: `docs/WEB_UI.md` |
 | `firmware/include/builtin_media.h` | Test disks TEST_A–D compiled into the firmware (generated) |
 | `firmware/data/` | What `spiffs-flash` puts on the drive: `disks.txt` (imported into a fresh library), `images/` |
@@ -122,7 +133,7 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | `firmware/platformio.ini`, `firmware/test/` | Host unit tests only: `pio test -e native` |
 | `firmware/tools/make_test_media.py` | Regenerates the test disks, `builtin_media.h` and `data/disks.txt` |
 | `firmware/tools/latency_probe.py` | Measures how fast the drive answers Greaseweazle commands over USB, and checks every stream (tests L1, L2; `--dump` saves corrupt streams) |
-| `firmware/tools/webtest.py`, `webdev.py` | Checks the web API and UI files on the board (W1–W24); serves `web/` from disk for UI work, against the drive or mock data |
+| `firmware/tools/webtest.py`, `webdev.py` | Checks the web API and UI files on the board (W1–W29); serves `web/` from disk for UI work, against the drive or mock data |
 | `firmware/tools/make_icons.py`, `icons.txt` | The web UI's 16 × 16 pixel-art icons |
 | `firmware/tools/usb_check.ps1`, `usb_trace.ps1`, `usb_trace_analyse.py` | Independent SourceBytes/flux integrity checker; elevated Windows USB metadata capture and exact received/cancelled byte accounting |
 | `docs/web-api.md` | The web API: guards, errors, endpoints, WebSocket messages |

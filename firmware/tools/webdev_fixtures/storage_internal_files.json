@@ -1,0 +1,9 @@
+{
+ "vol": "internal", "dir": "/", "more": false, "count": 4,
+ "entries": [
+  {"name": "db", "dir": true, "bytes": 0, "mtime": null, "inLibrary": null, "inDrive": false, "system": true},
+  {"name": "images", "dir": true, "bytes": 0, "mtime": null, "inLibrary": null, "inDrive": false, "system": false},
+  {"name": "trash", "dir": true, "bytes": 0, "mtime": null, "inLibrary": null, "inDrive": false, "system": false},
+  {"name": "disks.txt.imported", "dir": false, "bytes": 1111, "mtime": "2026-11-27T09:58:15Z", "inLibrary": null, "inDrive": false, "system": false}
+ ]
+}

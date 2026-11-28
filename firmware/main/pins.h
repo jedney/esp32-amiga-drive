@@ -27,16 +27,19 @@ constexpr gpio_num_t RFID_MISO = GPIO_NUM_7;
 constexpr gpio_num_t RFID_IRQ = GPIO_NUM_15;  // optional, active low
 constexpr gpio_num_t RFID_RST = GPIO_NUM_16;  // low = hard power-down
 
-// SD card: SPI2_HOST (FSPI), its own bus, every signal on its IO_MUX pin (no GPIO matrix, so the
-// clock may go to 40 MHz). spi_bus_config_t: quadwp_io_num = -1, quadhd_io_num = -1.
+// SD card (microSD module, 3.3 V, no card-detect pin): SPI2_HOST (FSPI), its own bus, every
+// signal on its IO_MUX pin (no GPIO matrix, so the clock may go to 40 MHz). spi_bus_config_t:
+// quadwp_io_num = -1, quadhd_io_num = -1. Driver: sdcard.*.
 constexpr gpio_num_t SD_CS = GPIO_NUM_10;
 constexpr gpio_num_t SD_MOSI = GPIO_NUM_11;
 constexpr gpio_num_t SD_SCK = GPIO_NUM_12;
 constexpr gpio_num_t SD_MISO = GPIO_NUM_13;
 
 // Puts the peripherals that have no driver yet into a defined, quiet state: amplifier shut down,
-// RC522 powered down, both SPI chip selects high (deselected). Called first thing at boot; a
-// driver takes its pins over when it starts.
+// RC522 powered down, both SPI chip selects high (deselected). Called first thing at boot, and
+// by the bring-up tests when they finish; a driver takes its pins over when it starts.
 void idle();
+// The SD card driver owns SD_CS from now on: idle() leaves it alone.
+void claimSd();
 
 }  // namespace pins

@@ -19,8 +19,8 @@ namespace media {
 // disks still work).
 bool begin();
 bool storageOk();
-// Where storage is mounted in the VFS: a storage path "/images/x.adf" is the file
-// mountPoint() + "/images/x.adf".
+// Where internal storage is mounted in the VFS: a storage path "/images/x.adf" is the file
+// mountPoint() + "/images/x.adf". An SD card path "sd:/amiga/x.adf" is "/sd/amiga/x.adf".
 const char *mountPoint();
 std::string fullPath(const std::string &path);
 
@@ -65,17 +65,41 @@ struct Status {
   bool present = false, writeProtected = true, hd = false, diskChange = true;
   bool loading = false;         // inserted, its file still being read into RAM
   uint32_t unsavedSectors = 0;  // written by the host, not yet saved to the image files
+  uint32_t orphanSectors = 0;   // ... of images whose SD card was taken out (see orphans())
   std::string path;
   std::vector<std::string> disks;  // the loaded set's disk paths, disk 1..N
 };
 Status status();
 
-// True while sectors written by the host are not yet saved to their image files.
+// True while sectors written by the host are not yet saved to their image files, including
+// changes waiting for an SD card that was taken out (the LED stays dim red).
 bool unsaved();
 
-// Saves unsaved sectors now instead of after the idle delay; waits up to timeoutMs.
-// Returns true when everything is saved.
+// Saves unsaved sectors now instead of after the idle delay; waits up to timeoutMs. Then closes
+// the file kept open on the SD card. Returns true when everything that can be saved is saved
+// (changes waiting for a card that is out are not: see orphans()).
 bool flushNow(uint32_t timeoutMs);
+
+// ---- The SD card (sdcard.*). Images on the card are kept open while inserted, saved in whole
+// tracks and fsync'ed once per save. When the card goes, the disk on it leaves the drive; if the
+// Amiga's changes to it weren't saved yet, the RAM copy is kept as an "orphan" until the same
+// card comes back (then it's saved there), or the user saves it to internal storage or discards it.
+// Orphans last until power-off.
+struct Orphan {
+  uint32_t id;
+  std::string path;      // the image on the card it belongs to
+  uint64_t card;         // that card's id (sdcard::cardId())
+  uint32_t sectors;      // changed sectors not saved
+  uint32_t bytes;        // the image's size
+  uint32_t sinceMs;      // millis() when the card went
+};
+std::vector<Orphan> orphans();
+// Writes the whole image to /images/<name>-recovered.adf (a free name) and adds it to the
+// library. *newPath receives the file. False with *err (plain language).
+bool saveOrphan(uint32_t id, std::string *newPath, std::string *err);
+bool discardOrphan(uint32_t id);
+// Messages for the user (the web UI shows them as toasts): "info" or "error".
+void onNotice(std::function<void(const char *level, const std::string &text)> fn);
 
 // Drive interface (gw_device).
 bool present();
@@ -101,7 +125,9 @@ bool newDisk(const char *path);
 
 // Copies the built-in test_a/test_b to /images (writable copies for 'filea'/'savetest').
 // overwrite=false only creates missing files.
-bool seed(bool overwrite);
+// createMissing=false: only repair copies of the wrong size (at boot, once the library exists:
+// the user may have moved the disks to the SD card).
+bool seed(bool overwrite, bool createMissing = true);
 // The paths seed() writes.
 std::vector<std::string> seedPaths();
 

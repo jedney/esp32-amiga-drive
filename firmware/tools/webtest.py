@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W24).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W29).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -701,7 +701,180 @@ class T:
             self.restore_drive()
 
 
-ALL = [f"W{i}" for i in range(1, 25)]
+    # ------------------------------------------------------------ storage and the SD card
+    def storage(self):
+        r = self.get("/api/storage")
+        check(r.status_code == 200, f"/api/storage {r.status_code}")
+        return r.json()
+
+    def need_card(self):
+        sd = self.storage()["sd"]
+        check(sd["mounted"], f"needs a mounted SD card: {sd}")
+        return sd
+
+    def wait_jobs(self, ids, timeout=60):
+        end = time.time() + timeout
+        while time.time() < end:
+            jobs = {j["id"]: j for j in self.get("/api/jobs").json()["jobs"]}
+            if all(i in jobs and jobs[i]["state"] not in ("queued", "running") for i in ids):
+                return [jobs[i] for i in ids]
+            time.sleep(0.5)
+        raise Fail(f"jobs {ids} didn't finish in {timeout} s")
+
+    def move(self, disk_id, to):
+        r = self.send("POST", f"/api/disks/{disk_id}/move", {"to": to})
+        check(r.status_code == 202, f"move {disk_id} to {to}: {r.status_code} {r.text[:200]}")
+        j = self.wait_jobs([r.json()["job"]])[0]
+        check(j["state"] == "done", f"move {disk_id} to {to}: {j}")
+        return j
+
+    def W25(self):
+        """storage info: both volumes, targets, the sd and storage state, the files of /images, the page"""
+        s = self.storage()
+        i = s["internal"]
+        check(i["totalB"] > 0 and i["usedB"] + i["freeB"] == i["totalB"], f"internal {i}")
+        for k in ("present", "mounted", "ejected", "type", "fs", "totalB", "freeB", "mhz", "error", "root"):
+            check(k in s["sd"], f"sd lacks {k}: {s['sd']}")
+        check(s["targets"]["images"] in ("auto", "internal", "sd") and "imagesNow" in s["targets"], f"targets {s['targets']}")
+        check(isinstance(s["orphans"], list) and isinstance(s["trashBytes"], int), f"storage {s}")
+        st = self.get("/api/state").json()
+        check("sd" in st and "storage" in st and "freeMB" in st["sd"], f"state lacks sd/storage: {list(st)}")
+        f = self.get("/api/storage/internal/files?dir=/images").json()
+        names = {e["name"]: e for e in f["entries"]}
+        check("test_a.adf" in names and names["test_a.adf"]["inLibrary"], f"/images {list(names)}")
+        root = self.get("/api/storage/internal/files").json()
+        check(any(e["name"] == "db" and e["dir"] and e["system"] for e in root["entries"]), "no /db marked system")
+        self.error_shape(self.get("/api/storage/internal/files?dir=/../db"), 400, "invalid")
+        self.error_shape(self.get("/api/storage/nowhere/files"), 404, "not_found")
+        self.error_shape(self.get("/api/storage/internal/files?dir=/nosuchdir"), 404, "not_found")
+        r = self.get("/api/storage/internal/file?path=/disks.txt.imported")
+        check(r.status_code == 200 and "attachment" in r.headers.get("Content-Disposition", ""), f"download {r.status_code}")
+        pages = [p["id"] for p in self.get("/api/ui").json()["pages"]]
+        check("storage" in pages, f"pages {pages}")
+        sd = s["sd"]
+        card = f"{sd['type']} {sd['name']}, {sd['fs']}, {sd['freeB'] / 1e9:.1f} GB free, {sd['mhz']} MHz" if sd["mounted"] else "no card"
+        return f"internal {i['freeB'] // 1024} KB free; SD: {card}; /images lists {len(names)} entries"
+
+    def W26(self):
+        """move a disk to the SD card and back: the CRC32 matches, the files follow, it inserts from the card"""
+        self.need_card()
+        d = self.disk_by_path("/images/test_a.adf")
+        crc = d["crc32"]
+        check(crc, "the disk's checks haven't run yet")
+        self.insert("gamea")
+        self.wait_drive(lambda x: x["set"] == "gamea" and x["present"])
+        moved = False
+        try:
+            j = self.move(d["id"], "sd")
+            moved = True
+            g = self.get(f"/api/disks/{d['id']}").json()
+            check(g["path"].startswith("sd:/") and g["location"] == "sd" and g["crc32"] == crc and not g["missing"], f"on SD {g}")
+            sdir = g["path"][3:g["path"].rindex("/")] or "/"
+            f = {e["name"]: e for e in self.get(f"/api/storage/sd/files?dir={sdir}").json()["entries"]}
+            name = g["path"].rsplit("/", 1)[1]
+            check(name in f and f[name]["inLibrary"] == d["id"] and f[name]["bytes"] == 901120, f"SD files {list(f)}")
+            check("test_a.adf" not in {e["name"] for e in self.get("/api/storage/internal/files?dir=/images").json()["entries"]},
+                  "the original is still in /images")
+            self.insert("filea")
+            x = self.wait_drive(lambda x: x["set"] == "filea" and x["present"])
+            check(x["path"] == g["path"], f"inserted {x['path']}")
+            self.insert("gamea")
+            self.wait_drive(lambda x: x["set"] == "gamea" and x["present"])
+            self.move(d["id"], "internal")
+            moved = False
+            b = self.get(f"/api/disks/{d['id']}").json()
+            check(b["path"] == "/images/test_a.adf" and b["crc32"] == crc and not b["missing"], f"back {b}")
+            return f"{d['id']} -> {g['path']} -> /images/test_a.adf, CRC32 {crc} both ways ({j['total']} bytes); inserted from the card"
+        finally:
+            if moved:
+                self.insert("gamea")
+                self.wait_drive(lambda x: x["set"] == "gamea")
+                self.send("POST", f"/api/disks/{d['id']}/move", {"to": "internal"})
+                time.sleep(3)
+            self.restore_drive()
+
+    def W27(self):
+        """deleting a file: library files, the library's data and bad paths are refused"""
+        j = self.error_shape(self.send("DELETE", "/api/storage/internal/files?path=/images/test_a.adf"), 409, "in_library")
+        check("Library" in j["message"], j["message"])
+        self.error_shape(self.send("DELETE", "/api/storage/internal/files?path=/db/library.jsonl"), 409, "system")
+        self.error_shape(self.send("DELETE", "/api/storage/internal/files?path=/images/../db"), 400, "invalid")
+        self.error_shape(self.send("DELETE", "/api/storage/internal/files?path=/images/nosuch.adf"), 404, "not_found")
+        check("test_a.adf" in self.console("ls /images"), "the file went anyway")
+        return "library file, /db, '..' and a missing file refused"
+
+    def W28(self):
+        """moves that are refused: the inserted disk, one of the collection in the drive, a system disk, nowhere to go"""
+        self.need_card()
+        try:
+            self.insert("filea")
+            self.wait_drive(lambda x: x["set"] == "filea" and x["present"])
+            fa = self.disk_by_path("/images/test_a.adf")
+            j = self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "sd"}), 409, "in_drive")
+            check("Eject it first" in j["message"], j["message"])
+            self.restore_drive()  # dpaint, disk 1
+            d2 = self.disk_by_path("/images/dp5.2_2.adf")
+            self.error_shape(self.send("POST", f"/api/disks/{d2['id']}/move", {"to": "sd"}), 409, "in_drive")
+            sy = self.disk_by_path("builtin:test_c.adf")
+            self.error_shape(self.send("POST", f"/api/disks/{sy['id']}/move", {"to": "sd"}), 409, "system")
+            self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "internal"}), 409, "conflict")
+            self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "moon"}), 400, "invalid")
+            check(self.get(f"/api/disks/{fa['id']}").json()["path"] == "/images/test_a.adf", "moved anyway")
+            return "in the drive, in its collection, system, already there and a bad target refused"
+        finally:
+            self.restore_drive()
+
+    def W29(self):
+        """the card taken out (simulated) and back: state, missing disks, inserts refused; eject and mount"""
+        self.need_card()
+        d = self.disk_by_path("/images/test_b.adf")
+        self.insert("gamea")
+        self.wait_drive(lambda x: x["set"] == "gamea" and x["present"])
+        moved = False
+
+        def sd_state(cond, timeout=10):
+            end = time.time() + timeout
+            while time.time() < end:
+                s = self.get("/api/state").json()["sd"]
+                if cond(s):
+                    return s
+                time.sleep(0.25)
+            raise Fail(f"sd state never matched: {s}")
+
+        try:
+            self.move(d["id"], "sd")
+            moved = True
+            self.console("sd simulate remove")
+            sd_state(lambda s: not s["mounted"] and not s["present"])
+            g = self.get(f"/api/disks/{d['id']}").json()
+            check(g["missing"], f"not missing with the card out: {g}")
+            j = self.error_shape(self.send("POST", f"/api/disks/{d['id']}/insert"), 400, "invalid")
+            check("SD card isn't in" in j["message"], j["message"])
+            self.error_shape(self.send("POST", f"/api/disks/{d['id']}/move", {"to": "internal"}), 409, "storage")
+            self.console("sd simulate off")
+            sd_state(lambda s: s["mounted"])
+            time.sleep(0.5)
+            check(not self.get(f"/api/disks/{d['id']}").json()["missing"], "still missing with the card back")
+            r = self.send("POST", "/api/storage/sd/eject")
+            check(r.status_code == 200, f"eject {r.status_code} {r.text[:200]}")
+            sd_state(lambda s: s["ejected"] and not s["mounted"])
+            r = self.send("POST", "/api/storage/sd/mount")
+            check(r.status_code == 200, f"mount {r.status_code} {r.text[:200]}")
+            sd_state(lambda s: s["mounted"])
+            self.move(d["id"], "internal")
+            moved = False
+            return "removal seen, disk missing, insert and move refused; back: found; Safely remove, then Use again"
+        finally:
+            self.console("sd simulate off")
+            if moved:
+                sd_state(lambda s: s["mounted"], 15)
+                self.send("POST", "/api/storage/sd/mount")
+                self.send("POST", f"/api/disks/{d['id']}/move", {"to": "internal"})
+                time.sleep(3)
+            self.restore_drive()
+
+
+ALL = [f"W{i}" for i in range(1, 30)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 

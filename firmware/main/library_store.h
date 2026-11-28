@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Library.h"
+#include "StoragePaths.h"
 
 namespace libstore {
 
@@ -22,6 +23,8 @@ namespace libstore {
 // collections to media. Called by media::begin() after mounting. Without storage the library
 // lives in RAM only (from the built-in list) and nothing is saved.
 void begin(bool storageOk);
+// True once the library's journal exists (false on a fresh drive). Callable before begin().
+bool hasJournal();
 
 // Runs fn with the library locked. Keep it short: no file I/O, no printing to slow outputs.
 void read(const std::function<void(const library::Library &)> &fn);
@@ -56,6 +59,19 @@ uint64_t trashBytes();  // the space the Trashcan's files take (stat per trashed
 library::Result reorder(const std::vector<std::string> &ids);
 library::ImportReport importText(const std::string &text);
 std::string exportText();
+
+// Moving a disk's file between the drive's memory and the SD card (storage jobs). checkMove()
+// makes the checks that need no file I/O: the disk exists, isn't a system disk, isn't in the
+// Trashcan, isn't already there, isn't in the drive or in the collection in the drive (as for the
+// Trashcan), and the card is in. moveDisk() copies the file to "<dest>.part" in 32 KB pieces,
+// computing its CRC32, fsyncs, reads the copy back and compares (and with the record's CRC32,
+// if known), renames it, points the record at it, then deletes the original. progress(done,
+// total) returns false to stop: the original stays, the part file is deleted (*cancelled).
+library::Result checkMove(const std::string &id, storepath::Volume to, std::string *name = nullptr,
+                          std::string *fromVolume = nullptr);
+library::Result moveDisk(const std::string &id, storepath::Volume to,
+                         const std::function<bool(uint64_t done, uint64_t total)> &progress, std::string *newPath,
+                         bool *cancelled);
 
 // Insert a collection by id (disk 1-based, 0 = disk 1), or one disk on its own (quick insert).
 bool insertCollection(const std::string &id, int disk, std::string *err);

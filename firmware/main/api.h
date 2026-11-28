@@ -11,11 +11,13 @@ void beginSettings();  // api_settings.cpp: settings schema and values, PATCH
 void beginConsole();   // api_console.cpp: console commands, run a line, the log
 void beginNet();       // api_net.cpp: net status, Wi-Fi scan, join, forget; provider net
 void beginLibrary();   // api_library.cpp: disks, collections, Trashcan, import/export, stats; provider library
+void beginStorage();   // api_storage.cpp: volumes, files, SD card, moves, jobs, orphans; provider storage
 
 inline void begin() {
   beginSystem();
   beginDrive();
   beginLibrary();
+  beginStorage();
   beginSettings();
   beginConsole();
   beginNet();

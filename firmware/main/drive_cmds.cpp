@@ -9,6 +9,7 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <memory>
 #include <string>
 
 #include "AdfDir.h"
@@ -18,6 +19,7 @@
 #include "library_store.h"
 #include "media.h"
 #include "net.h"
+#include "sdcard.h"
 #include "settings_nvs.h"
 
 namespace drivecmds {
@@ -147,16 +149,27 @@ bool cmdOpt(const Args &a, Out &out) {
 
 // ------------------------------------------------------------------ storage
 bool cmdLs(const Args &a, Out &out) {
-  const std::string p = a.size() > 1 ? a[1] : "/";
-  const std::string dir = media::fullPath(p == "/" ? "" : p);
-  DIR *d = opendir(dir.empty() ? media::mountPoint() : dir.c_str());
+  std::string p = a.size() > 1 ? a[1] : "/";
+  if (p == "sd:") p = "sd:/";
+  const bool sd = startsWith(p, "sd:/");
+  std::unique_ptr<sdcard::Busy> busy;
+  if (sd) {
+    busy.reset(new sdcard::Busy);
+    if (!*busy) {
+      out.printf("%s\n", sdcard::notIn());
+      return true;
+    }
+  }
+  std::string dir = sd ? media::fullPath(p) : media::fullPath(p == "/" ? "" : p);
+  if (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+  DIR *d = opendir(dir.c_str());
   if (!d) {
     out.println("not a directory");
     return true;
   }
   while (struct dirent *e = readdir(d)) {
     struct stat st = {};
-    stat((media::fullPath(p == "/" ? "" : p) + "/" + e->d_name).c_str(), &st);
+    stat((dir + "/" + e->d_name).c_str(), &st);
     const bool isDir = S_ISDIR(st.st_mode);
     out.printf("  %s%s  %lu\n", e->d_name, isDir ? "/" : "", (unsigned long)(isDir ? 0 : st.st_size));
   }
@@ -206,8 +219,16 @@ bool cmdBench(const Args &a, Out &out) {
 void printStatus(Out &out) {
   media::Status s = media::status();
   const libstore::Counts c = libstore::counts();
-  out.printf("firmware %s   storage: flash %s   library: %lu collections, %lu disks\n", esp_app_get_description()->version,
-             media::storageOk() ? "ok" : "FAILED", (unsigned long)c.collections, (unsigned long)c.disks);
+  const sdcard::Info sd = sdcard::info();
+  char sdText[48];
+  if (sd.mounted) snprintf(sdText, sizeof sdText, "%.1f GB free", sd.freeB / 1e9);
+  else snprintf(sdText, sizeof sdText, "%s", sd.ejected ? "safely removed" : sd.present ? "not usable" : "none");
+  out.printf("firmware %s   storage: flash %s, SD card %s   library: %lu collections, %lu disks\n",
+             esp_app_get_description()->version, media::storageOk() ? "ok" : "FAILED", sdText,
+             (unsigned long)c.collections, (unsigned long)c.disks);
+  if (s.orphanSectors)
+    out.printf("  ! %lu changed sectors are waiting for an SD card that was taken out (Storage page, or `sd`)\n",
+               (unsigned long)s.orphanSectors);
   if (!s.setName.empty()) {
     out.printf("set: %s  disk %d/%d", s.setName.c_str(), s.disk + 1, s.count);
     if (s.pendingDisk >= 0)
@@ -261,8 +282,8 @@ void begin() {
        "Show the name, free space and files of the disk in the drive.", "drive", WEB, cmdAdf});
   add({"opt", "gap|wp|trace|jitter <value>", "short forms of set drive.gapMs, drive.forceWp, log.trace, drive.jitter",
        "Change a drive option.", "drive", 0, cmdOpt});
-  add({"ls", "[dir]", "list files in storage", "List the files stored on the drive.", "storage", 0, cmdLs});
-  add({"newdisk", "<path>", "create an empty 880 KB image file and add it to the library (e.g. to 'gw write' an ADF onto)",
+  add({"ls", "[dir]", "list files in storage (sd:/... for the SD card)", "List the files stored on the drive.", "storage", 0, cmdLs});
+  add({"newdisk", "<path>", "create an empty 880 KB image file (/images/x.adf or sd:/amiga/images/x.adf) and add it to the library (e.g. to 'gw write' an ADF onto)",
        "Create an empty disk image file.", "storage", 0, cmdNewdisk});
   add({"sync", "", "save written sectors to the image file now (normally 1.5 s after the last write)",
        "Save the Amiga's changes to storage now.", "storage", WEB | SLOW, cmdSync});

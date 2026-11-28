@@ -35,9 +35,11 @@
 #include "media.h"
 #include "net.h"
 #include "pins.h"
+#include "sdcard.h"
 #include "settings_nvs.h"
 #include "sound.h"
 #include "status_led.h"
+#include "storage.h"
 #include "web.h"
 
 // ------------------------------------------------------------------ setup / loop
@@ -51,6 +53,8 @@ static void setup() {
   CONSOLE.printf("\nRetro Amiga Drive %s (Greaseweazle-compatible drive for FloppyBridge). Type 'help'.\n",
                  esp_app_get_description()->version);
   sound::begin();
+  sdcard::begin();   // before media: a collection on the card can go in at power-up
+  storage::begin();
   media::begin();
   drivecmds::begin();
   button::begin();
@@ -60,6 +64,7 @@ static void setup() {
   net::begin();  // Wi-Fi last: the drive works without it
   api::begin();  // the web API's routes and live-state providers
   web::begin();  // the admin web page server and its WebSocket hub
+  sdcard::start();  // card presence polling, once everything that listens to it is in place
   // The web UI shows every setting's label and tip, so the registry refuses one without them. A
   // refusal is a programming error: say which, then stop here, where the bench sees it at once.
   for (const std::string &r : settings::registry().rejected()) CONSOLE.printf("  ! settings: %s\n", r.c_str());

@@ -19,17 +19,21 @@
 
 #include <algorithm>
 #include <atomic>
+#include <memory>
 #include <memory_resource>
 #include <set>
 
 #include "AdfDir.h"
 #include "AdfFormat.h"
 #include "AmigaMfm.h"
+#include "StoragePaths.h"
 #include "app.h"
 #include "console.h"
 #include "media.h"
 #include "net.h"
+#include "sdcard.h"
 #include "settings_nvs.h"
+#include "storage.h"
 
 namespace libstore {
 
@@ -104,32 +108,46 @@ string isoNow() {
 string S(const library::Str &s) { return string(s.data(), s.size()); }
 
 // ------------------------------------------------------------------ files
-bool internal(const string &path) { return !path.empty() && path[0] == '/'; }
+// A file on a volume: the drive's own storage ("/...") or the SD card ("sd:/...").
+bool isFile(const string &path) { return storepath::isFile(path); }
+bool onSd(const string &path) { return storepath::volumeOf(path) == storepath::Volume::Sd; }
 
-bool exists(const string &path) {
-  struct stat st;
-  return internal(path) && stat(media::fullPath(path).c_str(), &st) == 0;
-}
-
-long sizeOf(const string &path) {
-  struct stat st;
-  return internal(path) && stat(media::fullPath(path).c_str(), &st) == 0 ? (long)st.st_size : -1;
-}
+// SD paths take sdcard::Busy; with the card out they don't exist (no card access).
+bool exists(const string &path) { return storage::exists(path); }
+long sizeOf(const string &path) { return storage::fileSize(path); }
 
 bool fileMissing(const string &path) {
   if (diskset::isProgramImage(path)) return media::programSize(path) < 0;
-  return !exists(path);  // sd: paths count as missing until the SD card is supported
+  return !exists(path);
 }
 
-void mkdirs(const string &dir) {
-  if (!exists(dir)) mkdir(media::fullPath(dir).c_str(), 0775);
+void mkdirs(const string &dir) { storage::makeDirs(dir); }
+
+// Renames or deletes a file on its volume (SD: under sdcard::Busy). False if it couldn't.
+bool renameFile(const string &from, const string &to) {
+  std::unique_ptr<sdcard::Busy> b;
+  if (onSd(from)) {
+    b.reset(new sdcard::Busy);
+    if (!*b) return false;
+  }
+  return rename(media::fullPath(from).c_str(), media::fullPath(to).c_str()) == 0;
+}
+bool deleteFile(const string &path) {
+  std::unique_ptr<sdcard::Busy> b;
+  if (onSd(path)) {
+    b.reset(new sdcard::Busy);
+    if (!*b) return false;
+    sdcard::noteWritten();
+  }
+  return unlink(media::fullPath(path).c_str()) == 0;
 }
 
-// Where a trashed disk's file goes: /trash/<id>-<file> on the same volume.
+// Where a trashed disk's file goes: <volume>/trash/<id>-<file>: /trash/... internally,
+// sd:<sd.root>/trash/... on the SD card.
+string trashDirOf(const string &path) { return onSd(path) ? sdcard::folder("trash") : "/trash"; }
 string trashPathOf(const Disk &d) {
   const string p = S(d.path);
-  const size_t slash = p.rfind('/');
-  return "/trash/" + S(d.id) + "-" + p.substr(slash == string::npos ? 0 : slash + 1);
+  return trashDirOf(p) + "/" + S(d.id) + "-" + string(storepath::fileName(p));
 }
 
 // "/images/x.adf" -> "/images/x (restored).adf" (then " (restored 2)", ...).
@@ -460,6 +478,14 @@ void checkOne() {
   // The file stays open only while fileMtx is held, and never with the library lock (the
   // Trashcan takes the library lock, then fileMtx, to move or delete a file).
   xSemaphoreTake(fileMtx, portMAX_DELAY);
+  std::unique_ptr<sdcard::Busy> busy;
+  if (onSd(path)) {
+    busy.reset(new sdcard::Busy);
+    if (!*busy) {  // the card went: its disks are marked missing, and checked when it's back
+      xSemaphoreGive(fileMtx);
+      return;
+    }
+  }
   FILE *f = program ? nullptr : fopen(media::fullPath(path).c_str(), "rb");
   constexpr uint32_t CHUNK = 8192;
   // PSRAM: heap_caps_malloc(MALLOC_CAP_8BIT) alone would take internal RAM first.
@@ -490,6 +516,7 @@ void checkOne() {
     taskYIELD();
   }
   if (f) fclose(f);
+  busy.reset();
   xSemaphoreGive(fileMtx);
   heap_caps_free(buf);
   if (unreadable) {
@@ -548,6 +575,31 @@ void idleWork() {
     return;
   }
   checkOne();
+}
+
+// The SD card came or went (SD task): its disks' missing flags again. A stat per disk, without
+// the library lock, yielding every 20; failed checks of its disks are tried again.
+void recheckSd(bool mountedNow) {
+  std::vector<std::pair<string, string>> sd;  // id, path
+  {
+    Lock l;
+    for (const Disk *d : lib->disks())
+      if (onSd(S(d->path))) sd.emplace_back(S(d->id), S(d->path));
+  }
+  std::vector<bool> gone(sd.size(), true);
+  for (size_t i = 0; mountedNow && i < sd.size(); i++) {
+    gone[i] = !exists(sd[i].second);
+    if (i % 20 == 19) vTaskDelay(1);
+  }
+  Lock l;
+  for (size_t i = 0; i < sd.size(); i++) {
+    if (gone[i]) missing_.insert(sd[i].first);
+    else missing_.erase(sd[i].first);
+    if (mountedNow) failed_.erase(sd[i].first);
+  }
+  if (!sd.empty()) rev_++;
+  if (!sd.empty()) CONSOLE.printf("library: %u disk(s) on the SD card, %u missing\n", (unsigned)sd.size(),
+                                  (unsigned)std::count(gone.begin(), gone.end(), true));
 }
 
 void onFlushed(const string &path) {
@@ -749,6 +801,14 @@ void begin(bool storageOk) {
   lastStored = loadLast();
   changed();
   media::setStorageHooks(idleWork, onFlushed);
+  sdcard::onEvent([](sdcard::Event e, uint64_t, bool) {
+    if (e != sdcard::Event::Unmounting) recheckSd(e == sdcard::Event::Mounted);
+  });
+}
+
+bool hasJournal() {
+  struct stat st;
+  return stat(media::fullPath(JOURNAL).c_str(), &st) == 0;
 }
 
 void read(const std::function<void(const Library &)> &fn) {
@@ -812,15 +872,17 @@ Result trash(Kind k, const string &id) {
   if (!busy.ok()) return busy;
   FileLock fl;  // not while a background check has the file open
   const string from = S(d->path), to = trashPathOf(*d);
+  if (onSd(from) && !sdcard::mounted())
+    return Result::fail(Err::Storage, string(sdcard::notIn()) + " The disk's file is on it, so it can't go to the Trashcan yet.");
   bool moved = false;
-  if (internal(from) && exists(from)) {
-    mkdirs("/trash");
-    if (rename(media::fullPath(from).c_str(), media::fullPath(to).c_str()) != 0)
+  if (isFile(from) && exists(from)) {
+    mkdirs(trashDirOf(from));
+    if (!renameFile(from, to))
       return Result::fail(Err::Storage, "The disk's file couldn't be moved to the Trashcan, so nothing was changed.");
     moved = true;
   }
   Result r = lib->trash(k, id);
-  if (!r.ok() && moved) rename(media::fullPath(to).c_str(), media::fullPath(from).c_str());
+  if (!r.ok() && moved) renameFile(to, from);
   if (r.ok()) changed();
   return r;
 }
@@ -839,13 +901,15 @@ Result restore(Kind k, const string &id) {
   string to = orig;
   for (int n = 1; n < 100 && (exists(to) || lib->diskByPath(to)); n++) to = restoredName(orig, n);
   bool moved = false;
-  if (internal(to) && exists(from)) {
-    if (rename(media::fullPath(from).c_str(), media::fullPath(to).c_str()) != 0)
+  if (onSd(orig) && !sdcard::mounted())
+    return Result::fail(Err::Storage, string(sdcard::notIn()) + " The disk's file is on it, so it can't come back yet.");
+  if (isFile(to) && exists(from)) {
+    if (!renameFile(from, to))
       return Result::fail(Err::Storage, "The disk's file couldn't be moved back from the Trashcan, so nothing was changed.");
     moved = true;
   }
   Result r = lib->restore(k, id, to == orig ? "" : to);
-  if (!r.ok() && moved) rename(media::fullPath(to).c_str(), media::fullPath(from).c_str());
+  if (!r.ok() && moved) renameFile(to, from);
   if (r.ok()) {
     if (const Disk *n = lib->disk(id)) checkMissing(*n);
     changed();
@@ -868,16 +932,160 @@ Result purge(Kind k, const string &id) {
       }
     }
   }
+  if (onSd(file) && !sdcard::mounted())
+    return Result::fail(Err::Storage, string(sdcard::notIn()) + " The disk's file is on it, so it can't be deleted yet.");
   Result r = lib->purge(k, id);
   if (!r.ok()) return r;
-  if (internal(file) && exists(file)) {
+  if (isFile(file) && exists(file)) {
     FileLock fl;
-    if (unlink(media::fullPath(file).c_str()) != 0) CONSOLE.printf("  ! library: %s couldn't be deleted\n", file.c_str());
+    if (!deleteFile(file)) CONSOLE.printf("  ! library: %s couldn't be deleted\n", file.c_str());
   }
   missing_.erase(id);
   stale_.erase(id);
   changed();
   return r;
+}
+
+Result checkMove(const string &id, storepath::Volume to, string *name, string *fromVolume) {
+  Lock l;
+  const Disk *d = lib->disk(id);
+  if (!d) return Result::fail(Err::NotFound, "There's no disk " + id + ".");
+  if (name) *name = S(d->name);
+  const string p = S(d->path);
+  if (fromVolume) *fromVolume = storepath::volumeName(storepath::volumeOf(p));
+  if (d->system) return Result::fail(Err::System, S(d->name) + " is part of the firmware: it can't be moved.");
+  if (!d->trashed.empty()) return Result::fail(Err::Conflict, S(d->name) + " is in the Trashcan. Put it back first.");
+  if (to != storepath::Volume::Internal && to != storepath::Volume::Sd)
+    return Result::fail(Err::Invalid, "A disk can move to the SD card (sd) or the drive's memory (internal).");
+  if (storepath::volumeOf(p) == to)
+    return Result::fail(Err::Conflict, S(d->name) + (to == storepath::Volume::Sd ? " is already on the SD card." : " is already in the drive's memory."));
+  if ((to == storepath::Volume::Sd || onSd(p)) && !sdcard::mounted()) return Result::fail(Err::Storage, sdcard::notIn());
+  if (to == storepath::Volume::Internal && !fsOk) return Result::fail(Err::Storage, "The drive's own storage isn't working.");
+  if (missing_.count(id)) return Result::fail(Err::NotFound, "The disk's file isn't there, so there's nothing to move.");
+  return inDrive(*d);
+}
+
+Result moveDisk(const string &id, storepath::Volume to, const std::function<bool(uint64_t, uint64_t)> &progress,
+                string *newPath, bool *cancelled) {
+  *cancelled = false;
+  Result c = checkMove(id, to);
+  if (!c.ok()) return c;
+  string src, recCrc;
+  {
+    Lock l;
+    const Disk *d = lib->disk(id);
+    src = S(d->path);
+    recCrc = S(d->crc32);
+  }
+  const long size = sizeOf(src);
+  if (size <= 0) return Result::fail(Err::NotFound, "The disk's file isn't there, so there's nothing to move.");
+  const bool toSd = to == storepath::Volume::Sd;
+  const uint64_t freeB = toSd ? sdcard::info().freeB : storage::internalSpace().freeB;
+  if (freeB < (uint64_t)size + 64 * 1024)
+    return Result::fail(Err::Storage, toSd ? "There isn't enough free space on the SD card."
+                                           : "There isn't enough space in the drive's memory. Empty the Trashcan, or move other disks to the SD card first.");
+  const string dir = storage::imagesDir(to);
+  mkdirs(dir);
+  string dst;
+  {
+    Lock l;
+    dst = storepath::uniquePath(storepath::join(dir, storepath::fileName(src)),
+                                [&](const string &p) { return lib->diskByPath(p) != nullptr || exists(p) || exists(p + ".part"); });
+  }
+  if (dst.empty()) return Result::fail(Err::Storage, "No free file name was found for the copy.");
+  const string part = dst + ".part";
+  // Every file operation on the card below runs under one Busy.
+  sdcard::Busy busy;
+  if (!busy) return Result::fail(Err::Storage, sdcard::notIn());
+  constexpr uint32_t CHUNK = 32 * 1024;
+  uint8_t *buf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!buf) return Result::fail(Err::Storage, "The drive is short of memory. Try again in a moment.");
+  FILE *in = fopen(media::fullPath(src).c_str(), "rb");
+  FILE *out = in ? fopen(media::fullPath(part).c_str(), "wb") : nullptr;
+  string why;
+  uint32_t crc = 0, done = 0;
+  if (!in) why = "The disk's file couldn't be opened.";
+  else if (!out) why = toSd ? "The copy couldn't be created on the SD card." : "The copy couldn't be created in the drive's memory.";
+  // Written at the full size in one pass, so FAT allocates the clusters together.
+  while (why.empty() && done < (uint32_t)size) {
+    const uint32_t n = std::min<uint32_t>(CHUNK, (uint32_t)size - done);
+    if (fread(buf, 1, n, in) != n) why = "The disk's file couldn't be read.";
+    else if (fwrite(buf, 1, n, out) != n) why = toSd ? "Writing to the SD card failed." : "Writing to the drive's memory failed.";
+    if (!why.empty()) break;
+    crc = adffmt::crc32(buf, n, crc);
+    done += n;
+    if (!progress(done, (uint64_t)size)) {
+      *cancelled = true;
+      why = "Stopped.";
+    }
+  }
+  if (out) {
+    if (why.empty() && (fflush(out) != 0 || fsync(fileno(out)) != 0)) why = "Saving the copy failed.";
+    if (fclose(out) != 0 && why.empty()) why = "Saving the copy failed.";
+  }
+  if (in) fclose(in);
+  // Read the copy back: it must match what was read. If that differs from the CRC32 the library
+  // knows, read the original once more: the same answer twice means the record was out of date
+  // (a save whose re-check a restart cut short), not a bad read.
+  auto crcOf = [&](const string &path, uint32_t *got) {
+    uint32_t c = 0;
+    *got = 0;
+    FILE *f = fopen(media::fullPath(path).c_str(), "rb");
+    for (size_t n; f && (n = fread(buf, 1, CHUNK, f)) > 0; *got += n) c = adffmt::crc32(buf, n, c);
+    if (f) fclose(f);
+    return c;
+  };
+  bool recordStale = false;
+  if (why.empty()) {
+    uint32_t got = 0;
+    const uint32_t back = crcOf(part, &got);
+    if (got != (uint32_t)size || back != crc) {
+      why = "The copy didn't match the original, so nothing was changed. Try again; if it keeps failing, the card may be faulty.";
+    } else if (!recCrc.empty() && recCrc != adffmt::crcHex(crc)) {
+      uint32_t again = 0;
+      if (crcOf(src, &again) == crc && again == (uint32_t)size) recordStale = true;
+      else why = "The original couldn't be read the same way twice, so nothing was changed. Try again.";
+    }
+  }
+  heap_caps_free(buf);
+  if (why.empty() && rename(media::fullPath(part).c_str(), media::fullPath(dst).c_str()) != 0)
+    why = "The copy couldn't be renamed.";
+  if (!why.empty()) {
+    unlink(media::fullPath(part).c_str());
+    if (toSd) sdcard::noteWritten();
+    return Result::fail(Err::Storage, why);
+  }
+  if (toSd) sdcard::noteWritten();
+  // Point the record at the copy, unless the disk changed or went into the drive meanwhile.
+  {
+    Lock l;
+    const Disk *d = lib->disk(id);
+    Result r;
+    if (!d || !d->trashed.empty() || S(d->path) != src) r = Result::fail(Err::Conflict, "The disk changed while it was being moved, so nothing was changed.");
+    else r = inDrive(*d);
+    if (r.ok()) {
+      Disk n(*d);
+      n.path.assign(dst);
+      if (n.crc32.empty() || recordStale) n.crc32.assign(adffmt::crcHex(crc));
+      r = lib->putDisk(n);
+    }
+    if (!r.ok()) {
+      unlink(media::fullPath(dst).c_str());
+      return r;
+    }
+    if (recordStale) {
+      stale_.insert(id);  // SHA-1, volume name: checked again in the background
+      CONSOLE.printf("  library: %s's checks were out of date; made again\n", id.c_str());
+    }
+    if (const Disk *n = lib->disk(id)) checkMissing(*n);
+    changed();
+  }
+  {
+    FileLock fl;  // not while a background check has the original open
+    if (!deleteFile(src)) CONSOLE.printf("  ! library: %s couldn't be deleted after the move\n", src.c_str());
+  }
+  *newPath = dst;
+  return {};
 }
 
 uint64_t trashBytes() {

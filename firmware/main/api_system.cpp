@@ -105,6 +105,11 @@ void restartNow(void *) { esp_restart(); }
 
 // ASYNC: saving the disks may take seconds.
 esp_err_t postRestart(web::Req &q) {
+  // Changes waiting for an SD card that was taken out live only in RAM: a restart would lose them.
+  if (!media::orphans().empty())
+    return q.error(409, "unsaved",
+                   "Changes to a disk are waiting for its SD card, and a restart would lose them. Put the card back, or "
+                   "save or discard them on the Storage page first.");
   if (!media::flushNow(30000))
     return q.error(503, "unsaved",
                    "The drive couldn't finish saving disk changes, so it didn't restart. Try again in a moment.");

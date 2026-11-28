@@ -1,0 +1,7 @@
+{
+ "jobs": [
+  {"id": 3, "kind": "move", "state": "done", "diskId": "d6", "name": "test_b", "from": "internal", "to": "sd",
+   "path": "sd:/amiga/images/test_b.adf", "done": 901120, "total": 901120, "pct": 100, "batch": 1, "k": 2, "n": 2,
+   "msg": "test_b is now on the SD card."}
+ ]
+}

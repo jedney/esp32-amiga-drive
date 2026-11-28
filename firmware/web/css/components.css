@@ -343,6 +343,25 @@
   .set-item[aria-disabled="true"]:hover { background: none; color: var(--muted); }
   .trash-summary { margin: 8px 0; }
 
+  /* ---------------------------------------------------------------- Storage */
+  .volumes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; }
+  .volumes section + section { margin-top: 0; }
+  .vol > h2 { display: flex; align-items: center; gap: 8px; }
+  .vol ard-gauge { margin-bottom: 8px; }
+  .vol .facts { margin-bottom: 8px; }
+  .vol .sd-actions { margin-top: 8px; }
+  @container shell (width < 640px) { .volumes { grid-template-columns: minmax(0, 1fr); } }
+  .orphans { display: grid; gap: 8px; }
+  .orphans .orphan { display: grid; gap: 6px; }
+  .orphans .orphan .icon { vertical-align: middle; }
+  .moves { margin-top: 8px; display: grid; gap: 8px; }
+  .files-nav { align-items: center; margin-bottom: 8px; }
+  .files-nav .crumb { overflow-wrap: anywhere; }
+  .files-sec ard-table { --table-height: 50vh; margin-bottom: 8px; }
+  .files-sec .fname { display: inline-flex; align-items: center; gap: 6px; }
+  .trash-link { margin-top: 20px; }
+  .req-confirm label { display: grid; gap: 4px; }
+
   /* ---------------------------------------------------------------- Console */
   .log-tools { display: grid; gap: 8px; margin-bottom: 8px; }
   .log-tools .btn-row { align-items: center; }

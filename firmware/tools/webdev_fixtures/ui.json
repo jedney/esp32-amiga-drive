@@ -9,6 +9,14 @@
    "order": 10
   },
   {
+   "id": "storage",
+   "title": "Storage",
+   "tip": "Space on the drive and the SD card, and where new files go.",
+   "icon": "sd",
+   "module": "pages/storage.js",
+   "order": 60
+  },
+  {
    "id": "console",
    "title": "Console",
    "tip": "Live messages from the drive, and a command line for advanced use.",
@@ -43,6 +51,7 @@
  ],
  "capabilities": {
   "console": true,
-  "wifi": true
+  "wifi": true,
+  "sd": true
  }
 }

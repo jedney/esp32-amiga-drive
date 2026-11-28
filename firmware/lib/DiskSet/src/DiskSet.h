@@ -14,7 +14,7 @@ constexpr int MAX_DISKS = 10;
 constexpr uint32_t DEFAULT_GAP_MS = 1500;
 
 struct DiskRef {
-  std::string path;       // "builtin:<name>", "embedded:<name>" or "/images/<file>"
+  std::string path;       // "builtin:<name>", "embedded:<name>", "/images/<file>" or "sd:/<path>"
   bool readOnly = false;  // '!' prefix in disks.txt
 };
 
@@ -33,7 +33,7 @@ struct ParseResult {
 // Parses disks.txt:
 //   # comment
 //   name,disk1[,disk2...]        up to 10 disks, numbered 1..N in the order given
-//   path = builtin:<name> | embedded:<name> | /images/<file>; prefix '!' = read-only
+//   path = builtin:<name> | embedded:<name> | /images/<file> | sd:/<path>; prefix '!' = read-only
 // Set names are case-insensitive and may contain spaces; a repeated name keeps the first
 // definition.
 ParseResult parse(const char *text);

@@ -1,26 +1,16 @@
 // hwtest.cpp - see hwtest.h. TEMPORARY: rough bring-up tests, to be replaced by the real drivers.
 #include "hwtest.h"
 
-#include <esp_app_desc.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-#include <fcntl.h>
-#include <unistd.h>
 
 #include "app.h"
 #include "console.h"
-#include "esp_heap_caps.h"
-#include "media.h"
 #include "driver/i2s_std.h"
-#include "driver/sdspi_host.h"
 #include "driver/spi_master.h"
-#include "esp_vfs_fat.h"
 #include "pins.h"
-#include "sd_protocol_defs.h"
-#include "sdmmc_cmd.h"
 
 namespace hwtest {
 
@@ -102,210 +92,6 @@ void testBeep() {
   const bool ok = tone(880, 3000, slide);
   pins::idle();
   result("beep", ok, ok ? "played (listen: silent -> loud -> silent, no pops)" : "I2S channel setup failed");
-}
-
-// ------------------------------------------------------------------ SD card (SPI2)
-sdmmc_card_t *sdCard = nullptr;
-
-// Mounts the card at /sd with the SPI clock at `khz`; prints the reason on failure.
-bool sdMount(int khz) {
-  spi_bus_config_t bus = {};
-  bus.mosi_io_num = pins::SD_MOSI;
-  bus.miso_io_num = pins::SD_MISO;
-  bus.sclk_io_num = pins::SD_SCK;
-  bus.quadwp_io_num = -1;
-  bus.quadhd_io_num = -1;
-  bus.max_transfer_sz = 32 * 1024;
-  gpio_set_pull_mode(pins::SD_MISO, GPIO_PULLUP_ONLY);
-  esp_err_t e = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
-  if (e != ESP_OK) { CONSOLE.printf("sd: spi bus: %s\n", esp_err_to_name(e)); return false; }
-  sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-  host.slot = SPI2_HOST;
-  host.max_freq_khz = khz;
-  sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
-  slot.gpio_cs = pins::SD_CS;
-  slot.host_id = SPI2_HOST;
-  esp_vfs_fat_mount_config_t mc = VFS_FAT_MOUNT_DEFAULT_CONFIG();
-  mc.format_if_mount_failed = false;
-  mc.max_files = 4;
-  e = esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &mc, &sdCard);
-  if (e != ESP_OK) {
-    CONSOLE.printf("sd: mount failed: %s\n", esp_err_to_name(e));
-    spi_bus_free(SPI2_HOST);
-    pins::idle();
-    return false;
-  }
-  return true;
-}
-void sdUnmount() {
-  esp_vfs_fat_sdcard_unmount("/sd", sdCard);
-  sdCard = nullptr;
-  spi_bus_free(SPI2_HOST);
-  pins::idle();
-}
-
-// Copies the four Deluxe Paint images from flash to the card and reads them back, timing the
-// SD part only. Data moves through a 32 KB DMA-capable buffer in internal RAM (the SD driver
-// would otherwise bounce a PSRAM buffer one 512-byte sector at a time).
-void benchSd(int khz, bool force) {
-  const char *name = "sdbench";
-  constexpr size_t CHUNK = 32 * 1024;
-  constexpr size_t MAXF = 1024 * 1024;
-  uint8_t *chunk = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  uint8_t *src = (uint8_t *)heap_caps_malloc(MAXF, MALLOC_CAP_SPIRAM);
-  if (!chunk || !src) {
-    free(chunk);
-    free(src);
-    result(name, false, "out of memory");
-    return;
-  }
-  if (!sdMount(khz)) { free(chunk); free(src); result(name, false, "mount failed"); return; }
-  CONSOLE.printf("sdbench: card: SCR sd_spec %u, CSD command classes 0x%03X (SWITCH %s), CSD tr_speed %d, "
-                 "negotiated max %d kHz\n",
-                 (unsigned)sdCard->scr.sd_spec, sdCard->csd.card_command_class,
-                 (sdCard->csd.card_command_class & SD_CSD_CCC_SWITCH) ? "yes" : "no", sdCard->csd.tr_speed,
-                 (int)sdCard->max_freq_khz);
-  if (force && sdCard->real_freq_khz < khz) {
-    // Out of spec: the card did not enter high-speed mode. For measurement only.
-    if (sdspi_host_set_card_clk(sdCard->host.slot, khz) == ESP_OK)
-      sdspi_host_get_real_freq(sdCard->host.slot, &sdCard->real_freq_khz);
-    CONSOLE.println("sdbench: FORCED clock (out of spec: the card is not in high-speed mode)");
-  }
-  CONSOLE.printf("sdbench: SPI clock asked %d kHz, actual %d kHz\n", khz, sdCard->real_freq_khz);
-
-  const char *why = "ok";
-  uint64_t wUs = 0, rUs = 0, bytes = 0;
-  int files = 0;
-  for (int d = 1; d <= 4 && !strcmp(why, "ok"); d++) {
-    char from[48], to[32];
-    snprintf(from, sizeof from, "/images/dp5.2_%d.adf", d);
-    snprintf(to, sizeof to, "/sd/dp5.2_%d.adf", d);
-    FILE *f = fopen(media::fullPath(from).c_str(), "rb");
-    if (!f) { why = "cannot open a source image in flash"; break; }
-    const size_t n = fread(src, 1, MAXF, f);
-    fclose(f);
-
-    int64_t t0 = esp_timer_get_time();
-    int fd = open(to, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-    if (fd < 0) { why = "cannot create on the card"; break; }
-    for (size_t o = 0; o < n && !strcmp(why, "ok"); o += CHUNK) {
-      const size_t k = n - o < CHUNK ? n - o : CHUNK;
-      memcpy(chunk, src + o, k);
-      if (write(fd, chunk, k) != (ssize_t)k) why = "write failed";
-    }
-    if (fsync(fd) != 0 || close(fd) != 0) why = "fsync/close failed";
-    const int64_t w = esp_timer_get_time() - t0;
-    if (strcmp(why, "ok")) break;
-
-    t0 = esp_timer_get_time();
-    fd = open(to, O_RDONLY);
-    if (fd < 0) { why = "cannot reopen on the card"; break; }
-    size_t got = 0;
-    bool same = true;
-    for (ssize_t k; (k = read(fd, chunk, CHUNK)) > 0; got += k)
-      if (got + k > n || memcmp(chunk, src + got, k)) same = false;
-    close(fd);
-    const int64_t r = esp_timer_get_time() - t0;
-    if (!same || got != n) { why = "read-back differs"; break; }
-
-    CONSOLE.printf("sdbench: %s %u bytes: write %lld ms (%.0f KB/s), read %lld ms (%.0f KB/s), verified\n", from,
-                   (unsigned)n, w / 1000, n / 1.024 / (w / 1000.0), r / 1000, n / 1.024 / (r / 1000.0));
-    wUs += w;
-    rUs += r;
-    bytes += n;
-    files++;
-  }
-  for (int d = 1; d <= 4; d++) {
-    char to[32];
-    snprintf(to, sizeof to, "/sd/dp5.2_%d.adf", d);
-    unlink(to);
-  }
-  if (files) {
-    CONSOLE.printf("sdbench @ %d kHz: %d files, %.0f KB. Average per file: write %.0f ms, read %.0f ms. "
-                   "Throughput: write %.0f KB/s, read %.0f KB/s\n",
-                   sdCard->real_freq_khz, files, bytes / 1024.0, wUs / 1000.0 / files, rUs / 1000.0 / files,
-                   bytes / 1.024 / (wUs / 1000.0), bytes / 1.024 / (rUs / 1000.0));
-  }
-  sdUnmount();
-  free(chunk);
-  free(src);
-  const bool pass = !strcmp(why, "ok") && files == 4;
-  result(name, pass, pass ? "4 images written, read back, verified and deleted" : why);
-}
-
-void testSd() {
-  const char *name = "sd";
-  spi_bus_config_t bus = {};
-  bus.mosi_io_num = pins::SD_MOSI;
-  bus.miso_io_num = pins::SD_MISO;
-  bus.sclk_io_num = pins::SD_SCK;
-  bus.quadwp_io_num = -1;
-  bus.quadhd_io_num = -1;
-  bus.max_transfer_sz = 4000;
-  gpio_set_pull_mode(pins::SD_MISO, GPIO_PULLUP_ONLY);
-  esp_err_t e = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
-  if (e != ESP_OK) { result(name, false, esp_err_to_name(e)); return; }
-
-  sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-  host.slot = SPI2_HOST;
-  sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
-  slot.gpio_cs = pins::SD_CS;
-  slot.host_id = SPI2_HOST;
-  esp_vfs_fat_mount_config_t mc = VFS_FAT_MOUNT_DEFAULT_CONFIG();
-  mc.format_if_mount_failed = false;
-  mc.max_files = 4;
-  sdmmc_card_t *card = nullptr;
-  e = esp_vfs_fat_sdspi_mount("/sd", &host, &slot, &mc, &card);
-  if (e != ESP_OK) {
-    CONSOLE.printf("sd: mount failed: %s (ESP_FAIL = no FAT filesystem; a timeout = wiring, power or no card)\n",
-                   esp_err_to_name(e));
-    spi_bus_free(SPI2_HOST);
-    pins::idle();
-    result(name, false, "mount failed");
-    return;
-  }
-  sdmmc_card_print_info(stdout, card);
-  fflush(stdout);
-  uint64_t total = 0, freeB = 0;
-  if (esp_vfs_fat_info("/sd", &total, &freeB) == ESP_OK)
-    CONSOLE.printf("sd: FAT volume %.2f GB, %.2f GB free\n", total / 1e9, freeB / 1e9);
-
-  const char *path = "/sd/hwtest.txt";
-  char want[96], got[96] = {};
-  snprintf(want, sizeof want, "Retro Amiga Drive firmware %s\n", esp_app_get_description()->version);
-  const char *why = "ok";
-  bool pass = false;
-  if (FILE *f = fopen(path, "w")) {
-    const bool wrote = fputs(want, f) >= 0;
-    if (fclose(f) != 0 || !wrote) why = "write failed";
-  } else {
-    why = "cannot create the file";
-  }
-  if (!strcmp(why, "ok")) {
-    CONSOLE.printf("sd: wrote %s: %s", path, want);
-    if (FILE *f = fopen(path, "r")) {
-      const size_t n = fread(got, 1, sizeof got - 1, f);
-      got[n] = 0;
-      fclose(f);
-      CONSOLE.printf("sd: read back %u bytes: %s", (unsigned)n, got);
-      if (strcmp(got, want) != 0) why = "read-back differs";
-    } else {
-      why = "cannot reopen the file";
-    }
-    struct stat st;
-    if (unlink(path) != 0) {
-      if (!strcmp(why, "ok")) why = "delete failed";
-    } else if (stat(path, &st) == 0) {
-      if (!strcmp(why, "ok")) why = "file still there after delete";
-    } else {
-      CONSOLE.println("sd: deleted; the file is gone");
-    }
-    pass = !strcmp(why, "ok");
-  }
-  esp_vfs_fat_sdcard_unmount("/sd", card);
-  spi_bus_free(SPI2_HOST);
-  pins::idle();
-  result(name, pass, pass ? "card mounted, write / read-back / delete ok" : why);
 }
 
 // ------------------------------------------------------------------ RFID (RC522, SPI3)
@@ -507,17 +293,14 @@ bool cmdHw(const console::Args &a, console::Out &) {
 }
 }  // namespace
 
-void run(const std::string &what, const std::string &arg, const std::string &arg2) {
-  if (what == "sd") testSd();
-  else if (what == "sdbench") benchSd(arg.empty() ? SDMMC_FREQ_DEFAULT : atoi(arg.c_str()), arg2 == "force");
-  else if (what == "rfid") testRfid(arg.empty() ? 60 : (uint32_t)atoi(arg.c_str()));
+void run(const std::string &what, const std::string &arg, const std::string &) {
+  if (what == "rfid") testRfid(arg.empty() ? 60 : (uint32_t)atoi(arg.c_str()));
   else if (what == "beep") testBeep();
-  else CONSOLE.println("hw sd | hw sdbench [kHz [force]] | hw rfid [seconds] | hw beep");
+  else CONSOLE.println("hw rfid [seconds] | hw beep   (the SD card has its own command: sd)");
 }
 
 void begin() {
-  console::add({"hw", "sd|sdbench [kHz [force]]|rfid [s]|beep",
-                "bring-up tests (temporary): SD card, SD timing (default 20000 kHz), RFID reader (two cards), amplifier",
+  console::add({"hw", "rfid [s]|beep", "bring-up tests (temporary): RFID reader (two cards), amplifier",
                 "Hardware bring-up tests.", "diagnostics", console::SLOW, cmdHw});
 }
 

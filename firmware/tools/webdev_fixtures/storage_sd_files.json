@@ -1,0 +1,8 @@
+{
+ "vol": "sd", "dir": "/", "more": false, "count": 3,
+ "entries": [
+  {"name": "amiga", "dir": true, "bytes": 0, "mtime": "2026-11-28T09:12:40Z", "inLibrary": null, "inDrive": false, "system": false},
+  {"name": "Lemmings (Disk 1).adf", "dir": false, "bytes": 901120, "mtime": "2026-11-20T18:02:10Z", "inLibrary": null, "inDrive": false, "system": false},
+  {"name": "readme.txt", "dir": false, "bytes": 412, "mtime": null, "inLibrary": null, "inDrive": false, "system": false}
+ ]
+}

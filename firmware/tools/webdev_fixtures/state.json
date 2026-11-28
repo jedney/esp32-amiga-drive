@@ -1,4 +1,7 @@
 {
+ "sd": {"present": true, "mounted": true, "ejected": false, "type": "SDHC", "name": "SL16G", "fs": "FAT32",
+        "sizeMB": 15176, "freeMB": 15171, "cardMB": 15193, "mhz": 40, "forced": true, "error": ""},
+ "storage": {"orphans": 1, "orphanSectors": 12, "jobs": false},
  "sys": {
   "fw": "0.62",
   "uptimeS": 26,

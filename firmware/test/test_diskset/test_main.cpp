@@ -104,6 +104,22 @@ void test_program_images_are_write_protected() {
   TEST_ASSERT_TRUE(isProgramImage("builtin:test_a.adf"));
   TEST_ASSERT_TRUE(isProgramImage("embedded:dpaint1"));
   TEST_ASSERT_FALSE(isProgramImage("/images/test_a.adf"));
+  TEST_ASSERT_FALSE(isProgramImage("sd:/amiga/images/test_a.adf"));
+}
+
+// SD card paths (sd:/<path>) are accepted beside the drive's own storage; "sd:" without the
+// leading slash is not a path.
+void test_parse_sd_paths() {
+  ParseResult r = parse(
+      "lemmings,sd:/amiga/images/Lemmings 1.adf, !sd:/amiga/images/Lemmings 2.adf\n"
+      "bad,sd:amiga/x.adf\n");
+  TEST_ASSERT_EQUAL_UINT32(1, r.sets.size());
+  TEST_ASSERT_EQUAL_UINT32(2, r.sets[0].disks.size());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/images/Lemmings 1.adf", r.sets[0].disks[0].path.c_str());
+  TEST_ASSERT_FALSE(r.sets[0].disks[0].readOnly);
+  TEST_ASSERT_TRUE(r.sets[0].disks[1].readOnly);
+  TEST_ASSERT_EQUAL_UINT32(2, r.warnings.size());  // the bad path, then "no usable disks"
+  TEST_ASSERT_TRUE(r.warnings[0].find("sd:amiga/x.adf") != std::string::npos);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -414,6 +430,7 @@ int main(int, char **) {
   RUN_TEST(test_parse_errors);
   RUN_TEST(test_builtin_default_list_parses_cleanly);
   RUN_TEST(test_program_images_are_write_protected);
+  RUN_TEST(test_parse_sd_paths);
   RUN_TEST(test_insert_into_empty_drive_is_immediate);
   RUN_TEST(test_button_cycles_with_gap_and_wraps);
   RUN_TEST(test_single_disk_set_forces_a_change);

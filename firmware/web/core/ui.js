@@ -15,24 +15,32 @@ export function icon(id, cls = 'icon') {
  * An Amiga requester (a modal <dialog>): the positive action on the left, Cancel on the right.
  * Resolves true for the positive action, false for Cancel or Escape. Danger requesters must say
  * exactly what will happen: "Delete 3 disks? They go to the Trashcan and can be restored."
- *   requester({title, text | html, ok, okTip, cancel, cancelTip, danger})   cancel: null = OK only
+ *   requester({title, text | html, ok, okTip, cancel, cancelTip, danger, confirmText})   cancel: null = OK only
+ * confirmText: the positive action stays off until this exact text is typed (e.g. "FORMAT").
  */
 export function requester({ title = 'Retro Amiga Drive', text = '', html = '', ok = 'OK', okTip = 'Go ahead.',
-                            cancel = 'Cancel', cancelTip = 'Close this and change nothing.', danger = false } = {}) {
+                            cancel = 'Cancel', cancelTip = 'Close this and change nothing.', danger = false,
+                            confirmText = '' } = {}) {
   return new Promise(resolve => {
     const d = document.createElement('dialog');
     d.className = 'requester';
     d.setAttribute('aria-labelledby', 'req-title');
     d.innerHTML = `
       <div class="req-title" id="req-title">${esc(title)}</div>
-      <div class="req-body">${html || `<p>${esc(text)}</p>`}</div>
+      <div class="req-body">${html || `<p>${esc(text)}</p>`}
+        ${confirmText ? `<p class="req-confirm"><label>Type <strong>${esc(confirmText)}</strong> to confirm:
+          <input type="text" autocomplete="off" spellcheck="false" data-tip="Type ${esc(confirmText)} here, exactly as shown, to go ahead."></label></p>` : ''}</div>
       <div class="req-buttons">
-        <ard-button class="req-ok" tip="${esc(okTip)}" ${danger ? 'danger' : ''}>${esc(ok)}</ard-button>
+        <ard-button class="req-ok" tip="${esc(okTip)}" ${danger ? 'danger' : ''} ${confirmText ? `disabled why="Type ${esc(confirmText)} first."` : ''}>${esc(ok)}</ard-button>
         ${cancel === null ? '' : `<ard-button class="req-cancel" tip="${esc(cancelTip)}">${esc(cancel)}</ard-button>`}
       </div>`;
     const shell = document.getElementById('shell');
     let result = false;
-    d.querySelector('.req-ok').addEventListener('click', () => { result = true; d.close(); });
+    const okBtn = d.querySelector('.req-ok');
+    const typed = d.querySelector('.req-confirm input');
+    typed?.addEventListener('input', () => { okBtn.disabled = typed.value !== confirmText; });
+    typed?.addEventListener('keydown', e => { if (e.key === 'Enter' && typed.value === confirmText) { e.preventDefault(); result = true; d.close(); } });
+    okBtn.addEventListener('click', () => { result = true; d.close(); });
     d.querySelector('.req-cancel')?.addEventListener('click', () => d.close());
     d.addEventListener('close', () => {
       if (shell && !document.querySelector('dialog[open]')) shell.inert = false;
@@ -42,8 +50,8 @@ export function requester({ title = 'Retro Amiga Drive', text = '', html = '', o
     document.body.append(d);
     if (shell) shell.inert = true;
     d.showModal();
-    // A danger requester starts on Cancel, so Enter alone can't do the damage.
-    d.querySelector(danger && cancel !== null ? '.req-cancel button' : '.req-ok button')?.focus();
+    // A danger requester starts on Cancel (or the confirm field), so Enter alone can't do the damage.
+    (typed || d.querySelector(danger && cancel !== null ? '.req-cancel button' : '.req-ok button'))?.focus();
   });
 }
 

@@ -26,7 +26,7 @@ The server is `main/web.*` (guards, routing, workers, static files), `main/web_w
 ```json
 {"error": "invalid", "message": "Nothing was changed: Eject gap must be between 300 and 10000 ms.", "detail": {"drive.gapMs": "Eject gap must be between 300 and 10000 ms."}}
 ```
-`detail` is optional. Codes used so far: `forbidden`, `wrong_host`, `not_found`, `method` (405), `too_large`, `unsupported_type`, `bad_json`, `incomplete`, `invalid`, `no_set` (409), `busy`, `unsaved`, `scan_failed`, `internal`; the library (§8): `conflict` (409: a name or file already used, already in or not in the Trashcan), `in_drive` (409: the disk is in the drive, or in the collection in the drive: eject it first), `system` (409: a firmware disk can't be deleted or unprotected), `blocked` (409: a collection with a disk in the Trashcan can't be inserted), `missing` (404: the disk's file isn't there), `storage` (500: the change couldn't be saved; nothing changed), `locked` (503: the library was saved by newer firmware and can't be changed).
+`detail` is optional. Codes used so far: `forbidden`, `wrong_host`, `not_found`, `method` (405), `too_large`, `unsupported_type`, `bad_json`, `incomplete`, `invalid`, `no_set` (409), `busy`, `unsaved`, `scan_failed`, `internal`; the library (§8): `conflict` (409: a name or file already used, already in or not in the Trashcan), `in_drive` (409: the disk is in the drive, or in the collection in the drive: eject it first), `system` (409: a firmware disk can't be deleted or unprotected), `blocked` (409: a collection with a disk in the Trashcan can't be inserted), `missing` (404: the disk's file isn't there), `storage` (500: the change couldn't be saved; nothing changed), `locked` (503: the library was saved by newer firmware and can't be changed); storage (§9): `no_card` (409: the SD card isn't in), `in_library` (409: the file is a disk in the library, or in the Trashcan), `not_empty` (409: a folder with files in it), `storage` (409 from a move or file operation that can't be done now, e.g. the card is out or full).
 
 **Unknown paths.** `/api/*` → `404 {"error":"not_found"}`; a known path with the wrong method → `405 {"error":"method"}`. Any other GET path serves the web UI's file of that name, or `index.html` (client-side routes).
 
@@ -70,7 +70,7 @@ Every state provider at once (as the WebSocket's `state` message, §5), for clie
 Sets the clock from the browser's, only while it isn't set (no internet time on the setup network). → `{"set": true, "timeValid": true}`. `set` is false when the clock was already valid.
 
 ### `POST /api/system/restart` (async)
-Saves disk changes first (up to 30 s), replies, and restarts 0.5 s later. → `{"ok": true, "message": "The drive is restarting."}`. If the changes couldn't be saved: `503 {"error":"unsaved"}` and no restart.
+Saves disk changes first (up to 30 s), replies, and restarts 0.5 s later. → `{"ok": true, "message": "The drive is restarting."}`. If the changes couldn't be saved: `503 {"error":"unsaved"}` and no restart. While changes wait for an SD card that was taken out (§9, orphans): `409 {"error":"unsaved"}` (a restart would lose them).
 
 ## 3. Settings
 
@@ -127,7 +127,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `log` | `lines` (as `/api/log`), `gap: true` if lines were skipped | Every 100 ms while there are new lines (frames under 8 KB). New lines only: fetch history with `GET /api/log`. |
 | `cmdout` | `id`, `ok`, `text`; `busy: true` if no worker was free | Reply to `cmd` |
 | `toast` | `level` (`info`, `error`), `text` | Events for the user: "Joined …"; a disk going in ("Disk 2 of 4 of dpaint is in.", or an error when its file can't be read); "Disk ejected." (only when no other disk follows); "Changes saved." (only when saving took more than 1 s); an error when a save fails. Drive toasts are raised from the drive's event log in the main loop, never in the USB task. |
-| `job` | `id`, `kind`, `state`, `pct`, `msg` | Long jobs (uploads, OTA; later features) |
+| `job` | `id`, `kind`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `pct`, `msg`; moves (`kind` `move`) add `diskId`, `name`, `from`, `to` (`internal`/`sd`), `path` (the new file, when done), `done`, `total` (bytes), `batch`, `k`, `n` (k of n in a batch) | Long jobs: moving disk images (§9); later uploads, OTA. Sent on every state change and at most every 250 ms while running. |
 | `pong` | | Reply to `ping` |
 
 **Client → server**
@@ -152,6 +152,8 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `sys` | `fw`, `uptimeS`, `heapFree`, `heapMin` (internal RAM, bytes), `psramFree`, `psramMin`, `tempC` (chip, or null), `timeValid` | 2 s |
 | `rev` | `settings` (bumps on every settings change), `ui` (bumps when the manifest changes) | 250 ms |
 | `library` | `rev` (bumps on every library change: refetch lists when it moves), `disks`, `collections` (not in the Trashcan), `trash` (disks + collections in the Trashcan) | 250 ms |
+| `sd` | `present`, `mounted`, `ejected` (safely removed, still in), `type` (`SDSC`, `SDHC`, `SDXC`), `name`, `fs` (`FAT32`…), `sizeMB`, `freeMB`, `cardMB`, `mhz`, `forced` (the clock is above what the card agreed to), `error` (why a card that's there can't be used, plain language) | 500 ms |
+| `storage` | `orphans` (changes waiting for an SD card that was taken out), `orphanSectors`, `jobs` (a move is queued or running) | 500 ms |
 
 ## 6. Drive (DF0)
 
@@ -292,3 +294,71 @@ Merges a `disks.txt`: a disk per new file (write-protected for `!`), a collectio
  "saved": true, "problem": "", "pendingChecks": 0}
 ```
 `skippedAtBoot`: damaged journal lines skipped at the last start (a torn last line after a power cut). `saved: false` with `problem` when changes only last until a restart (no storage, or a journal from newer firmware). `pendingChecks`: disks whose size, CRC32, SHA-1 and volume aren't known yet.
+
+## 9. Storage and the SD card
+
+The drive's own memory (`internal`, paths `/…`) and the microSD card (`sd`, paths `sd:/…`), in `main/api_storage.cpp` (DESIGN §6, §14). Every route that touches files is **async**. Paths given in `dir` and `path` are within the volume: they start with `/`, with no `.` or `..` parts (`400 invalid` otherwise).
+
+### `GET /api/storage` (async)
+```json
+{"internal": {"totalB": 10354688, "usedB": 5754880, "freeB": 4599808},
+ "sd": {"present": true, "mounted": true, "ejected": false, "type": "SDHC", "name": "SL16G", "fs": "FAT32",
+        "totalB": 15913648128, "freeB": 15908634624, "usedB": 5013504, "cardB": 15931539456, "mhz": 40, "forced": true,
+        "error": "", "root": "sd:/amiga"},
+ "targets": {"images": "auto", "labels": "auto", "imagesNow": "sd", "imagesError": ""},
+ "orphans": [{"id": 1, "path": "sd:/amiga/images/savegame.adf", "name": "savegame.adf", "sectors": 12, "bytes": 901120,
+              "sinceS": 95, "otherCard": false}],
+ "trashBytes": 901120, "jobsBusy": false}
+```
+- `sd`: as the `sd` provider (§5) in bytes, plus `root` (the drive's folder on the card, setting `sd.root`). `ejected`: safely removed and still in. `error`: why a card that answers can't be used ("This card uses exFAT. The drive needs FAT32: …").
+- `targets`: the settings `storage.images` and `storage.labels` (`auto`, `internal`, `sd`; change them with `PATCH /api/settings`), where a new image would go now (`imagesNow`: `internal`, `sd`, or `""` with `imagesError` when the chosen card is out).
+- `orphans`: changes to disks whose SD card was taken out before they were saved. `otherCard`: a different card is in now. They last until power-off.
+
+### `GET /api/storage/{vol}/files?dir=/images` (async)
+`vol` is `internal` or `sd`; `dir` defaults to `/`. Folders first, then files, by name; at most 1000 (`more: true` beyond).
+```json
+{"vol": "internal", "dir": "/images", "more": false, "count": 6,
+ "entries": [{"name": "test_a.adf", "dir": false, "bytes": 901120, "mtime": "2026-11-28T09:12:40Z",
+              "inLibrary": "d9", "inDrive": false, "system": false}]}
+```
+`inLibrary`: the id of the library disk that uses the file, or `null`; `inTrash` (only when set): the id of a disk in the Trashcan the file belongs to; `inDrive`: it's the disk in the drive; `system`: the library's own data (`/db`), never deleted here. `mtime`: `null` when unknown. `409 no_card` for `sd` with the card out; `404 not_found` for a missing folder.
+
+### `GET /api/storage/{vol}/file?path=/images/x.adf` (async)
+Downloads any file (`application/octet-stream`, `Content-Disposition: attachment`), streamed.
+
+### `DELETE /api/storage/{vol}/files?path=…` (async)
+Deletes a file, or an empty folder, for good (not to the Trashcan). Refused: the library's data (`409 system`), a disk in the library or in the Trashcan (`409 in_library`: "Delete it from the Library instead."), the disk in the drive (`409 in_drive`), a folder with files (`409 not_empty`). → `{"ok": true, "message": "x.adf is deleted."}`.
+
+### `POST /api/storage/sd/format` `{"confirm": "FORMAT"}` (async, up to a few minutes)
+Erases the card and formats it as FAT32 (32 KB clusters), then makes the drive's folders again. Disks in the library whose files were on it show as missing. Refused without `confirm` (`400`), with a disk from the card in the drive (`409 in_drive`), while changes wait for a card (`409 unsaved`), while images are being moved (`409 busy`). Works on a card that can't be mounted (exFAT, NTFS, damaged) too. → `{"ok": true, "message": "The SD card is formatted (FAT32, 15.9 GB free) in 4 s."}`.
+
+### `POST /api/storage/sd/eject` (async)
+**Safely remove:** a disk from the card in the drive leaves it (its changes are saved), everything on the card is saved and its files closed, then it's unmounted. The drive doesn't use it again until it has been taken out and put back, or `…/mount`. → `{"ok": true, "ejectedDisk": false, "message": "You can take the SD card out now."}`. `409 no_card`.
+
+### `POST /api/storage/sd/mount` (async)
+Uses a safely removed card again without taking it out. → `{"ok": true, "message": "The SD card is ready."}`; `409 no_card` with the reason.
+
+### `POST /api/storage/sd/speedtest` (async)
+Writes 4 MB to `<root>/.speedtest`, reads it back comparing each block, deletes it. → `{"ok": true, "bytes": 4194304, "writeMBs": 0.98, "readMBs": 1.92, "message": "…"}`.
+
+### `POST /api/disks/{id}/move` `{"to": "sd" | "internal"}` (async)
+Queues the move of the disk's file to the other volume (DESIGN §6: copied, read back and compared with its CRC32, the record pointed at the copy, then the original deleted). → `202 {"ok": true, "job": 4, "message": "Moving the disk."}`; follow it with `job` messages (§5) or `GET /api/jobs`. Refused at once: a system disk (`409 system`), one in the Trashcan or already there (`409 conflict`), in the drive or in the collection in the drive (`409 in_drive`, "… Eject it first."), the card out (`409 storage`), the file missing (`404 not_found`), a bad `to` (`400`).
+
+### `POST /api/storage/move-all` `{"from": "internal", "to": "sd", "kind": "images"}` (async)
+Queues one move per disk on `from`, as one batch (`k` of `n` in the `job` messages). Disks that can't move are listed and stay. `kind: "labels"` moves nothing yet. → `202 {"ok": true, "batch": 2, "queued": 6, "jobs": [5, 6, …], "skipped": [{"id": "d1", "name": "dp5.2_1", "why": "… Eject it first."}], "message": "…"}` (`200` when nothing was queued).
+
+### `GET /api/jobs`
+The queued and running jobs, then the 16 most recent finished ones: `{"jobs": [{"id", "kind", "state", "diskId", "name", "from", "to", "path", "done", "total", "pct", "batch", "k", "n", "msg"}]}`.
+
+### `POST /api/jobs/{id}/cancel`
+Stops a running move (the original stays, the part file is deleted) or drops a queued one. → `{"ok": true, "message": "Stopping."}`; `404` when it has already finished.
+
+### `POST /api/storage/orphans/{id}/save` (async)
+Writes the whole disk, with the waiting changes, to `/images/<name>-recovered.adf` (a free name) in the drive's memory and adds it to the library. → `{"ok": true, "path": "/images/test_b-recovered.adf", "message": "…"}`; `409 storage` without space.
+
+### `POST /api/storage/orphans/{id}/discard`
+Throws the waiting changes away. → `{"ok": true, "message": "The changes were discarded."}`; `404` if they aren't waiting any more.
+
+**Toasts** (§5): "The SD card is ready: 15.9 GB free." on mounting; "The SD card was taken out."; "The SD card was removed before the Amiga's changes to 'X' were saved. Put the same card back to save them." (error); "The changes to 'X' were saved to the SD card." when the same card comes back.
+
+**Console:** `sd …` and `storage …` (DESIGN §8).

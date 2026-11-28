@@ -165,8 +165,12 @@ function drawSd(s) {
   const c = $('#chips .sd');
   c.hidden = s === undefined;
   if (!s) return;
-  c.querySelector('.t').textContent = s.present ? `SD: ${formatBytes(s.free)} free` : 'SD: none';
-  chipTip(c, s.present ? `The SD card has ${formatBytes(s.free)} free.` : 'There is no SD card in the drive.');
+  const free = formatBytes((s.freeMB || 0) * 1048576);
+  c.querySelector('.t').textContent = s.mounted ? `SD: ${free} free` : s.ejected ? 'SD: safe to remove'
+    : s.present ? 'SD: unusable' : 'SD: none';
+  chipTip(c, s.mounted ? `The SD card has ${free} free.`
+    : s.ejected ? 'The SD card was safely removed: you can take it out.'
+    : s.present ? `The SD card can't be used: ${s.error}` : 'There is no SD card in the drive.');
 }
 
 function drawRfid(r) {

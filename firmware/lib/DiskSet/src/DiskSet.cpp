@@ -76,8 +76,9 @@ ParseResult parse(const char *text) {
         r.warnings.push_back(where(lineNo) + "empty disk entry");
         continue;
       }
-      if (!startsWith(item, "builtin:") && !startsWith(item, "embedded:") && item[0] != '/') {
-        r.warnings.push_back(where(lineNo) + "bad path (want builtin:, embedded: or /...): " + item);
+      if (!startsWith(item, "builtin:") && !startsWith(item, "embedded:") && item[0] != '/' &&
+          !startsWith(item, "sd:/")) {
+        r.warnings.push_back(where(lineNo) + "bad path (want builtin:, embedded:, /... or sd:/...): " + item);
         continue;
       }
       if ((int)set.disks.size() == MAX_DISKS) {
