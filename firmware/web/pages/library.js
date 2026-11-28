@@ -6,7 +6,7 @@
 import Page from './page.js';
 import { on } from '../core/ws.js';
 import { href, navigate } from '../core/router.js';
-import { esc, formatBytes, icon, requester, timeAgo, toast } from '../core/ui.js';
+import { busy, esc, formatBytes, icon, requester, timeAgo, toast } from '../core/ui.js';
 import { fold } from '../core/fold.js';
 import { UploadQueue, CONVERT_TIP } from '../core/uploads.js';
 import { artwork, catalogueOn, describe, diskOf, entry } from '../core/catalogue.js';
@@ -52,6 +52,7 @@ const STATUS = {
   duplicate: 'Already there', refused: 'Not added', failed: 'Failed', cancelled: 'Stopped',
 };
 const baseName = p => (p || '').replace(/^.*[/:]/, '');
+export const copiedText = n => `${n === 1 ? 'One disk was' : `${n} disks were`} in another collection, so ${n === 1 ? 'it was' : 'they were'} copied for this one (each copy is a disk of its own).`;
 
 export default class LibraryPage extends Page {
   constructor() {
@@ -86,7 +87,7 @@ export default class LibraryPage extends Page {
               <ard-button class="add" icon="disk" tip="Choose Amiga disk images on this computer to add: ADF files, or ADZ and ZIP files with ADFs inside.">Add disks…</ard-button>
               <ard-button class="add-folder" icon="drawer" tip="Choose a folder: every disk image in it, and in the folders inside it, is added.">Add a folder…</ard-button>
               <ard-button class="blank" icon="floppy" tip="Make an empty, formatted disk — handy for game saves.">New blank disk…</ard-button>
-              <ard-button class="rescan" icon="cycle" tip="Look for disk images copied onto the SD card (or into the drive's memory) that aren't in the library yet, and for disks whose files have gone.">Rescan storage</ard-button>
+              <ard-button class="rescan" icon="cycle" tip="Look for disk images copied onto the SD card that aren't in the library yet, and add them: each folder in amiga/images becomes a collection. The drive also does this whenever the card goes in.">Rescan storage</ard-button>
             </div>
             <input type="file" class="pick-files" multiple accept=".adf,.adz,.gz,.zip,.dms,.ipf" data-tip-ok hidden>
             <input type="file" class="pick-folder" webkitdirectory multiple data-tip-ok hidden>
@@ -269,7 +270,7 @@ export default class LibraryPage extends Page {
     empty.innerHTML = rows.length ? '' : n
       ? `<ard-empty icon="disk" text="No disks match." hint="Change the search or the filters to see more."></ard-empty>`
       : `<ard-empty icon="disk" text="Your library is empty. Drag Amiga disk images (ADF) here, or use Add disks…"
-          hint="Lots of disks? Copy them onto the SD card on your computer (into amiga/images), put the card in the drive and click Rescan storage."
+          hint="Lots of disks? On your computer, copy them onto the SD card into amiga/images, one folder per game or program (amiga/images/Lemmings/…). Put the card back in the drive: each folder becomes a collection."
           action="Add disks…" action-tip="Choose Amiga disk images on this computer to add."></ard-empty>`;
     this.drawSelection();
   }
@@ -354,8 +355,8 @@ export default class LibraryPage extends Page {
     const disks = [...c.disks, ...sel.map(d => d.id).filter(x => !c.disks.includes(x))];
     if (disks.length > 10) return toast(`${c.name} would have ${disks.length} disks: a collection holds at most 10.`, { level: 'error' });
     try {
-      await this.api.patch(`/api/collections/${encodeURIComponent(id)}`, { disks });
-      toast(`Added to ${c.name}.`);
+      const r = await busy(this.api.patch(`/api/collections/${encodeURIComponent(id)}`, { disks }, { timeout: 300000 }));
+      toast(r.copied ? `Added to ${c.name}. ${copiedText(r.copied)}` : `Added to ${c.name}.`);
     } catch (e) {
       toast(e.message, { level: 'error' });
     }
@@ -378,8 +379,8 @@ export default class LibraryPage extends Page {
     const body = { name, title: titles.length === 1 ? titles[0] : '', disks: sel.map(x => x.id) };
     if (cat.length === sel.length && new Set(cat).size === 1) body.catalogueId = cat[0];
     try {
-      const c = await this.api.post('/api/collections', body);
-      toast(`Made the collection ${c.name}.`);
+      const c = await busy(this.api.post('/api/collections', body, { timeout: 300000 }));
+      toast(c.copied ? `Made the collection ${c.name}. ${copiedText(c.copied)}` : `Made the collection ${c.name}.`);
     } catch (e) {
       toast(e.message, { level: 'error' });
     }
@@ -569,8 +570,12 @@ export default class LibraryPage extends Page {
 
   onJob(m) {
     if (m.kind === 'rescan') {
-      if (m.state === 'running') this.drawRescan({ state: 'running', done: m.done, total: m.total, message: m.msg });
-      else this.api.get('/api/storage/rescan').then(s => this.drawRescan(s)).catch(e => toast(e.message, { level: 'error' }));
+      if (m.state === 'running') {
+        if (this.$('.rescan').busy || !this.$('.rescan-box').hidden) this.drawRescan({ state: 'running', done: m.done, total: m.total, message: m.msg });
+      } else {
+        if (this.$('.rescan').busy) this.api.get('/api/storage/rescan').then(s => this.drawRescan(s)).catch(e => toast(e.message, { level: 'error' }));
+        this.load();
+      }
     } else if (m.kind === 'move' && m.state !== 'queued' && m.state !== 'running') {
       if (m.state === 'failed') toast(`${m.name}: ${m.msg}`, { level: 'error' });
       this.load();
@@ -581,11 +586,11 @@ export default class LibraryPage extends Page {
     const box = this.$('.rescan-box');
     box.hidden = false;
     const b = this.$('.rescan');
-    if (s.state === 'running') {
+    if (s.state === 'running' || s.state === 'queued') {
       b.busy = true;
       if (!box.querySelector('ard-progress')) {
         box.innerHTML = `<h2>Rescan storage</h2><ard-progress label="Looking for disk images…"></ard-progress>
-          <div class="btn-row"><ard-button class="r-stop" tip="Stop looking. What was found so far is shown.">Stop</ard-button></div>`;
+          <div class="btn-row"><ard-button class="r-stop" tip="Stop reading files. Those read so far are added.">Stop</ard-button></div>`;
       }
       const bar = box.querySelector('ard-progress');
       bar.label = s.message || 'Looking for disk images…';
@@ -596,23 +601,17 @@ export default class LibraryPage extends Page {
     const r = s.report;
     if (!r) { box.hidden = true; return; }
     this.scan = r;
-    const imgs = r.found.filter(f => f.image && f.readable);
-    const other = r.found.filter(f => !f.image || !f.readable);
-    const where = loc => (loc === 'sd' ? 'on the SD card' : 'in the drive\'s memory');
-    const counts = ['sd', 'internal'].map(l => [l, imgs.filter(f => f.location === l).length]).filter(x => x[1]);
-    const head = imgs.length
-      ? `Found ${counts.map(([l, n]) => `${n} new disk ${n === 1 ? 'image' : 'images'} ${where(l)}`).join(' and ')}${r.cancelled ? ' (stopped early)' : ''}.`
-      : `No new disk images${r.sd ? '' : ' (the SD card isn\'t in, so it wasn\'t searched)'}.`;
-    box.innerHTML = `<h2>Rescan storage</h2><p>${esc(head)}</p>
-      ${imgs.length ? `<div class="btn-row"><ard-button class="r-all" tip="Tick every file in the list.">Select all</ard-button>
-          <ard-button class="r-none" tip="Untick every file in the list.">Select none</ard-button></div>
-        <div class="set-list found-list">${imgs.map((f, k) => `<label class="pick-row"><input type="checkbox" class="r-f" value="${k}" ${f.sameAs ? '' : 'checked'}
-            data-tip="Tick to add this file to the library.">
-            ${icon('disk', 'icon small')} <span>${esc(baseName(f.path))}${f.catalogue.length === 1 ? ` <span class="muted">${esc(f.catalogue[0].name)}, ${esc(diskOf(f.catalogue[0].disk, f.catalogue[0].of))}</span>` : ''}</span>
-            <span class="muted">${esc(f.volume)}${f.sameAs ? ` · the same as ${esc(f.sameAs.name)}` : ''}</span></label>`).join('')}</div>
-        <div class="btn-row"><ard-button class="r-import" icon="disk" tip="Add the ticked files to the library. They stay where they are.">Import</ard-button></div>` : ''}
-      ${other.length ? `<details><summary data-tip="Files that end in .adf but aren't the size of a disk image.">${other.length} other ${other.length === 1 ? 'file' : 'files'}</summary>
-        <ul>${other.map(f => `<li>${esc(f.path)}: ${f.readable ? `${esc(formatBytes(f.bytes))}, not the size of a disk image` : 'couldn\'t be read'}</li>`).join('')}</ul></details>` : ''}
+    const added = r.found.filter(f => f.outcome === 'added'), relinked = r.found.filter(f => f.outcome === 'relinked');
+    const other = r.found.filter(f => f.outcome === 'not_image' || f.outcome === 'unreadable' || f.outcome === 'skipped');
+    const row = f => `<li>${icon('disk', 'icon small')} ${esc(baseName(f.path))}
+        <span class="muted">${f.collection ? `in ${esc(f.collection.name)}` : 'no collection'}${f.catalogue.length === 1 ? ` · ${esc(f.catalogue[0].name)}, ${esc(diskOf(f.catalogue[0].disk, f.catalogue[0].of))}` : ''}${f.why ? ` · ${esc(f.why)}` : ''}</span></li>`;
+    box.innerHTML = `<h2>Rescan storage</h2><p>${esc(s.message)}${r.sd ? '' : ' (The SD card isn\'t in, so it wasn\'t searched.)'}</p>
+      ${added.length ? `<details open><summary data-tip="The disk images that were added, and the collection each went into.">${added.length} added</summary>
+        <ul class="found-list plain">${added.map(row).join('')}</ul></details>` : ''}
+      ${relinked.length ? `<details><summary data-tip="Disks whose files had moved, found again in their new place.">${relinked.length} found again</summary>
+        <ul class="plain">${relinked.map(f => `<li>${esc(f.path)}</li>`).join('')}</ul></details>` : ''}
+      ${other.length ? `<details><summary data-tip="Files ending in .adf that weren't added.">${other.length} not added</summary>
+        <ul class="plain">${other.map(f => `<li>${esc(f.path)}: ${f.outcome === 'not_image' ? `${esc(formatBytes(f.bytes))}, not the size of a disk image` : f.outcome === 'unreadable' ? 'couldn\'t be read' : esc(f.why)}</li>`).join('')}</ul></details>` : ''}
       ${r.missing.length ? `<div class="r-missing"><p>${r.missing.length} ${r.missing.length === 1 ? 'disk is' : 'disks are'} missing: ${r.missing.length === 1 ? 'its file has' : 'their files have'} gone.</p>
         <ul class="missing-list">${r.missing.map(m => `<li>${esc(m.name)} <span class="muted">${esc(m.path)}</span></li>`).join('')}</ul>
         <div class="btn-row"><ard-button class="r-forget" danger tip="Take the missing disks out of the library. Collections that use them lose them.">Remove from library</ard-button>
@@ -628,31 +627,6 @@ export default class LibraryPage extends Page {
     if (b.classList.contains('r-stop')) return this.api.post('/api/storage/rescan/cancel', {}).catch(() => {});
     if (b.classList.contains('r-close')) { box.hidden = true; box.innerHTML = ''; return; }
     if (b.classList.contains('r-leave')) { box.querySelector('.r-missing')?.remove(); return; }
-    if (b.classList.contains('r-all') || b.classList.contains('r-none'))
-      for (const c of box.querySelectorAll('.r-f')) c.checked = b.classList.contains('r-all');
-    if (b.classList.contains('r-import')) {
-      const imgs = r.found.filter(f => f.image && f.readable);
-      const pick = [...box.querySelectorAll('.r-f:checked')].map(c => imgs[Number(c.value)]);
-      if (!pick.length) return toast('Tick the files to add first.', { level: 'error' });
-      b.busy = true;
-      try {
-        const res = await this.api.post('/api/disks/import', { paths: pick.map(f => f.path) }, { timeout: 60000 });
-        toast(res.message, { level: res.failed.length ? 'error' : 'info' });
-        for (const f of res.failed) toast(`${baseName(f.path)}: ${f.message}`, { level: 'error' });
-        const added = res.added.map(a => {
-          const f = pick.find(x => x.path === a.path);
-          const c = f?.catalogue.length === 1 ? f.catalogue[0] : null;
-          return { id: a.id, name: a.name, suggest: f?.suggest, catalogue: c };
-        });
-        box.hidden = true;
-        await this.load();
-        if (await offerCollections(added)) this.load();
-      } catch (err) {
-        toast(err.message, { level: 'error' });
-      } finally {
-        b.busy = false;
-      }
-    }
     if (b.classList.contains('r-forget')) {
       if (!await requester({ title: 'Remove missing disks', danger: true, ok: 'Remove', okTip: 'Take them out of the library for good.',
         cancelTip: 'Keep them in the library.',

@@ -7,17 +7,19 @@
 #        embedded:<name>    diskimages/<name>.adf linked into the firmware (always write-protected)
 #        /images/<file>     onboard flash (LittleFS, from data/images/); prefix ! = read-only
 #        sd:/<path>         the SD card (FAT32); firmware/sdcard/ mirrors what goes on a fresh card
+# Image files live in images/<collection>/<file> (a disk in no collection: in images/); the
+# drive moves them there itself, and imports new folders it finds as collections.
 #
-# Deluxe Paint 5.2 on the SD card (sdcard/amiga/images/dp5.2_*.adf). At power-up the drive
+# Deluxe Paint 5.2 on the SD card (sdcard/amiga/images/dpaint/dp5.2_*.adf). At power-up the drive
 # inserts the first collection whose disks are all there, so without the card it's skipped.
-dpaint,sd:/amiga/images/dp5.2_1.adf,sd:/amiga/images/dp5.2_2.adf,sd:/amiga/images/dp5.2_3.adf,sd:/amiga/images/dp5.2_4.adf
+dpaint,sd:/amiga/images/dpaint/dp5.2_1.adf,sd:/amiga/images/dpaint/dp5.2_2.adf,sd:/amiga/images/dpaint/dp5.2_3.adf,sd:/amiga/images/dpaint/dp5.2_4.adf
 gamea,builtin:test_a.adf
 gameb,builtin:test_b.adf
 twodisk,builtin:test_c.adf,builtin:test_d.adf
 fourdisk,builtin:test_a.adf,builtin:test_b.adf,builtin:test_c.adf,builtin:test_d.adf
 # Writable copies in flash (the firmware creates them from the built-in disks if missing):
-filea,/images/test_a.adf
-savetest,/images/test_b.adf
+filea,/images/filea/test_a.adf
+savetest,/images/savetest/test_b.adf
 # More examples:
-# lemmings,/images/Lemmings.adf
-# monkey,/images/MI1_1.adf,/images/MI1_2.adf,/images/MI1_3.adf,/images/MI1_4.adf
+# lemmings,/images/lemmings/Lemmings.adf
+# monkey,/images/monkey/MI1_1.adf,/images/monkey/MI1_2.adf,/images/monkey/MI1_3.adf,/images/monkey/MI1_4.adf

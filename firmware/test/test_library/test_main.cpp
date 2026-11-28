@@ -650,6 +650,44 @@ void test_replay_3000_disks_quickly() {
   TEST_ASSERT_EQUAL_UINT32(750, r.toSets().sets.size());
 }
 
+// Where files belong: images/<collection folder>/<file>; one collection per file disk.
+void test_file_placement() {
+  Fixture f;
+  const std::string a = f.addDisk("a", "sd:/amiga/images/a.adf");
+  const std::string b = f.addDisk("b", "/images/old/b.adf");
+  const std::string loose = f.addDisk("loose", "sd:/amiga/images/deep/er/loose.adf");
+  const std::string sys = f.addDisk("sys", "builtin:test_a.adf");
+  const std::string c1 = f.addColl("Lemmings: Oh No", {a, b, sys});
+  const std::string c2 = f.addColl("lemmings oh no", {a});  // the same folder name, case aside
+  const std::string c3 = f.addColl("con", {b});
+  auto folders = f.lib.folders();
+  TEST_ASSERT_EQUAL_STRING("Lemmings Oh No", folders[c1].c_str());
+  TEST_ASSERT_EQUAL_STRING(("lemmings oh no (" + c2 + ")").c_str(), folders[c2].c_str());
+  TEST_ASSERT_EQUAL_STRING("con_", folders[c3].c_str());
+  // The oldest collection is a disk's home; the others need copies.
+  TEST_ASSERT_EQUAL_STRING(c1.c_str(), f.lib.homeOf(a)->id.c_str());
+  TEST_ASSERT_NULL(f.lib.homeOf(sys));
+  TEST_ASSERT_NULL(f.lib.homeOf(loose));
+  auto place = [&](const std::string &id, const char *dir) { return f.lib.placeFor(*f.lib.disk(id), dir, folders); };
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/images/Lemmings Oh No/a.adf", place(a, "sd:/amiga/images").c_str());
+  TEST_ASSERT_EQUAL_STRING("/images/Lemmings Oh No/b.adf", place(b, "/images").c_str());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/images/loose.adf", place(loose, "sd:/amiga/images").c_str());
+  TEST_ASSERT_EQUAL_STRING("", place(sys, "/images").c_str());
+  auto shared = f.lib.sharedFileDisks();
+  TEST_ASSERT_EQUAL(2, (int)shared.size());  // a in c2, b in c3 (the built-in disk is never copied)
+  for (auto &p : shared) TEST_ASSERT_TRUE((p.first == c2 && p.second == a) || (p.first == c3 && p.second == b));
+  // A collection in the Trashcan still holds its disks' files, after the live ones.
+  TEST_ASSERT_TRUE(f.lib.trash(Kind::Collection, c1).ok());
+  TEST_ASSERT_EQUAL_STRING(c2.c_str(), f.lib.homeOf(a)->id.c_str());
+  TEST_ASSERT_EQUAL_STRING(c3.c_str(), f.lib.homeOf(b)->id.c_str());
+  folders = f.lib.folders();
+  TEST_ASSERT_EQUAL_STRING("lemmings oh no", folders[c2].c_str());  // live collections choose first
+  TEST_ASSERT_EQUAL_STRING(("Lemmings Oh No (" + c1 + ")").c_str(), folders[c1].c_str());
+  TEST_ASSERT_TRUE(f.lib.purge(Kind::Collection, c2).ok());
+  TEST_ASSERT_EQUAL_STRING(c1.c_str(), f.lib.homeOf(a)->id.c_str());  // only the trashed one holds it now
+  TEST_ASSERT_EQUAL(0, (int)f.lib.sharedFileDisks().size());
+}
+
 // The file-name parser against the shared vectors (web/core/diskname.js passes the same ones:
 // tools/check_web_logic.mjs).
 void test_parse_disk_names() {
@@ -696,5 +734,6 @@ int main(int, char **) {
   RUN_TEST(test_replay_3000_disks_quickly);
   RUN_TEST(test_catalogue_links);
   RUN_TEST(test_parse_disk_names);
+  RUN_TEST(test_file_placement);
   return UNITY_END();
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W41).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W42).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -25,7 +25,9 @@ import requests
 import websocket
 
 TIMEOUT = 10
-DP2 = "sd:/amiga/images/dp5.2_2.adf"  # Deluxe Paint lives on the SD card
+DP2 = "sd:/amiga/images/dpaint/dp5.2_2.adf"  # Deluxe Paint lives on the SD card, in its collection's folder
+TA = "/images/filea/test_a.adf"  # the writable test copies, in their collections' folders
+TB = "/images/savetest/test_b.adf"
 
 
 class Fail(Exception):
@@ -617,7 +619,7 @@ class T:
         try:
             self.insert("filea")
             self.wait_drive(lambda x: x["set"] == "filea" and x["present"])
-            fa = self.disk_by_path("/images/test_a.adf")
+            fa = self.disk_by_path(TA)
             j = self.error_shape(self.send("DELETE", f"/api/disks/{fa['id']}"), 409, "in_drive")
             check("Eject it first" in j["message"], j["message"])
             self.restore_drive()  # dpaint, disk 1
@@ -745,9 +747,9 @@ class T:
         check(isinstance(s["orphans"], list) and isinstance(s["trashBytes"], int), f"storage {s}")
         st = self.get("/api/state").json()
         check("sd" in st and "storage" in st and "freeMB" in st["sd"], f"state lacks sd/storage: {list(st)}")
-        f = self.get("/api/storage/internal/files?dir=/images").json()
+        f = self.get("/api/storage/internal/files?dir=/images/filea").json()
         names = {e["name"]: e for e in f["entries"]}
-        check("test_a.adf" in names and names["test_a.adf"]["inLibrary"], f"/images {list(names)}")
+        check("test_a.adf" in names and names["test_a.adf"]["inLibrary"], f"/images/filea {list(names)}")
         root = self.get("/api/storage/internal/files").json()
         check(any(e["name"] == "db" and e["dir"] and e["system"] for e in root["entries"]), "no /db marked system")
         self.error_shape(self.get("/api/storage/internal/files?dir=/../db"), 400, "invalid")
@@ -759,12 +761,12 @@ class T:
         check("storage" in pages, f"pages {pages}")
         sd = s["sd"]
         card = f"{sd['type']} {sd['name']}, {sd['fs']}, {sd['freeB'] / 1e9:.1f} GB free, {sd['mhz']} MHz" if sd["mounted"] else "no card"
-        return f"internal {i['freeB'] // 1024} KB free; SD: {card}; /images lists {len(names)} entries"
+        return f"internal {i['freeB'] // 1024} KB free; SD: {card}; /images/filea lists {len(names)} entries"
 
     def W26(self):
         """move a disk to the SD card and back: the CRC32 matches, the files follow, it inserts from the card"""
         self.need_card()
-        d = self.disk_by_path("/images/test_a.adf")
+        d = self.disk_by_path(TA)
         crc = d["crc32"]
         check(crc, "the disk's checks haven't run yet")
         self.insert("gamea")
@@ -779,8 +781,9 @@ class T:
             f = {e["name"]: e for e in self.get(f"/api/storage/sd/files?dir={sdir}").json()["entries"]}
             name = g["path"].rsplit("/", 1)[1]
             check(name in f and f[name]["inLibrary"] == d["id"] and f[name]["bytes"] == 901120, f"SD files {list(f)}")
-            check("test_a.adf" not in {e["name"] for e in self.get("/api/storage/internal/files?dir=/images").json()["entries"]},
-                  "the original is still in /images")
+            left = self.get("/api/storage/internal/files?dir=/images/filea")  # the folder goes when it's empty
+            check(left.status_code == 404 or "test_a.adf" not in {e["name"] for e in left.json()["entries"]},
+                  "the original is still in /images/filea")
             self.insert("filea")
             x = self.wait_drive(lambda x: x["set"] == "filea" and x["present"])
             check(x["path"] == g["path"], f"inserted {x['path']}")
@@ -789,8 +792,8 @@ class T:
             self.move(d["id"], "internal")
             moved = False
             b = self.get(f"/api/disks/{d['id']}").json()
-            check(b["path"] == "/images/test_a.adf" and b["crc32"] == crc and not b["missing"], f"back {b}")
-            return f"{d['id']} -> {g['path']} -> /images/test_a.adf, CRC32 {crc} both ways ({j['total']} bytes); inserted from the card"
+            check(b["path"] == TA and b["crc32"] == crc and not b["missing"], f"back {b}")
+            return f"{d['id']} -> {g['path']} -> {TA}, CRC32 {crc} both ways ({j['total']} bytes); inserted from the card"
         finally:
             if moved:
                 self.insert("gamea")
@@ -801,12 +804,12 @@ class T:
 
     def W27(self):
         """deleting a file: library files, the library's data and bad paths are refused"""
-        j = self.error_shape(self.send("DELETE", "/api/storage/internal/files?path=/images/test_a.adf"), 409, "in_library")
+        j = self.error_shape(self.send("DELETE", f"/api/storage/internal/files?path={TA}"), 409, "in_library")
         check("Library" in j["message"], j["message"])
         self.error_shape(self.send("DELETE", "/api/storage/internal/files?path=/db/library.jsonl"), 409, "system")
         self.error_shape(self.send("DELETE", "/api/storage/internal/files?path=/images/../db"), 400, "invalid")
         self.error_shape(self.send("DELETE", "/api/storage/internal/files?path=/images/nosuch.adf"), 404, "not_found")
-        check("test_a.adf" in self.console("ls /images"), "the file went anyway")
+        check("test_a.adf" in self.console("ls /images/filea"), "the file went anyway")
         return "library file, /db, '..' and a missing file refused"
 
     def W28(self):
@@ -815,7 +818,7 @@ class T:
         try:
             self.insert("filea")
             self.wait_drive(lambda x: x["set"] == "filea" and x["present"])
-            fa = self.disk_by_path("/images/test_a.adf")
+            fa = self.disk_by_path(TA)
             j = self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "sd"}), 409, "in_drive")
             check("Eject it first" in j["message"], j["message"])
             self.restore_drive()  # dpaint, disk 1
@@ -825,7 +828,7 @@ class T:
             self.error_shape(self.send("POST", f"/api/disks/{sy['id']}/move", {"to": "sd"}), 409, "system")
             self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "internal"}), 409, "conflict")
             self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "moon"}), 400, "invalid")
-            check(self.get(f"/api/disks/{fa['id']}").json()["path"] == "/images/test_a.adf", "moved anyway")
+            check(self.get(f"/api/disks/{fa['id']}").json()["path"] == TA, "moved anyway")
             return "in the drive, in its collection, system, already there and a bad target refused"
         finally:
             self.restore_drive()
@@ -833,7 +836,7 @@ class T:
     def W29(self):
         """the card taken out (simulated) and back: state, missing disks, inserts refused; eject and mount"""
         self.need_card()
-        d = self.disk_by_path("/images/test_b.adf")
+        d = self.disk_by_path(TB)
         self.insert("gamea")
         self.wait_drive(lambda x: x["set"] == "gamea" and x["present"])
         moved = False
@@ -1104,47 +1107,75 @@ class T:
             time.sleep(0.5)
             self.purge(j["id"])
 
+    def put_file(self, vol, rel, data):
+        return self.s.put(self.base + f"/api/storage/{vol}/file", params={"path": rel}, data=data,
+                          headers={"X-ARD": "1", "Content-Type": "application/octet-stream"}, timeout=60)
+
+    def scan(self):
+        """POST /api/storage/rescan and wait for that scan's report."""
+        r = self.send("POST", "/api/storage/rescan")
+        check(r.status_code == 202, f"rescan {r.status_code} {r.text[:200]}")
+        want = r.json()["id"]
+        for _ in range(240):
+            time.sleep(0.5)
+            s = self.get("/api/storage/rescan").json()
+            if s["id"] >= want and s["state"] in ("done", "cancelled"):
+                return s
+        raise Fail("the scan didn't finish in 2 minutes")
+
     def W40(self):
-        """rescan: a file written onto the SD card is found (CRC, volume, name), imported, then removed"""
-        data = self.adf("test_c.adf")
-        rel = "/amiga/images/W40 Rescan (1990)(Tester)(Disk 1 of 2).adf"
-        r = self.s.put(self.base + "/api/storage/sd/file", params={"path": rel}, data=data,
-                       headers={"X-ARD": "1", "Content-Type": "application/octet-stream"}, timeout=60)
-        check(r.status_code == 201, f"PUT {r.status_code} {r.text[:200]}")
-        made = None
+        """files copied onto the card: a folder becomes a collection (disk order), a loose file a disk; raw file writes"""
+        c, d = bytearray(self.adf("test_c.adf")), bytearray(self.adf("test_d.adf"))
+        c[-1], d[-1] = 0x40, 0x41  # not duplicates of the test copies
+        folder = "/amiga/images/W40 Pair"
+        files = [(f"{folder}/W40 Pair (1990)(Tester)(Disk 2 of 2).adf", bytes(d)),
+                 (f"{folder}/W40 Pair (1990)(Tester)(Disk 1 of 2).adf", bytes(c)),
+                 ("/amiga/images/W40 loose.adf", bytes(c[:-1]) + b"\x42"),
+                 (f"{folder}/notes.adf", b"not a disk")]
+        for rel, data in files:
+            r = self.put_file("sd", rel, data)
+            check(r.status_code == 201, f"PUT {rel}: {r.status_code} {r.text[:200]}")
+        coll = None
         try:
-            self.error_shape(self.s.put(self.base + "/api/storage/sd/file", params={"path": rel}, data=b"x",
-                                        headers={"X-ARD": "1"}, timeout=30), 409, "exists")
-            self.error_shape(self.s.put(self.base + "/api/storage/internal/file", params={"path": "/db/x"}, data=b"x",
-                                        headers={"X-ARD": "1"}, timeout=30), 409, "system")
-            r = self.send("POST", "/api/storage/rescan")
-            check(r.status_code == 202, f"rescan {r.status_code} {r.text[:200]}")
-            s = {}
-            for _ in range(240):
-                time.sleep(0.5)
-                s = self.get("/api/storage/rescan").json()
-                if s["state"] != "running":
-                    break
-            check(s["state"] == "done", f"state {s['state']}: {s['message']}")
-            path = "sd:" + rel
-            f = next((x for x in s["report"]["found"] if x["path"] == path), None)
-            check(f and f["image"] and f["crc32"] == f"{zlib.crc32(data) & 0xFFFFFFFF:08x}" and f["volume"] == "TEST_C",
-                  f"found {f}")
-            check(f["suggest"] == {"base": "W40 Rescan", "n": 1, "of": 2, "year": 1990, "publisher": "Tester"}, f"suggest {f['suggest']}")
-            r = self.send("POST", "/api/disks/import", {"paths": [path, "sd:/amiga/images/no-such.adf"]})
-            j = r.json()
-            check(r.status_code == 200 and len(j["added"]) == 1 and len(j["failed"]) == 1, f"import {j}")
-            made = j["added"][0]["id"]
-            d = self.get(f"/api/disks/{made}").json()
-            check(d["path"] == path and d["title"] == "W40 Rescan" and d["year"] == 1990 and d["publisher"] == "Tester", f"record {d}")
-            again = self.send("POST", "/api/disks/import", {"paths": [path]}).json()
-            check(not again["added"] and again["failed"], f"second import {again}")
-            return f"found in {s['report']['finished'] or 'the scan'} with CRC and volume; imported as {made}; {len(s['report']['missing'])} missing"
+            self.error_shape(self.put_file("sd", files[0][0], b"x"), 409, "exists")
+            self.error_shape(self.put_file("internal", "/db/x", b"x"), 409, "system")
+            s = self.scan()
+            rep = s["report"]
+            check(s["state"] == "done" and rep["added"] == 3, f"scan {s['message']} added {rep['added']}")
+            by = {f["path"].rsplit("/", 1)[1]: f for f in rep["found"]}
+            loose = by["W40 loose.adf"]
+            check(loose["outcome"] == "added" and loose["collection"] is None, f"loose {loose}")
+            check(by["notes.adf"]["outcome"] == "not_image", f"notes {by['notes.adf']}")
+            check(rep["madeCollections"] == ["W40 Pair"], f"collections made {rep['madeCollections']}")
+            coll = self.coll_by_name("W40 Pair")
+            full = self.get(f"/api/collections/{coll['id']}").json()
+            names = [x["name"] for x in full["diskList"]]
+            check(names == ["W40 Pair (1990)(Tester)(Disk 1 of 2)", "W40 Pair (1990)(Tester)(Disk 2 of 2)"], f"order {names}")
+            d1 = self.get(f"/api/disks/{full['disks'][0]}").json()
+            check(d1["title"] == "W40 Pair" and d1["year"] == 1990 and d1["publisher"] == "Tester" and d1["volume"] == "TEST_C" and
+                  d1["path"] == f"sd:{folder}/W40 Pair (1990)(Tester)(Disk 1 of 2).adf", f"disk 1 {d1}")
+            again = self.scan()
+            check(again["report"]["added"] == 0, f"a second scan added {again['report']['added']}")
+            return f"{s['message']} Disks in order; a second scan adds nothing"
         finally:
-            if made:
-                self.purge(made)  # deletes the file too
-            else:
-                self.send("DELETE", f"/api/storage/sd/files?path={requests.utils.quote(rel)}")
+            if coll:
+                self.send("DELETE", f"/api/collections/{coll['id']}?permanent=1")
+            for dk in self.get("/api/disks", params={"q": "W40"}).json()["disks"]:
+                self.purge(dk["id"])
+            self.send("DELETE", f"/api/storage/sd/files?path={requests.utils.quote(folder + '/notes.adf')}")
+            time.sleep(1)
+            self.send("DELETE", f"/api/storage/sd/files?path={requests.utils.quote(folder)}")
+
+    def wait_path(self, disk_id, want, timeout=15):
+        """The storage task moves files in its spare time: wait for the disk's path."""
+        end = time.time() + timeout
+        p = None
+        while time.time() < end:
+            p = self.get(f"/api/disks/{disk_id}").json()["path"]
+            if p == want:
+                return p
+            time.sleep(0.5)
+        raise Fail(f"{disk_id} is at {p}, expected {want}")
 
     def W41(self):
         """download of the disk in the drive: gw write T5 onto a blank disk, then download at once: the writes are in it"""
@@ -1173,7 +1204,60 @@ class T:
             self.purge(j["id"])
 
 
-ALL = [f"W{i}" for i in range(1, 42)]
+    def W42(self):
+        """the layout: images/<collection>/<file>; renamed, shared (copied), in the drive (waits), no collection (back to images/)"""
+        data = bytearray(self.adf("test_c.adf"))
+        data[-1] = 0x42
+        r = self.upload(bytes(data), "W42 a.adf", location="sd", allowDuplicate="1")
+        check(r.status_code == 201, f"upload {r.status_code} {r.text[:200]}")
+        d = r.json()
+        root = "sd:/amiga/images/"
+        check(d["path"] == root + "W42 a.adf", f"a disk with no collection lives in images/: {d['path']}")
+        colls, copies = [], []
+        try:
+            r = self.send("POST", "/api/collections", {"name": "W42 Set: one", "disks": [d["id"]]})
+            check(r.status_code == 201, f"collection {r.status_code} {r.text[:200]}")
+            c1 = r.json()
+            colls.append(c1["id"])
+            self.wait_path(d["id"], root + "W42 Set one/W42 a.adf")
+            r = self.send("PATCH", f"/api/collections/{c1['id']}", {"name": "W42 Renamed"})
+            check(r.status_code == 200, f"rename {r.status_code}")
+            self.wait_path(d["id"], root + "W42 Renamed/W42 a.adf")
+            gone = self.get("/api/storage/sd/files", params={"dir": "/amiga/images/W42 Set one"})
+            check(gone.status_code == 404, "the old folder is still there")
+            # A second collection gets a copy of its own.
+            r = self.send("POST", "/api/collections", {"name": "W42 Other", "disks": [d["id"]]})
+            check(r.status_code == 201, f"second collection {r.status_code} {r.text[:200]}")
+            c2 = r.json()
+            colls.append(c2["id"])
+            check(c2["copied"] == 1 and c2["disks"][0] != d["id"], f"copied {c2.get('copied')} disks {c2['disks']}")
+            copies.append(c2["disks"][0])
+            self.wait_path(c2["disks"][0], root + "W42 Other/W42 a.adf")
+            check(self.get(f"/api/disks/{d['id']}").json()["path"] == root + "W42 Renamed/W42 a.adf", "the original moved")
+            # The collection in the drive keeps its files where they are until it's out.
+            self.insert("W42 Renamed")
+            self.wait_drive(lambda x: x["set"] == "W42 Renamed" and x["present"])
+            self.send("PATCH", f"/api/collections/{c1['id']}", {"name": "W42 Inserted"})
+            time.sleep(3)
+            check(self.get(f"/api/disks/{d['id']}").json()["path"] == root + "W42 Renamed/W42 a.adf", "moved while in the drive")
+            check(self.get("/api/state").json()["drive"]["present"], "the disk left the drive")
+            self.send("POST", "/api/drive/eject")
+            self.wait_path(d["id"], root + "W42 Inserted/W42 a.adf")
+            # No collection: back to images/.
+            self.send("DELETE", f"/api/collections/{c1['id']}?permanent=1")
+            colls.remove(c1["id"])
+            self.wait_path(d["id"], root + "W42 a.adf")
+            return "into its folder, renamed with it, copied for a second collection, held while in the drive, back to images/"
+        finally:
+            self.send("POST", "/api/drive/eject")
+            for c in colls:
+                self.send("DELETE", f"/api/collections/{c}?permanent=1")
+            for i in [d["id"], *copies]:
+                self.purge(i)
+            self.restore_drive()
+
+
+ALL = [f"W{i}" for i in range(1, 43)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 

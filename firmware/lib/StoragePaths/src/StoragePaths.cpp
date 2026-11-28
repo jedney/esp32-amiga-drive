@@ -120,8 +120,9 @@ std::string withSuffix(std::string_view path, std::string_view suffix) {
   return std::string(path.substr(0, cut)) + std::string(suffix) + std::string(path.substr(cut));
 }
 
-std::string safeImageName(std::string_view given) {
-  // Valid UTF-8 only, the forbidden characters dropped, white space collapsed.
+namespace {
+// Valid UTF-8 only, / \ : * ? " < > | , and control characters dropped, white space collapsed.
+std::string cleanChars(std::string_view given) {
   std::string o;
   bool space = false;
   for (size_t i = 0; i < given.size();) {
@@ -149,6 +150,28 @@ std::string safeImageName(std::string_view given) {
     o.append(given.substr(i, len));
     i += len;
   }
+  return o;
+}
+
+void trimEnds(std::string &o) {
+  size_t a = 0;
+  while (a < o.size() && (o[a] == ' ' || o[a] == '.')) a++;
+  o.erase(0, a);
+  while (!o.empty() && (o.back() == ' ' || o.back() == '.')) o.pop_back();
+}
+
+// Cut to at most n bytes, never inside a character.
+void cutTo(std::string &o, size_t n) {
+  if (o.size() <= n) return;
+  size_t cut = n;
+  while (cut > 0 && ((unsigned char)o[cut] & 0xC0) == 0x80) cut--;
+  o.resize(cut);
+  trimEnds(o);
+}
+}  // namespace
+
+std::string safeImageName(std::string_view given) {
+  std::string o = cleanChars(given);
   auto endsWithNoCase = [&](const char *ext) {
     const size_t n = strlen(ext);
     if (o.size() < n) return false;
@@ -161,20 +184,26 @@ std::string safeImageName(std::string_view given) {
       o.resize(o.size() - strlen(ext));
       break;
     }
-  auto trimEnds = [&]() {
-    size_t a = 0;
-    while (a < o.size() && (o[a] == ' ' || o[a] == '.')) a++;
-    o.erase(0, a);
-    while (!o.empty() && (o.back() == ' ' || o.back() == '.')) o.pop_back();
-  };
-  trimEnds();
-  if (o.size() > 116) {
-    size_t cut = 116;
-    while (cut > 0 && ((unsigned char)o[cut] & 0xC0) == 0x80) cut--;  // not inside a character
-    o.resize(cut);
-    trimEnds();
-  }
+  trimEnds(o);
+  cutTo(o, 116);
   return o.empty() ? "" : o + ".adf";
+}
+
+std::string safeFolderName(std::string_view name) {
+  std::string o = cleanChars(name);
+  trimEnds(o);
+  cutTo(o, 100);
+  if (o.empty()) return o;
+  // Windows' reserved device names, alone or before an extension.
+  std::string stem = o.substr(0, o.find('.'));
+  for (char &c : stem) c = (char)toupper((unsigned char)c);
+  static const char *const R[] = {"CON", "PRN", "AUX", "NUL"};
+  bool reserved = false;
+  for (const char *r : R) reserved |= stem == r;
+  if (stem.size() == 4 && (stem.compare(0, 3, "COM") == 0 || stem.compare(0, 3, "LPT") == 0) && stem[3] >= '1' && stem[3] <= '9')
+    reserved = true;
+  if (reserved) o += '_';
+  return o;
 }
 
 void trackSpan(uint32_t &lo, uint32_t &hi, uint32_t trackBytes, uint32_t size) {

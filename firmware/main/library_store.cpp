@@ -22,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <memory_resource>
+#include <mutex>
 #include <set>
 
 #include "AdfDir.h"
@@ -94,6 +95,16 @@ std::set<string> missing_;  // disk ids whose file isn't there
 std::set<string> stale_;    // disk ids whose file changed since their checks
 std::set<string> failed_;   // disk ids whose checks couldn't be made (not retried until reload)
 std::map<string, string> catLooked_;  // disk id -> the CRC32 last looked up in the catalogue (this boot)
+std::set<string> placeFailed_;    // disk ids whose file couldn't be moved where it belongs (until the next change)
+std::set<string> unshareFailed_;  // "<collection>/<disk>" copies that couldn't be made (until the next change)
+std::atomic<bool> scanWanted{false};  // scan the images dirs for new files in the storage task's spare time
+
+// The storage task's spare-time jobs, defined further down.
+bool importStep();
+bool placeOne();
+bool unshareOne();
+bool copyDisk(const string &id, string *newId, string *err);
+void removeEmptyDirs(string dir, const string &stop);
 size_t journalLines = 0, skippedLines = 0;
 uint32_t compactions = 0;
 string lastCompaction;
@@ -217,6 +228,8 @@ void changed() {
   recount();
   media::setSets(lib->toSets());
   rev_++;
+  placeFailed_.clear();
+  unshareFailed_.clear();
 }
 
 void checkMissing(const Disk &d) {
@@ -638,6 +651,7 @@ void idleWork() {
     compactNow(nullptr);
     return;
   }
+  if (importStep() || placeOne() || unshareOne()) return;
   if (!checkOne()) recogniseSome();
 }
 
@@ -835,7 +849,7 @@ bool cmdLibrary(const Args &a, Out &out) {
     return true;
   }
   if (a[1] == "rescan") {
-    out.printf("  %d image file(s) added as disks without a collection\n", rescan());
+    out.printf("  scan %d: looking for new image files (folders become collections); the result goes to the log\n", rescan());
     return true;
   }
   return false;
@@ -850,7 +864,7 @@ void registerCommands() {
   add({"trash", "[empty]", "list the Trashcan, or empty it (deletes the files)",
        "List the disks and collections in the Trashcan, or empty it for good.", "storage", 0, cmdTrash});
   add({"library", "stats|compact|export|rescan",
-       "library counts and journal size; rewrite the journal; print it as disks.txt; add image files in /images it lacks",
+       "library counts and journal size; rewrite the journal; print it as disks.txt; import new image files (folders become collections)",
        "Library counts and maintenance.", "storage", 0, cmdLibrary});
 }
 
@@ -889,7 +903,9 @@ void begin(bool storageOk) {
   media::setStorageHooks(idleWork, onFlushed);
   sdcard::onEvent([](sdcard::Event e, uint64_t, bool) {
     if (e != sdcard::Event::Unmounting) recheckSd(e == sdcard::Event::Mounted);
+    if (e == sdcard::Event::Mounted) scanWanted = true;  // files copied onto the card on a PC
   });
+  scanWanted = true;  // at power-up too
 }
 
 bool hasJournal() {
@@ -916,10 +932,66 @@ Result putDisk(const Disk &d) {
   return r;
 }
 
-Result putCollection(const Collection &c) {
+namespace {
+bool holds(const Collection &c, const string &diskId) {
+  for (const library::Str &x : c.disks)
+    if (S(x) == diskId) return true;
+  return false;
+}
+}  // namespace
+
+Result putCollection(const Collection &c, int *copied) {
+  if (copied) *copied = 0;
+  Collection x(c);
+  // File disks newly put into it that another collection holds: each gets a copy of its own.
+  std::vector<size_t> need;
+  {
+    Lock l;
+    const Collection *old = x.id.empty() ? nullptr : lib->collection(x.id);
+    for (size_t i = 0; i < x.disks.size(); i++) {
+      const string id = S(x.disks[i]);
+      if (old && holds(*old, id)) continue;  // already in it (older sharing: the storage task copies)
+      const Disk *d = lib->disk(id);
+      if (!d || d->system || !d->trashed.empty() || !isFile(S(d->path))) continue;
+      for (const Collection *o : lib->collectionsUsing(id))
+        if (S(o->id) != S(x.id)) {
+          need.push_back(i);
+          break;
+        }
+    }
+  }
+  if (need.empty()) {
+    Lock l;
+    Result r = lib->putCollection(x);
+    if (r.ok()) changed();
+    return r;
+  }
+  const string bad = Library::checkName(x.name, "The collection's name");
+  if (!bad.empty()) return Result::fail(Err::Invalid, bad);
+  std::vector<string> made;
+  for (size_t i : need) {
+    string nid, err, name = S(x.disks[i]);
+    {
+      Lock l;
+      if (const Disk *d = lib->disk(name)) name = S(d->name);
+    }
+    if (!copyDisk(S(x.disks[i]), &nid, &err)) {
+      for (const string &m : made) purge(Kind::Disk, m);
+      return Result::fail(Err::Storage, name + " is in another collection, and the copy for this one couldn't be made: " + err);
+    }
+    x.disks[i].assign(nid);
+    made.push_back(nid);
+  }
   Lock l;
-  Result r = lib->putCollection(c);
-  if (r.ok()) changed();
+  Result r = lib->putCollection(x);
+  if (!r.ok()) {
+    for (const string &m : made) purge(Kind::Disk, m);
+    return r;
+  }
+  changed();
+  if (copied) *copied = (int)made.size();
+  CONSOLE.printf("library: %u disk(s) copied for %s (a disk's file belongs to one collection)\n", (unsigned)made.size(),
+                 S(x.name).c_str());
   return r;
 }
 
@@ -969,6 +1041,7 @@ Result trash(Kind k, const string &id) {
   }
   Result r = lib->trash(k, id);
   if (!r.ok() && moved) renameFile(to, from);
+  if (r.ok() && moved) removeEmptyDirs(string(storepath::dirName(from)), storage::imagesDir(storepath::volumeOf(from)));
   if (r.ok()) changed();
   return r;
 }
@@ -1025,6 +1098,7 @@ Result purge(Kind k, const string &id) {
   if (isFile(file) && exists(file)) {
     FileLock fl;
     if (!deleteFile(file)) CONSOLE.printf("  ! library: %s couldn't be deleted\n", file.c_str());
+    else removeEmptyDirs(string(storepath::dirName(file)), storage::imagesDir(storepath::volumeOf(file)));
   }
   missing_.erase(id);
   stale_.erase(id);
@@ -1070,13 +1144,15 @@ Result moveDisk(const string &id, storepath::Volume to, const std::function<bool
   if (freeB < (uint64_t)size + 64 * 1024)
     return Result::fail(Err::Storage, toSd ? "There isn't enough free space on the SD card."
                                            : "There isn't enough space in the drive's memory. Empty the Trashcan, or move other disks to the SD card first.");
-  const string dir = storage::imagesDir(to);
-  mkdirs(dir);
   string dst;
   {
     Lock l;
-    dst = storepath::uniquePath(storepath::join(dir, storepath::fileName(src)),
-                                [&](const string &p) { return lib->diskByPath(p) != nullptr || exists(p) || exists(p + ".part"); });
+    // Into its collection's folder on the other volume (images/<collection>/<file>).
+    const Disk *d = lib->disk(id);
+    string want = d ? lib->placeFor(*d, storage::imagesDir(to), lib->folders()) : "";
+    if (want.empty()) want = storepath::join(storage::imagesDir(to), storepath::fileName(src));
+    mkdirs(string(storepath::dirName(want)));
+    dst = storepath::uniquePath(want, [&](const string &p) { return lib->diskByPath(p) != nullptr || exists(p) || exists(p + ".part"); });
   }
   if (dst.empty()) return Result::fail(Err::Storage, "No free file name was found for the copy.");
   const string part = dst + ".part";
@@ -1170,6 +1246,7 @@ Result moveDisk(const string &id, storepath::Volume to, const std::function<bool
     FileLock fl;  // not while a background check has the original open
     if (!deleteFile(src)) CONSOLE.printf("  ! library: %s couldn't be deleted after the move\n", src.c_str());
   }
+  removeEmptyDirs(string(storepath::dirName(src)), storage::imagesDir(storepath::volumeOf(src)));
   *newPath = dst;
   return {};
 }
@@ -1220,11 +1297,16 @@ Result addImage(const uint8_t *data, size_t n, NewImage &img, string *path, stri
     const Collection *c = lib->collection(img.collection);
     if (!c || !c->trashed.empty()) return Result::fail(Err::NotFound, "There's no collection " + img.collection + ".");
   }
-  const string dir = storage::imagesDir(img.volume);
-  mkdirs(dir);
+  string dir = storage::imagesDir(img.volume);
   string dst;
   {
     Lock l;
+    if (!img.collection.empty()) {  // straight into its collection's folder
+      const auto folders = lib->folders();
+      const auto it = folders.find(img.collection);
+      if (it != folders.end()) dir = storepath::join(dir, it->second);
+    }
+    mkdirs(dir);
     dst = storepath::uniquePath(storepath::join(dir, img.fileName),
                                 [&](const string &p) { return lib->diskByPath(p) != nullptr || exists(p) || exists(p + ".part"); });
   }
@@ -1293,86 +1375,6 @@ void walkImages(const string &dir, int depth, std::vector<std::pair<string, uint
 }
 }  // namespace
 
-ScanReport scanStorage(const std::function<bool(size_t, size_t, const string &)> &progress) {
-  ScanReport rep;
-  std::vector<std::pair<string, uint32_t>> files;
-  if (fsOk) walkImages("/images", 4, &files);
-  if (sdcard::mounted()) {
-    sdcard::Busy b;
-    if (b) {
-      walkImages(sdcard::folder("images"), 4, &files);
-      rep.sd = true;
-    }
-  }
-  {
-    Lock l;
-    std::vector<std::pair<string, uint32_t>> fresh;
-    for (auto &f : files)
-      if (!lib->diskByPath(f.first)) fresh.push_back(f);
-    files.swap(fresh);
-  }
-  constexpr uint32_t CHUNK = 32 * 1024;
-  uint8_t *buf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  for (size_t i = 0; i < files.size(); i++) {
-    if (!progress(i, files.size(), files[i].first)) {
-      rep.cancelled = true;
-      break;
-    }
-    FoundFile ff;
-    ff.path = files[i].first;
-    ff.bytes = files[i].second;
-    ff.image = ff.bytes == amfm::DD_IMAGE_BYTES || ff.bytes == amfm::HD_IMAGE_BYTES;
-    if (ff.image && buf) {
-      std::unique_ptr<sdcard::Busy> busy;
-      if (onSd(ff.path)) busy.reset(new sdcard::Busy);
-      FILE *f = (!busy || *busy) ? fopen(media::fullPath(ff.path).c_str(), "rb") : nullptr;
-      uint32_t crc = 0, got = 0;
-      uint8_t boot[4] = {}, root[512] = {};
-      const uint32_t rootAt = ff.bytes / 2;
-      for (size_t n; f && (n = fread(buf, 1, CHUNK, f)) > 0; got += n) {
-        crc = adffmt::crc32(buf, n, crc);
-        if (got == 0) memcpy(boot, buf, 4);
-        if (rootAt >= got && rootAt + 512 <= got + n) memcpy(root, buf + (rootAt - got), 512);
-        taskYIELD();
-      }
-      if (f) fclose(f);
-      ff.readable = f && got == ff.bytes;
-      if (ff.readable) {
-        ff.crc32 = adffmt::crcHex(crc);
-        struct Blocks {
-          const uint8_t *root;
-          uint32_t at;
-        } bl{root, rootAt / 512};
-        adfdir::ReadBlock rb = [](void *ctx, uint32_t n, uint8_t *out) {
-          const Blocks *b = (const Blocks *)ctx;
-          if (n != b->at) return false;
-          memcpy(out, b->root, 512);
-          return true;
-        };
-        string v;
-        if (adfdir::volumeName(rb, &bl, ff.bytes / 512, v)) ff.volume = adfdir::latin1ToUtf8(v);
-        if (memcmp(boot, "DOS", 3) == 0) ff.dos = adfdir::dosTypeName(boot[3]);
-        Lock l;
-        for (const Disk *d : lib->disks())
-          if (S(d->crc32) == ff.crc32 && d->bytes == ff.bytes) {
-            ff.sameAs = S(d->id);
-            ff.sameAsName = S(d->name);
-            break;
-          }
-      }
-    }
-    rep.found.push_back(std::move(ff));
-  }
-  heap_caps_free(buf);
-  Lock l;
-  failed_.clear();
-  checkAllMissing();
-  for (const Disk *d : lib->disks())
-    if (missing_.count(S(d->id))) rep.missing.push_back(S(d->id));
-  rev_++;
-  return rep;
-}
-
 Result importFile(const string &path) {
   const string bad = Library::checkPath(path);
   if (!bad.empty()) return Result::fail(Err::Invalid, bad);
@@ -1402,6 +1404,676 @@ Result importFile(const string &path) {
   if (const Disk *x = lib->disk(r.id)) checkMissing(*x);
   changed();
   return r;
+}
+
+// ------------------------------------------------------------------ the layout: files where they belong
+namespace {
+// Removes dir and its parents up to (not including) stop while they're empty.
+void removeEmptyDirs(string dir, const string &stop) {
+  while (dir.size() > stop.size() && dir.compare(0, stop.size() + 1, stop + "/") == 0) {
+    std::unique_ptr<sdcard::Busy> b;
+    if (onSd(dir)) {
+      b.reset(new sdcard::Busy);
+      if (!*b) return;
+    }
+    if (rmdir(media::fullPath(dir).c_str()) != 0) return;
+    dir = string(storepath::dirName(dir));
+  }
+}
+
+// Moves one file to where it belongs (lib/Library placeFor). Not a disk of the collection in the
+// drive: media follows the inserted disk by its path. Returns false when every file is in place.
+bool placeOne() {
+  Lock l;
+  const auto folders = lib->folders();
+  string id, from, want;
+  for (const Disk *d : lib->disks()) {
+    const string i = S(d->id), p = S(d->path);
+    if (!isFile(p) || missing_.count(i) || placeFailed_.count(i)) continue;
+    const storepath::Volume v = storepath::volumeOf(p);
+    if (v == storepath::Volume::Sd && !sdcard::mounted()) continue;
+    const string w = lib->placeFor(*d, storage::imagesDir(v), folders);
+    // FAT doesn't tell case apart: a folder "LEMMINGS" is the collection Lemmings' folder.
+    if (w.empty() || w == p || (v == storepath::Volume::Sd && library::iequals(w, p))) continue;
+    if (!inDrive(*d).ok()) continue;
+    id = i;
+    from = p;
+    want = w;
+    break;
+  }
+  if (id.empty()) return false;
+  mkdirs(string(storepath::dirName(want)));
+  const string dst = storepath::uniquePath(want, [&](const string &p) {
+    return lib->diskByPath(p) != nullptr || exists(p) || exists(p + ".part");
+  });
+  FileLock fl;  // not while a background check has the file open
+  if (dst.empty() || !renameFile(from, dst)) {
+    placeFailed_.insert(id);
+    CONSOLE.printf("  ! library: %s couldn't be moved to %s\n", from.c_str(), want.c_str());
+    return true;
+  }
+  Disk n(*lib->disk(id));
+  n.path.assign(dst);
+  const Result r = lib->putDisk(n);
+  if (!r.ok()) {
+    renameFile(dst, from);
+    placeFailed_.insert(id);
+    CONSOLE.printf("  ! library: %s couldn't be moved: %s\n", from.c_str(), r.message.c_str());
+    return true;
+  }
+  removeEmptyDirs(string(storepath::dirName(from)), storage::imagesDir(storepath::volumeOf(from)));
+  if (const Disk *x = lib->disk(id)) checkMissing(*x);
+  changed();
+  CONSOLE.printf("library: %s -> %s\n", from.c_str(), dst.c_str());
+  return true;
+}
+
+// Copies a file (VFS paths) of `size` bytes, reading the copy back: true when it matches.
+bool copyVerified(const string &from, const string &to, long size) {
+  constexpr uint32_t CHUNK = 32 * 1024;
+  uint8_t *buf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!buf) return false;
+  FILE *in = fopen(from.c_str(), "rb");
+  FILE *out = in ? fopen(to.c_str(), "wb") : nullptr;
+  uint32_t crc = 0;
+  long done = 0;
+  bool ok = in && out;
+  while (ok && done < size) {
+    const uint32_t n = std::min<uint32_t>(CHUNK, (uint32_t)(size - done));
+    ok = fread(buf, 1, n, in) == n && fwrite(buf, 1, n, out) == n;
+    crc = adffmt::crc32(buf, n, crc);
+    done += n;
+    taskYIELD();
+  }
+  if (out) {
+    ok = fflush(out) == 0 && fsync(fileno(out)) == 0 && ok;
+    ok = fclose(out) == 0 && ok;
+  }
+  if (in) fclose(in);
+  if (ok) {
+    uint32_t back = 0;
+    long got = 0;
+    FILE *f = fopen(to.c_str(), "rb");
+    for (size_t n; f && (n = fread(buf, 1, CHUNK, f)) > 0; got += (long)n) back = adffmt::crc32(buf, n, back);
+    if (f) fclose(f);
+    ok = got == size && back == crc;
+  }
+  heap_caps_free(buf);
+  return ok;
+}
+
+// A copy of a file disk: the file next to the images dir's others (the placement then moves it
+// into its collection's folder), and a record with the same details. *newId: the copy.
+bool copyDisk(const string &id, string *newId, string *err) {
+  Disk orig;
+  string src;
+  {
+    Lock l;
+    const Disk *d = lib->disk(id);
+    if (!d) {
+      *err = "There's no disk " + id + ".";
+      return false;
+    }
+    orig = *d;
+    src = S(d->path);
+  }
+  if (!isFile(src)) {
+    *err = "it has no file to copy.";
+    return false;
+  }
+  if (media::fileInUse(src)) media::flushNow(30000);  // the Amiga's latest changes first
+  const long size = sizeOf(src);
+  if (size <= 0) {
+    *err = onSd(src) && !sdcard::mounted() ? string(sdcard::notIn()) : "its file isn't there.";
+    return false;
+  }
+  const storepath::Volume v = storepath::volumeOf(src);
+  const string room = roomFor(v, (uint64_t)size);
+  if (!room.empty()) {
+    *err = room;
+    return false;
+  }
+  const string dir = storage::imagesDir(v);
+  mkdirs(dir);
+  string dst;
+  {
+    Lock l;
+    dst = storepath::uniquePath(storepath::join(dir, storepath::fileName(src)), [&](const string &p) {
+      return lib->diskByPath(p) != nullptr || exists(p) || exists(p + ".part");
+    });
+  }
+  if (dst.empty()) {
+    *err = "no free file name was found for the copy.";
+    return false;
+  }
+  bool ok;
+  {
+    FileLock fl;  // the Trashcan doesn't move the original meanwhile
+    std::unique_ptr<sdcard::Busy> busy;
+    if (v == storepath::Volume::Sd) {
+      busy.reset(new sdcard::Busy);
+      if (!*busy) {
+        *err = sdcard::notIn();
+        return false;
+      }
+    }
+    const string part = media::fullPath(dst) + ".part";
+    ok = copyVerified(media::fullPath(src), part, size);
+    if (ok) ok = rename(part.c_str(), media::fullPath(dst).c_str()) == 0;
+    if (!ok) unlink(part.c_str());
+  }
+  if (v == storepath::Volume::Sd) sdcard::noteWritten();
+  if (!ok) {
+    *err = v == storepath::Volume::Sd ? "writing to the SD card failed." : "writing to the drive's memory failed.";
+    return false;
+  }
+  Lock l;
+  Disk n(orig);
+  n.id.clear();
+  n.path.assign(dst);
+  n.added.clear();
+  n.updated.clear();
+  n.label.clear();
+  const Result r = lib->putDisk(n);
+  if (!r.ok()) {
+    deleteFile(dst);
+    *err = r.message;
+    return false;
+  }
+  if (const Disk *x = lib->disk(r.id)) checkMissing(*x);
+  catLooked_[r.id] = S(n.crc32);
+  changed();
+  *newId = r.id;
+  return true;
+}
+
+// A file disk that collections other than its home also hold (older libraries, disks.txt
+// imports): one copy per call, never for the collection in the drive.
+bool unshareOne() {
+  string coll, disk;
+  {
+    Lock l;
+    const string cur = media::currentSetId();
+    for (const auto &p : lib->sharedFileDisks()) {
+      if (p.first == cur || missing_.count(p.second) || unshareFailed_.count(p.first + "/" + p.second)) continue;
+      const Disk *d = lib->disk(p.second);
+      if (!d || (onSd(S(d->path)) && !sdcard::mounted())) continue;
+      coll = p.first;
+      disk = p.second;
+      break;
+    }
+  }
+  if (coll.empty()) return false;
+  string nid, err;
+  if (!copyDisk(disk, &nid, &err)) {
+    Lock l;
+    unshareFailed_.insert(coll + "/" + disk);
+    CONSOLE.printf("  ! library: %s couldn't be copied for collection %s: %s\n", disk.c_str(), coll.c_str(), err.c_str());
+    return true;
+  }
+  Lock l;
+  const Collection *c = lib->collection(coll);
+  if (!c || !holds(*c, disk) || media::currentSetId() == coll) {
+    purge(Kind::Disk, nid);
+    return true;
+  }
+  Collection n(*c);
+  for (library::Str &x : n.disks)
+    if (S(x) == disk) x.assign(nid);
+  if (!lib->putCollection(n).ok()) {
+    purge(Kind::Disk, nid);
+    unshareFailed_.insert(coll + "/" + disk);
+    return true;
+  }
+  changed();
+  CONSOLE.printf("library: %s copied for %s (a disk's file belongs to one collection)\n", disk.c_str(), S(n.name).c_str());
+  return true;
+}
+
+// ------------------------------------------------------------------ scan and import (storage task)
+std::mutex scanMtx;  // guards scan_ (read by web tasks)
+ScanState scan_;
+std::atomic<bool> scanning_{false}, scanCancel_{false};
+std::function<void(const ScanState &)> scanHook;
+std::function<void(const char *, const string &)> noticeHook;
+struct Pending {
+  string path;
+  uint32_t bytes;
+};
+std::vector<Pending> pend_;
+size_t pendNext_ = 0;
+std::vector<FoundFile> found_;
+bool scanSd_ = false;
+uint32_t lastProgress_ = 0;
+
+void notice(const char *level, const string &text) {
+  CONSOLE.printf("library: %s\n", text.c_str());
+  if (noticeHook) noticeHook(level, text);
+}
+
+void progress(bool force) {
+  if (!force && millis() - lastProgress_ < 250) return;
+  lastProgress_ = millis();
+  ScanState s;
+  {
+    std::lock_guard<std::mutex> g(scanMtx);
+    s.id = scan_.id;
+    s.state = scan_.state;
+    s.done = scan_.done;
+    s.total = scan_.total;
+    s.current = scan_.current;
+    s.message = scan_.message;
+    s.started = scan_.started;
+  }
+  if (scanHook) scanHook(s);
+}
+
+// Reads one file: CRC32, volume name, DOS type, the catalogue's titles.
+FoundFile readFound(const Pending &p) {
+  FoundFile ff;
+  ff.path = p.path;
+  ff.bytes = p.bytes;
+  ff.image = p.bytes == amfm::DD_IMAGE_BYTES || p.bytes == amfm::HD_IMAGE_BYTES;
+  if (!ff.image) return ff;
+  constexpr uint32_t CHUNK = 32 * 1024;
+  uint8_t *buf = (uint8_t *)heap_caps_malloc(CHUNK, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  std::unique_ptr<sdcard::Busy> busy;
+  if (onSd(p.path)) busy.reset(new sdcard::Busy);
+  FILE *f = buf && (!busy || *busy) ? fopen(media::fullPath(p.path).c_str(), "rb") : nullptr;
+  uint32_t crc = 0, got = 0;
+  uint8_t boot[4] = {}, root[512] = {};
+  const uint32_t rootAt = p.bytes / 2;
+  for (size_t n; f && (n = fread(buf, 1, CHUNK, f)) > 0; got += n) {
+    crc = adffmt::crc32(buf, n, crc);
+    if (got == 0) memcpy(boot, buf, 4);
+    if (rootAt >= got && rootAt + 512 <= got + n) memcpy(root, buf + (rootAt - got), 512);
+    taskYIELD();
+  }
+  if (f) fclose(f);
+  busy.reset();
+  heap_caps_free(buf);
+  ff.readable = f && got == p.bytes;
+  if (!ff.readable) return ff;
+  ff.crc32 = adffmt::crcHex(crc);
+  struct Blocks {
+    const uint8_t *root;
+    uint32_t at;
+  } bl{root, rootAt / 512};
+  adfdir::ReadBlock rb = [](void *ctx, uint32_t n, uint8_t *out) {
+    const Blocks *b = (const Blocks *)ctx;
+    if (n != b->at) return false;
+    memcpy(out, b->root, 512);
+    return true;
+  };
+  string v;
+  if (adfdir::volumeName(rb, &bl, p.bytes / 512, v)) ff.volume = adfdir::latin1ToUtf8(v);
+  if (memcmp(boot, "DOS", 3) == 0) ff.dos = adfdir::dosTypeName(boot[3]);
+  if (catalogue::present())
+    for (const catalogue::Match &m : catalogue::lookup(crc, 8)) ff.catalogue.push_back({m.title.id, m.title.name, m.disk, m.of});
+  return ff;
+}
+
+string stemOf(const string &path) {
+  string s(storepath::fileName(path));
+  if (s.size() > 4 && strcasecmp(s.c_str() + s.size() - 4, ".adf") == 0) s.resize(s.size() - 4);
+  return s;
+}
+
+// Disk n of a file: the catalogue's (one title), else the name's; 99 when unknown.
+int diskNumber(const FoundFile &f) {
+  if (f.catalogue.size() == 1 && f.catalogue[0].disk) return f.catalogue[0].disk;
+  const int n = library::parseDiskName(stemOf(f.path)).n;
+  return n ? n : 99;
+}
+
+// "Disk 2" before "Disk 10", case aside.
+bool naturalLess(const string &a, const string &b) {
+  size_t i = 0, j = 0;
+  while (i < a.size() && j < b.size()) {
+    if (isdigit((unsigned char)a[i]) && isdigit((unsigned char)b[j])) {
+      size_t i2 = i, j2 = j;
+      while (i2 < a.size() && isdigit((unsigned char)a[i2])) i2++;
+      while (j2 < b.size() && isdigit((unsigned char)b[j2])) j2++;
+      const unsigned long x = strtoul(a.substr(i, i2 - i).c_str(), nullptr, 10), y = strtoul(b.substr(j, j2 - j).c_str(), nullptr, 10);
+      if (x != y) return x < y;
+      i = i2;
+      j = j2;
+      continue;
+    }
+    const int x = tolower((unsigned char)a[i]), y = tolower((unsigned char)b[j]);
+    if (x != y) return x < y;
+    i++;
+    j++;
+  }
+  return a.size() - i < b.size() - j;
+}
+
+// A collection name nobody uses: "Lemmings", "Lemmings (2)", ... (under the lock).
+string freeCollectionName(const string &raw) {
+  string base = Library::cleanName(raw);
+  if (base.empty()) base = "Collection";
+  if (!lib->collectionByName(base)) return base;
+  for (int k = 2; k < 1000; k++) {
+    string b = base;
+    const string suffix = " (" + std::to_string(k) + ")";
+    while (b.size() + suffix.size() > 64 || (!b.empty() && ((unsigned char)b.back() & 0xC0) == 0x80)) b.pop_back();
+    while (!b.empty() && ((unsigned char)b.back() & 0xC0) == 0xC0) b.pop_back();  // a cut character's lead byte
+    const string n = Library::cleanName(b + suffix);
+    if (!lib->collectionByName(n)) return n;
+  }
+  return base;
+}
+
+// A new disk for a found file (under the lock). "" when it couldn't be added (*why).
+string addFound(const FoundFile &f, string *why) {
+  const string stem = stemOf(f.path);
+  const library::NameParts np = library::parseDiskName(stem);
+  Disk d;
+  const string name = Library::cleanName(stem);
+  d.name.assign(name.empty() ? "Disk" : name);
+  d.title.assign(f.catalogue.size() == 1 ? f.catalogue[0].name : np.base);
+  d.publisher.assign(np.publisher);
+  d.year = np.year;
+  d.path.assign(f.path);
+  d.bytes = f.bytes;
+  d.hd = f.bytes == amfm::HD_IMAGE_BYTES;
+  d.crc32.assign(f.crc32);
+  d.volume.assign(f.volume);
+  d.dos.assign(f.dos);
+  if (f.catalogue.size() == 1) {
+    d.catalogue.assign(f.catalogue[0].id);
+    d.catalogueDisk = f.catalogue[0].disk ? f.catalogue[0].disk : 1;
+    d.catalogueOf = f.catalogue[0].of;
+  }
+  Result r = lib->putDisk(d);
+  if (!r.ok()) {  // the details from the name or catalogue didn't pass: the name and file are enough
+    d.title.clear();
+    d.publisher.clear();
+    d.year = 0;
+    d.catalogue.clear();
+    r = lib->putDisk(d);
+  }
+  if (!r.ok()) {
+    *why = r.message;
+    return "";
+  }
+  catLooked_[r.id] = f.crc32;
+  return r.id;
+}
+
+// Imports what the scan found (see library_store.h).
+void applyImport(ScanReport &rep) {
+  Lock l;
+  failed_.clear();
+  checkAllMissing();
+  // Files that are a missing disk's, moved (by CRC32 and size).
+  for (FoundFile &f : rep.found) {
+    if (!f.image) {
+      f.outcome = "not_image";
+      continue;
+    }
+    if (!f.readable) {
+      f.outcome = "unreadable";
+      continue;
+    }
+    if (lib->diskByPath(f.path)) {
+      f.outcome = "skipped";
+      f.why = "It's in the library already.";
+      continue;
+    }
+    for (const Disk *d : lib->disks()) {
+      if (d->system || !missing_.count(S(d->id)) || S(d->crc32) != f.crc32 || d->bytes != f.bytes) continue;
+      Disk n(*d);
+      n.path.assign(f.path);
+      if (lib->putDisk(n).ok()) {
+        f.outcome = "relinked";
+        f.diskId = S(d->id);
+        missing_.erase(S(d->id));
+        rep.relinked++;
+      }
+      break;
+    }
+  }
+  // The rest: loose files become disks; each folder, a collection.
+  const auto folders = lib->folders();
+  std::map<string, string> byFolderLower;  // lower-case folder -> collection id (not in the Trashcan)
+  for (const Collection *c : lib->collections()) {
+    const auto it = folders.find(S(c->id));
+    if (it == folders.end()) continue;
+    string k = it->second;
+    for (char &ch : k) ch = (char)tolower((unsigned char)ch);
+    byFolderLower[k] = S(c->id);
+  }
+  struct Group {
+    string folder;
+    std::vector<FoundFile *> files;
+  };
+  std::map<string, Group> groups;  // lower-case folder (both volumes: the same collection)
+  for (FoundFile &f : rep.found) {
+    if (!f.outcome.empty()) continue;
+    const string dir = storage::imagesDir(storepath::volumeOf(f.path)) + "/";
+    const string rel = f.path.compare(0, dir.size(), dir) == 0 ? f.path.substr(dir.size()) : string(storepath::fileName(f.path));
+    const size_t slash = rel.find('/');
+    if (slash == string::npos) {
+      string why;
+      f.diskId = addFound(f, &why);
+      f.outcome = f.diskId.empty() ? "skipped" : "added";
+      f.why = why;
+      rep.added += !f.diskId.empty();
+      continue;
+    }
+    const string top = rel.substr(0, slash);
+    string key = top;
+    for (char &ch : key) ch = (char)tolower((unsigned char)ch);
+    groups[key].folder = top;
+    groups[key].files.push_back(&f);
+  }
+  for (auto &kv : groups) {
+    Group &g = kv.second;
+    std::stable_sort(g.files.begin(), g.files.end(), [](const FoundFile *a, const FoundFile *b) {
+      const int x = diskNumber(*a), y = diskNumber(*b);
+      return x != y ? x < y : naturalLess(string(storepath::fileName(a->path)), string(storepath::fileName(b->path)));
+    });
+    std::vector<string> ids;
+    for (FoundFile *f : g.files) {
+      string why;
+      f->diskId = addFound(*f, &why);
+      f->outcome = f->diskId.empty() ? "skipped" : "added";
+      f->why = why;
+      if (!f->diskId.empty()) {
+        ids.push_back(f->diskId);
+        rep.added++;
+      }
+    }
+    if (ids.empty()) continue;
+    Collection c;
+    const auto it = byFolderLower.find(kv.first);
+    const bool grow = it != byFolderLower.end() && lib->collection(it->second);
+    if (grow) {
+      c = *lib->collection(it->second);
+    } else {
+      c.name.assign(freeCollectionName(g.folder));
+      // The catalogue's title when it agrees on every disk.
+      string cat, catName;
+      bool agree = true;
+      for (const FoundFile *f : g.files) {
+        if (f->catalogue.size() != 1 || (!cat.empty() && cat != f->catalogue[0].id)) agree = false;
+        else if (cat.empty()) cat = f->catalogue[0].id, catName = f->catalogue[0].name;
+      }
+      if (agree && !cat.empty()) {
+        c.title.assign(catName);
+        c.catalogueId.assign(cat);
+      }
+    }
+    std::vector<string> extra;
+    for (const string &id : ids) {
+      if (c.disks.size() < 10) c.disks.emplace_back(id);
+      else extra.push_back(id);
+    }
+    const Result r = lib->putCollection(c);
+    for (FoundFile *f : g.files) {
+      if (f->diskId.empty()) continue;
+      const bool in = std::find(extra.begin(), extra.end(), f->diskId) == extra.end();
+      if (r.ok() && in) {
+        f->collId = r.id;
+        f->collName = S(c.name);
+      } else {
+        f->why = !r.ok() ? r.message : "The collection " + S(c.name) + " already holds 10 disks, so this one has none.";
+      }
+    }
+    if (r.ok()) (grow ? rep.grewCollections : rep.madeCollections).push_back(S(c.name));
+    if (r.ok() && !extra.empty())
+      CONSOLE.printf("  ! library: %s holds 10 disks; %u more found in its folder stay without a collection\n",
+                     S(c.name).c_str(), (unsigned)extra.size());
+  }
+  for (const Disk *d : lib->disks())
+    if (missing_.count(S(d->id))) rep.missing.push_back(S(d->id));
+  changed();
+}
+
+void startScan() {
+  pend_.clear();
+  pendNext_ = 0;
+  found_.clear();
+  scanCancel_ = false;
+  std::vector<std::pair<string, uint32_t>> files;
+  if (fsOk) walkImages("/images", 4, &files);
+  scanSd_ = false;
+  if (sdcard::mounted()) {
+    sdcard::Busy b;
+    if (b) {
+      walkImages(sdcard::folder("images"), 4, &files);
+      scanSd_ = true;
+    }
+  }
+  {
+    Lock l;
+    for (const auto &f : files) {
+      const string name(storepath::fileName(f.first));
+      if (name.compare(0, 2, "._") == 0) continue;  // a Mac's resource-fork shadow, not an image
+      if (!lib->diskByPath(f.first)) pend_.push_back({f.first, f.second});
+    }
+  }
+  scanning_ = true;
+  {
+    std::lock_guard<std::mutex> g(scanMtx);
+    scan_.id++;
+    scan_.state = "running";
+    scan_.done = 0;
+    scan_.total = pend_.size();
+    scan_.current.clear();
+    scan_.started = isoNow();
+    scan_.message = pend_.empty() ? "Looking for new disk images…" : "Reading " + std::to_string(pend_.size()) + " new file(s)…";
+  }
+  progress(true);
+}
+
+void finishScan() {
+  ScanReport rep;
+  rep.sd = scanSd_;
+  rep.cancelled = scanCancel_;
+  rep.found = std::move(found_);
+  found_.clear();
+  applyImport(rep);
+  rep.finished = isoNow();
+  auto list = [](const std::vector<string> &v) {
+    string s;
+    for (size_t i = 0; i < v.size(); i++) s += (i ? (i + 1 == v.size() ? " and " : ", ") : "") + v[i];
+    return s;
+  };
+  string msg;
+  if (rep.added) {
+    msg = "Added " + std::to_string(rep.added) + (rep.added == 1 ? " disk" : " disks");
+    if (!rep.madeCollections.empty())
+      msg += ", and the collection" + string(rep.madeCollections.size() == 1 ? " " : "s ") + list(rep.madeCollections);
+    if (!rep.grewCollections.empty()) msg += "; more disks for " + list(rep.grewCollections);
+    msg += ".";
+  }
+  if (rep.relinked)
+    msg += (msg.empty() ? "" : " ") + std::to_string(rep.relinked) + (rep.relinked == 1 ? " disk whose file had moved was" : " disks whose files had moved were") + " found again.";
+  if (msg.empty()) msg = rep.cancelled ? "Stopped." : "No new disk images.";
+  else if (rep.cancelled) msg = "Stopped. " + msg;
+  if (!rep.missing.empty())
+    msg += " " + std::to_string(rep.missing.size()) + (rep.missing.size() == 1 ? " disk is" : " disks are") + " missing.";
+  const bool news = rep.added || rep.relinked;
+  {
+    std::lock_guard<std::mutex> g(scanMtx);
+    scan_.state = rep.cancelled ? "cancelled" : "done";
+    scan_.done = pendNext_;
+    scan_.total = pend_.size();
+    scan_.current.clear();
+    scan_.message = msg;
+    scan_.report = std::move(rep);
+    scan_.hasReport = true;
+  }
+  pend_.clear();
+  scanning_ = false;
+  progress(true);
+  if (news) notice("info", msg);
+  else CONSOLE.printf("library: scan: %s\n", msg.c_str());
+}
+
+// One step of a scan, in the storage task's spare time: start, read one file, or finish.
+bool importStep() {
+  if (!scanning_) {
+    if (!scanWanted.exchange(false)) return false;
+    startScan();
+    return true;
+  }
+  if (scanCancel_ || pendNext_ >= pend_.size()) {
+    finishScan();
+    return true;
+  }
+  if (media::storageQueued()) return true;  // a load or save first
+  const Pending p = pend_[pendNext_];
+  {
+    std::lock_guard<std::mutex> g(scanMtx);
+    scan_.done = pendNext_;
+    scan_.current = string(storepath::fileName(p.path));
+    scan_.message = "Reading " + scan_.current + "…";
+  }
+  progress(false);
+  found_.push_back(readFound(p));
+  pendNext_++;
+  return true;
+}
+}  // namespace
+
+uint32_t requestScan() {
+  std::lock_guard<std::mutex> g(scanMtx);
+  if (scanning_) return scan_.id;
+  scanWanted = true;
+  return scan_.id + 1;
+}
+
+void cancelScan() {
+  if (scanning_) scanCancel_ = true;
+}
+
+ScanState scanState() {
+  std::lock_guard<std::mutex> g(scanMtx);
+  return scan_;
+}
+
+void onScanProgress(std::function<void(const ScanState &)> fn) { scanHook = std::move(fn); }
+void onNotice(std::function<void(const char *, const string &)> fn) { noticeHook = std::move(fn); }
+
+std::vector<string> seedTargets(const std::vector<string> &defaults) {
+  Lock l;
+  std::vector<string> out;
+  for (const string &p : defaults) {
+    string at = p;
+    if (!lib->diskByPath(p)) {
+      const string name(storepath::fileName(p));
+      for (const Disk *d : lib->disks())
+        if (!d->system && storepath::fileName(S(d->path)) == name) {
+          at = S(d->path);
+          break;
+        }
+    }
+    out.push_back(at);
+  }
+  return out;
 }
 
 uint64_t trashBytes() {
@@ -1528,14 +2200,7 @@ void reload() {
 
 bool compact(string *msg) { return compactNow(msg); }
 
-int rescan() {
-  Lock l;
-  const int n = fsOk ? addLooseImages() : 0;
-  failed_.clear();
-  checkAllMissing();
-  changed();
-  return n;
-}
+int rescan() { return (int)requestScan(); }
 
 void addFile(const string &path) {
   Lock l;

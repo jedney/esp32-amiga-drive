@@ -150,8 +150,25 @@ void test_safe_image_name() {
   TEST_ASSERT_EQUAL_INT(120, (int)safeImageName(std::string(200, 'x')).size());
 }
 
+void test_safe_folder_name() {
+  using storepath::safeFolderName;
+  TEST_ASSERT_EQUAL_STRING("Lemmings", safeFolderName("Lemmings").c_str());
+  TEST_ASSERT_EQUAL_STRING("Monkey Island 2 LeChuck's Revenge", safeFolderName("Monkey Island 2: LeChuck's Revenge").c_str());
+  TEST_ASSERT_EQUAL_STRING("a b", safeFolderName("  a/ b.. ").c_str());
+  TEST_ASSERT_EQUAL_STRING("Svar På Tal", safeFolderName("Svar P\xC3\xA5 Tal").c_str());
+  TEST_ASSERT_EQUAL_STRING("dp5.2", safeFolderName("dp5.2").c_str());
+  TEST_ASSERT_EQUAL_STRING("CON_", safeFolderName("CON").c_str());
+  TEST_ASSERT_EQUAL_STRING("nul_", safeFolderName("nul").c_str());
+  TEST_ASSERT_EQUAL_STRING("com1.txt_", safeFolderName("com1.txt").c_str());
+  TEST_ASSERT_EQUAL_STRING("COM10", safeFolderName("COM10").c_str());
+  TEST_ASSERT_EQUAL_STRING("Console", safeFolderName("Console").c_str());
+  TEST_ASSERT_EQUAL_STRING("", safeFolderName(" ... ").c_str());
+  TEST_ASSERT_EQUAL_INT(100, (int)safeFolderName(std::string(150, 'x')).size());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_safe_folder_name);
   RUN_TEST(test_safe_image_name);
   RUN_TEST(test_volumes);
   RUN_TEST(test_vfs_paths);

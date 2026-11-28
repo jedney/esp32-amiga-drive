@@ -52,6 +52,12 @@ std::string withSuffix(std::string_view path, std::string_view suffix);
 // 120 bytes, and adds ".adf". "" when nothing usable is left.
 std::string safeImageName(std::string_view given);
 
+// A folder name for a collection (images/<folder>/<disk files>): the same characters dropped as
+// safeImageName, spaces collapsed, the ends trimmed of spaces and dots, at most 100 bytes (cut at
+// a character boundary); a name Windows reserves (CON, PRN, AUX, NUL, COM1-9, LPT1-9, any case,
+// with or without an extension) gets a '_' added. "" when nothing usable is left.
+std::string safeFolderName(std::string_view name);
+
 // Rounds the byte span [lo, hi) out to whole tracks of trackBytes, within an image of `size`
 // bytes. An empty span stays empty.
 void trackSpan(uint32_t &lo, uint32_t &hi, uint32_t trackBytes, uint32_t size);

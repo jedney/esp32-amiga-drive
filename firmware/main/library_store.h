@@ -39,7 +39,13 @@ Counts counts();  // cached: cheap enough for the 250 ms state provider
 
 // Writes. Each refreshes media's collections.
 library::Result putDisk(const library::Disk &d);
-library::Result putCollection(const library::Collection &c);
+// A file disk belongs to one collection (its file lives in that collection's folder, below). A
+// file disk newly put into this collection that another collection already holds is copied
+// first (a new disk, its file next to the original, then moved into this collection's folder),
+// and the copy goes in instead; *copied counts them. The copies are deleted again if the
+// collection is refused. Copying takes a second or so per disk on the SD card, ~11 s in the
+// drive's memory: call it from a task that may take that long (a web worker, the console).
+library::Result putCollection(const library::Collection &c, int *copied = nullptr);
 library::Result putTag(const library::Tag &t);
 // The Trashcan. A disk's file moves to <volume>/trash/<id>-<file> and back on restore (with
 // " (restored)" added to the name if the old one is taken). A disk in the drive, or in the
@@ -90,26 +96,63 @@ struct NewImage {
 std::string roomFor(storepath::Volume v, uint64_t n);
 library::Result addImage(const uint8_t *data, size_t n, NewImage &img, std::string *path, std::string *collErr);
 
-// Rescan: image files on the drive's storage the library doesn't have, and disks whose files are
-// gone. Walks /images and (card in) sd:<sd.root>/images, at most 4 folders deep, for .adf files no
-// disk uses; reads each (CRC32, volume name, DOS type) and names a disk with the same CRC32 and
-// size. The missing flags are renewed first. progress(done, total, path) before each file; false
-// stops (the report then has what was read so far, cancelled = true).
+// ---- The layout: <images dir>/<collection folder>/<file> ("/images", "sd:<sd.root>/images"); a
+// disk in no collection in the images dir itself (lib/Library placeFor). In its spare time the
+// storage task moves files to where they belong (after a new collection, a rename, a disk taken
+// out of its collection, or files copied in on a PC), one at a time, never a disk of the
+// collection in the drive (media follows the inserted disk by its path), and gives each extra
+// collection holding a file disk a copy of its own (sharedFileDisks).
+//
+// ---- Scan and import. The storage task walks both images dirs (4 folders deep) for .adf files no
+// disk uses, at power-up, whenever the SD card is mounted, and on requestScan(); it reads one file
+// per spare moment (CRC32, volume name, DOS type, catalogue titles), then imports them all:
+//   - a file with the CRC32 and size of a disk whose file is missing: that disk's file again (relinked)
+//   - a file directly in an images dir: a new disk without a collection
+//   - files in a folder: the collection whose folder that is gets them (at most 10 disks), or a new
+//     collection named after the folder (its title and catalogue link when the catalogue agrees on
+//     every disk), in disk order ("Disk 2 of 3" in the name or the catalogue), then by name.
+// New disks are named after their files (DiskName.h). A notice (onNotice) says what was added.
+struct TitleMatch {
+  std::string id, name;
+  int disk = 0, of = 0;
+};
 struct FoundFile {
   std::string path;
   uint32_t bytes = 0;
   bool image = false;              // the size of an ADF (880 KB or 1.76 MB)
   bool readable = true;
   std::string crc32, volume, dos;  // images only
-  std::string sameAs, sameAsName;  // a disk with the same CRC32 and size, "" for none
+  std::vector<TitleMatch> catalogue;  // every catalogue title holding this CRC32
+  std::string outcome;             // "added", "relinked", "not_image", "unreadable", "skipped"
+  std::string diskId, collId, collName, why;  // the disk made or found; its collection; why skipped
 };
 struct ScanReport {
+  std::string finished;              // ISO time, "" while the clock isn't set
   std::vector<FoundFile> found;
-  std::vector<std::string> missing;  // disk ids
+  std::vector<std::string> missing;  // disk ids whose files are still missing
+  std::vector<std::string> madeCollections, grewCollections;  // collection names
+  int added = 0, relinked = 0;
   bool sd = false;                   // the SD card was scanned
   bool cancelled = false;
 };
-ScanReport scanStorage(const std::function<bool(size_t done, size_t total, const std::string &path)> &progress);
+struct ScanState {
+  uint32_t id = 0;
+  std::string state = "none";        // none, running, done, cancelled
+  size_t done = 0, total = 0;        // files read, files to read
+  std::string current, message, started;
+  bool hasReport = false;
+  ScanReport report;                 // the last finished scan
+};
+uint32_t requestScan();   // returns the scan's id (the running one's, if one is running)
+void cancelScan();        // stops reading; what was read is imported
+ScanState scanState();
+// Called in the storage task while a scan runs (at most every 250 ms) and when it ends.
+void onScanProgress(std::function<void(const ScanState &)> fn);
+// Messages for the user (the web UI shows them as toasts): "info" or "error". Storage task.
+void onNotice(std::function<void(const char *level, const std::string &text)> fn);
+// The writable test disks' files now: for each default path (media::seedPaths), the path of the
+// library's disk with that file name in the drive's memory, if it moved; else the default.
+std::vector<std::string> seedTargets(const std::vector<std::string> &defaults);
 // Adds an image file already on storage (found by a rescan) as a disk without a collection,
 // named after its file (title, year and publisher from the name, lib/Library DiskName.h).
 library::Result importFile(const std::string &path);

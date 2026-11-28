@@ -52,7 +52,11 @@ using std::max;
 using std::min;
 using std::string;
 
-const char *const SEED_IMAGES[] = {"test_a.adf", "test_b.adf"};
+// The writable test copies: the built-in image and where a fresh drive keeps it (images/<collection>/).
+struct SeedImage {
+  const char *name, *path;
+};
+const SeedImage SEED_IMAGES[] = {{"test_a.adf", "/images/filea/test_a.adf"}, {"test_b.adf", "/images/savetest/test_b.adf"}};
 
 const char *const MOUNT = "/littlefs";  // LittleFS on the 'spiffs' partition
 
@@ -1098,13 +1102,14 @@ bool newDisk(const char *p) {
 
 // The file copies run without the media lock, so the USB protocol task isn't held up for the
 // seconds they take. Inserts come from the same (loop) task, so the check can't go stale.
-bool seed(bool overwrite, bool createMissing) {
+bool seed(bool overwrite, bool createMissing, const std::vector<std::string> *paths) {
   if (!fsOk) return false;
-  if (!exists("/images")) mkdir(fullPath("/images").c_str(), 0775);
   bool ok = true;
   static uint8_t buf[4096];
-  for (const char *name : SEED_IMAGES) {
-    const string path = string("/images/") + name;
+  for (size_t i = 0; i < sizeof SEED_IMAGES / sizeof SEED_IMAGES[0]; i++) {
+    const char *name = SEED_IMAGES[i].name;
+    const string path = paths && i < paths->size() ? (*paths)[i] : string(SEED_IMAGES[i].path);
+    if (path.empty() || path[0] != '/') continue;  // moved to the SD card: not ours to restore
     const BuiltinImage *bi = builtinFind(BUILTIN_IMAGES, BUILTIN_COUNT, name);
     // Keep an existing copy, unless it is the wrong size: a copy cut short (e.g. by a reset
     // during the first boot) would otherwise stay broken.
@@ -1121,6 +1126,7 @@ bool seed(bool overwrite, bool createMissing) {
       ok = false;
       continue;
     }
+    storage::makeDirs(string(storepath::dirName(path)));
     FILE *f = bi ? fopen(fullPath(path).c_str(), "wb") : nullptr;
     if (!f) {
       CONSOLE.printf("  ! cannot create %s\n", path.c_str());
@@ -1140,7 +1146,7 @@ bool seed(bool overwrite, bool createMissing) {
 
 std::vector<std::string> seedPaths() {
   std::vector<std::string> v;
-  for (const char *name : SEED_IMAGES) v.push_back(string("/images/") + name);
+  for (const SeedImage &s : SEED_IMAGES) v.push_back(s.path);
   return v;
 }
 

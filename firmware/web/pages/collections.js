@@ -9,6 +9,7 @@ import { fold } from '../core/fold.js';
 import { artwork, catalogueOn, describe, diskOf, entry } from '../core/catalogue.js';
 import { cleanCollName, uniqueName } from '../core/uploads.js';
 import { pickDisks } from './library-shared.js';
+import { copiedText } from './library.js';
 import '../components/ard-autocomplete.js';
 
 const MAX_DISKS = 10;
@@ -222,7 +223,7 @@ export default class CollectionsPage extends Page {
       <div class="btn-row d-actions">
         <ard-button class="e-save" icon="check" tip="Save the changes to this collection.">${isNew ? 'Make collection' : 'Save'}</ard-button>
         ${isNew ? '' : `<ard-button class="e-insert" icon="floppy" tip="Put this collection in the drive, at the disk you choose.">Insert…</ard-button>
-          <ard-button class="e-dup" tip="Make a copy of this collection under a new name: the same disks, in the same order.">Duplicate</ard-button>
+          <ard-button class="e-dup" tip="Make a copy of this collection under a new name, with copies of its disks in the same order (a disk belongs to one collection).">Duplicate</ard-button>
           <ard-button class="e-del" icon="trashcan" danger tip="Move this collection to the Trashcan. Its disks stay in the library.">Delete</ard-button>`}
       </div>`;
     this.dragList(box.querySelector('.ed-disks'), 'li[data-id]', ids => { ed.disks = ids; this.changed(); this.drawDisks(); });
@@ -419,8 +420,10 @@ export default class CollectionsPage extends Page {
     b.busy = true;
     try {
       const body = this.body();
-      const c = ed.id ? await this.api.patch(`/api/collections/${encodeURIComponent(ed.id)}`, body) : await this.api.post('/api/collections', body);
-      toast(ed.id ? `${c.name} is saved.` : `Made the collection ${c.name}.`);
+      // A disk already in another collection is copied for this one (seconds each; ~11 s in the drive's memory).
+      const o = { timeout: 300000 };
+      const c = ed.id ? await this.api.patch(`/api/collections/${encodeURIComponent(ed.id)}`, body, o) : await this.api.post('/api/collections', body, o);
+      toast((ed.id ? `${c.name} is saved.` : `Made the collection ${c.name}.`) + (c.copied ? ` ${copiedText(c.copied)}` : ''));
       this.ed = null;
       await this.load();
       this.edit(c.id, { quiet: true });
@@ -461,8 +464,8 @@ export default class CollectionsPage extends Page {
     b.busy = true;
     try {
       const body = { ...this.body(), name: uniqueName(`${ed.c.name} copy`, new Set(this.colls.map(c => c.name.toLowerCase()))) };
-      const c = await this.api.post('/api/collections', body);
-      toast(`Made ${c.name}, a copy of ${ed.c.name}.`);
+      const c = await this.api.post('/api/collections', body, { timeout: 300000 });
+      toast(`Made ${c.name}, a copy of ${ed.c.name}, with copies of its disks.`);
       this.ed = null;
       await this.load();
       this.edit(c.id);

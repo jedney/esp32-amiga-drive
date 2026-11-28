@@ -552,7 +552,7 @@ esp_err_t getCollections(web::Req &q) {
   return q.json(200, d);
 }
 
-esp_err_t replyCollection(web::Req &q, const string &id, int status = 200) {
+esp_err_t replyCollection(web::Req &q, const string &id, int status = 200, int copied = 0) {
   const Now now = driveNow();
   JsonDoc d;
   bool found = false;
@@ -564,6 +564,7 @@ esp_err_t replyCollection(web::Req &q, const string &id, int status = 200) {
   });
   if (!found) return q.error(404, "not_found", "There's no collection " + id + ".");
   resolveCollection(d);
+  d["copied"] = copied;
   return q.json(status, d);
 }
 
@@ -626,9 +627,10 @@ esp_err_t postCollection(web::Req &q) {
   if (!q.jsonBody(in)) return ESP_OK;
   Collection c;
   if (!takeCollection(q, in.as<JsonObjectConst>(), c)) return ESP_OK;
-  const Result r = libstore::putCollection(c);
+  int copied = 0;
+  const Result r = libstore::putCollection(c, &copied);
   if (!r.ok()) return fail(q, r);
-  return replyCollection(q, r.id, 201);
+  return replyCollection(q, r.id, 201, copied);
 }
 
 esp_err_t patchCollection(web::Req &q) {
@@ -644,9 +646,10 @@ esp_err_t patchCollection(web::Req &q) {
   });
   if (!found) return q.error(404, "not_found", "There's no collection " + q.param(0) + ".");
   if (!takeCollection(q, in.as<JsonObjectConst>(), c)) return ESP_OK;
-  const Result r = libstore::putCollection(c);
+  int copied = 0;
+  const Result r = libstore::putCollection(c, &copied);
   if (!r.ok()) return fail(q, r);
-  return replyCollection(q, r.id);
+  return replyCollection(q, r.id, 200, copied);
 }
 
 esp_err_t deleteCollection(web::Req &q) {

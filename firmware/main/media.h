@@ -127,8 +127,9 @@ bool newDisk(const char *path);
 // overwrite=false only creates missing files.
 // createMissing=false: only repair copies of the wrong size (at boot, once the library exists:
 // the user may have moved the disks to the SD card).
-bool seed(bool overwrite, bool createMissing = true);
-// The paths seed() writes.
+bool seed(bool overwrite, bool createMissing = true, const std::vector<std::string> *paths = nullptr);
+// Where a fresh drive keeps them (/images/filea/test_a.adf, /images/savetest/test_b.adf); `paths`
+// (the same order) gives where they are now (the library moves files: libstore::seedTargets).
 std::vector<std::string> seedPaths();
 
 // True while this image file is inserted (or loading), or queued for the storage task: it

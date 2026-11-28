@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "DiskSet.h"
+#include "StoragePaths.h"
 
 namespace library {
 
@@ -236,6 +237,25 @@ public:
   // disks. Writes through the sink as it goes.
   ImportReport importDisksTxt(const char *text);
   std::string exportDisksTxt() const;
+
+  // ------------------------------------------------------------ where files belong
+  // Image files live in <images dir>/<collection folder>/<file> (a disk in no collection: in the
+  // images dir itself). A file disk belongs to one collection: the oldest (lowest id number) not
+  // in the Trashcan that holds it, else the oldest in the Trashcan that does; nullptr for none.
+  // System disks have no file: nullptr.
+  const Collection *homeOf(std::string_view diskId) const;
+  // Each collection's folder name (storepath::safeFolderName of its name, or its id if that
+  // leaves nothing), unique case-insensitively: collections not in the Trashcan first, by id; a
+  // name already taken gets " (<id>)". Collection id -> folder.
+  std::map<std::string, std::string> folders() const;
+  // Where a disk's file belongs: <imagesDir>/<home's folder>/<file name>, or <imagesDir>/<file
+  // name> without a home. "" for system disks and disks in the Trashcan. imagesDir: the images
+  // folder of the disk's volume ("/images", "sd:/amiga/images").
+  std::string placeFor(const Disk &d, const std::string &imagesDir,
+                       const std::map<std::string, std::string> &folders) const;
+  // File disks that collections other than their home also hold (not in the Trashcan):
+  // (collection id, disk id) per such membership. Each needs a copy of the file of its own.
+  std::vector<std::pair<std::string, std::string>> sharedFileDisks() const;
 
   // Validation used by the writes, for callers that build names (e.g. from file names).
   static std::string checkName(std::string_view name, const char *what);  // "" if fine

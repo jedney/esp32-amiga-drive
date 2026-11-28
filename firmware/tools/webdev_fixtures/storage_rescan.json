@@ -4,7 +4,7 @@
  "done": 3,
  "total": 3,
  "current": "",
- "message": "Found 2 new disk images; 1 disk is missing.",
+ "message": "Added 2 disks, and the collection Lemmings. 1 disk is missing.",
  "started": "2026-11-28T08:00:00Z",
  "report": {
   "finished": "2026-11-28T08:00:05Z",
@@ -12,7 +12,7 @@
   "cancelled": false,
   "found": [
    {
-    "path": "sd:/amiga/images/Lemmings (1991)(Psygnosis)(Disk 1 of 2).adf",
+    "path": "sd:/amiga/images/Lemmings/Lemmings (1991)(Psygnosis)(Disk 1 of 2).adf",
     "location": "sd",
     "bytes": 901120,
     "image": true,
@@ -20,7 +20,6 @@
     "crc32": "0a1b2c3d",
     "volume": "Lemmings1",
     "dos": "OFS",
-    "sameAs": null,
     "suggest": {
      "base": "Lemmings",
      "n": 1,
@@ -28,10 +27,17 @@
      "year": 1991,
      "publisher": "Psygnosis"
     },
-    "catalogue": []
+    "catalogue": [],
+    "outcome": "added",
+    "diskId": "d20",
+    "collection": {
+     "id": "c9",
+     "name": "Lemmings"
+    },
+    "why": ""
    },
    {
-    "path": "sd:/amiga/images/Lemmings (1991)(Psygnosis)(Disk 2 of 2).adf",
+    "path": "sd:/amiga/images/Lemmings/Lemmings (1991)(Psygnosis)(Disk 2 of 2).adf",
     "location": "sd",
     "bytes": 901120,
     "image": true,
@@ -39,7 +45,6 @@
     "crc32": "0a1b2c3e",
     "volume": "Lemmings2",
     "dos": "OFS",
-    "sameAs": null,
     "suggest": {
      "base": "Lemmings",
      "n": 2,
@@ -47,7 +52,14 @@
      "year": 1991,
      "publisher": "Psygnosis"
     },
-    "catalogue": []
+    "catalogue": [],
+    "outcome": "added",
+    "diskId": "d21",
+    "collection": {
+     "id": "c9",
+     "name": "Lemmings"
+    },
+    "why": ""
    },
    {
     "path": "sd:/amiga/images/notes.adf",
@@ -58,7 +70,6 @@
     "crc32": "",
     "volume": "",
     "dos": "",
-    "sameAs": null,
     "suggest": {
      "base": "notes",
      "n": 0,
@@ -66,7 +77,11 @@
      "year": null,
      "publisher": ""
     },
-    "catalogue": []
+    "catalogue": [],
+    "outcome": "not_image",
+    "diskId": null,
+    "collection": null,
+    "why": ""
    }
   ],
   "missing": [
@@ -76,6 +91,12 @@
     "path": "sd:/amiga/images/old game.adf",
     "location": "sd"
    }
-  ]
+  ],
+  "added": 2,
+  "relinked": 0,
+  "madeCollections": [
+   "Lemmings"
+  ],
+  "grewCollections": []
  }
 }

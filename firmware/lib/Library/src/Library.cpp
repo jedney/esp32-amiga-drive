@@ -856,6 +856,81 @@ string Library::blockedReason(const Collection &c) const {
   return "";
 }
 
+// ------------------------------------------------------------ where files belong
+namespace {
+// "c12" -> 12 (ids are a letter and a counter; anything else sorts last).
+unsigned long idNumber(string_view id) {
+  if (id.size() < 2) return ~0ul;
+  unsigned long n = 0;
+  for (char c : id.substr(1)) {
+    if (c < '0' || c > '9') return ~0ul;
+    n = n * 10 + (unsigned long)(c - '0');
+  }
+  return n;
+}
+bool olderId(string_view a, string_view b) {
+  const unsigned long x = idNumber(a), y = idNumber(b);
+  return x != y ? x < y : a < b;
+}
+}  // namespace
+
+const Collection *Library::homeOf(string_view diskId) const {
+  const Disk *d = disk(diskId);
+  if (!d || d->system) return nullptr;
+  const Collection *live = nullptr, *trashed = nullptr;
+  for (const auto &kv : colls_) {
+    const Collection &c = kv.second;
+    if (!contains(c.disks, diskId)) continue;
+    const Collection *&best = c.trashed.empty() ? live : trashed;
+    if (!best || olderId(c.id, best->id)) best = &c;
+  }
+  return live ? live : trashed;
+}
+
+std::map<string, string> Library::folders() const {
+  std::vector<const Collection *> order;
+  for (const auto &kv : colls_) order.push_back(&kv.second);
+  std::sort(order.begin(), order.end(), [](const Collection *a, const Collection *b) {
+    if (a->trashed.empty() != b->trashed.empty()) return a->trashed.empty();
+    return olderId(a->id, b->id);
+  });
+  std::map<string, string> out;
+  std::map<string, bool> taken;  // lower case
+  for (const Collection *c : order) {
+    string f = storepath::safeFolderName(S(c->name));
+    if (f.empty()) f = S(c->id);
+    if (taken.count(lower(f))) f = storepath::safeFolderName(f.substr(0, 90) + " (" + S(c->id) + ")");
+    taken[lower(f)] = true;
+    out[S(c->id)] = f;
+  }
+  return out;
+}
+
+string Library::placeFor(const Disk &d, const string &imagesDir, const std::map<string, string> &folders) const {
+  if (d.system || !d.trashed.empty()) return "";
+  const string file(storepath::fileName(d.path));
+  if (file.empty()) return "";
+  const Collection *home = homeOf(d.id);
+  if (!home) return storepath::join(imagesDir, file);
+  const auto it = folders.find(S(home->id));
+  return it == folders.end() ? storepath::join(imagesDir, file) : storepath::join(storepath::join(imagesDir, it->second), file);
+}
+
+std::vector<std::pair<string, string>> Library::sharedFileDisks() const {
+  std::vector<std::pair<string, string>> out;
+  for (const auto &kv : colls_) {
+    const Collection &c = kv.second;
+    if (!c.trashed.empty()) continue;
+    for (const Str &id : c.disks) {
+      const Disk *d = disk(id);
+      if (!d || d->system || !d->trashed.empty()) continue;
+      const Collection *home = homeOf(id);
+      if (home && string_view(home->id) != string_view(c.id)) out.emplace_back(S(c.id), S(id));
+    }
+  }
+  return out;
+}
+
 namespace {
 std::vector<string> words(const string &q) {
   std::vector<string> w;

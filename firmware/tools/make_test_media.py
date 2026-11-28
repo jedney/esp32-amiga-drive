@@ -11,7 +11,7 @@ Creates:
                                        (reference copies, e.g. to compare 'gw read' results)
   --header: include/builtin_media.h    the four disks compiled into the firmware (builtin:)
                                        plus BUILTIN_DISKS_TXT, the default disk list
-  --data:   data/disks.txt, data/images/test_a.adf, test_b.adf
+  --data:   data/disks.txt, data/images/filea/test_a.adf, data/images/savetest/test_b.adf
                                        for the LittleFS image (idf.py spiffs-flash)
 
 In the emulated Amiga shell:  info   (shows volume names)   type DF0:README
@@ -164,20 +164,22 @@ DISKS_TXT = """# Collections (disk sets) for a fresh Retro Amiga Drive: the driv
 #        embedded:<name>    diskimages/<name>.adf linked into the firmware (always write-protected)
 #        /images/<file>     onboard flash (LittleFS, from data/images/); prefix ! = read-only
 #        sd:/<path>         the SD card (FAT32); firmware/sdcard/ mirrors what goes on a fresh card
+# Image files live in images/<collection>/<file> (a disk in no collection: in images/); the
+# drive moves them there itself, and imports new folders it finds as collections.
 #
-# Deluxe Paint 5.2 on the SD card (sdcard/amiga/images/dp5.2_*.adf). At power-up the drive
+# Deluxe Paint 5.2 on the SD card (sdcard/amiga/images/dpaint/dp5.2_*.adf). At power-up the drive
 # inserts the first collection whose disks are all there, so without the card it's skipped.
-dpaint,sd:/amiga/images/dp5.2_1.adf,sd:/amiga/images/dp5.2_2.adf,sd:/amiga/images/dp5.2_3.adf,sd:/amiga/images/dp5.2_4.adf
+dpaint,sd:/amiga/images/dpaint/dp5.2_1.adf,sd:/amiga/images/dpaint/dp5.2_2.adf,sd:/amiga/images/dpaint/dp5.2_3.adf,sd:/amiga/images/dpaint/dp5.2_4.adf
 gamea,builtin:test_a.adf
 gameb,builtin:test_b.adf
 twodisk,builtin:test_c.adf,builtin:test_d.adf
 fourdisk,builtin:test_a.adf,builtin:test_b.adf,builtin:test_c.adf,builtin:test_d.adf
 # Writable copies in flash (the firmware creates them from the built-in disks if missing):
-filea,/images/test_a.adf
-savetest,/images/test_b.adf
+filea,/images/filea/test_a.adf
+savetest,/images/savetest/test_b.adf
 # More examples:
-# lemmings,/images/Lemmings.adf
-# monkey,/images/MI1_1.adf,/images/MI1_2.adf,/images/MI1_3.adf,/images/MI1_4.adf
+# lemmings,/images/lemmings/Lemmings.adf
+# monkey,/images/monkey/MI1_1.adf,/images/monkey/MI1_2.adf,/images/monkey/MI1_3.adf,/images/monkey/MI1_4.adf
 """
 
 def write_header(images, path):
@@ -213,7 +215,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("-o", "--out", default="testdisks", help="folder for test_a..d.adf (default ./testdisks)")
     ap.add_argument("--header", help="also write firmware builtin_media.h to this path")
-    ap.add_argument("--data", help="also fill this LittleFS data folder (disks.txt + images/test_a/b.adf)")
+    ap.add_argument("--data", help="also fill this LittleFS data folder (disks.txt + images/filea/test_a.adf, images/savetest/test_b.adf)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
@@ -231,14 +233,16 @@ def main():
         print(f"  {path}  ({vol})")
 
     if args.data:
-        os.makedirs(os.path.join(args.data, "images"), exist_ok=True)
         with open(os.path.join(args.data, "disks.txt"), "w", newline="\n") as f:
             f.write(DISKS_TXT)
+        # The writable copies, in their collections' folders (images/<collection>/<file>).
         for name, img in builtin:
-            if name in ("test_a.adf", "test_b.adf"):
-                with open(os.path.join(args.data, "images", name), "wb") as f:
+            folder = {"test_a.adf": "filea", "test_b.adf": "savetest"}.get(name)
+            if folder:
+                os.makedirs(os.path.join(args.data, "images", folder), exist_ok=True)
+                with open(os.path.join(args.data, "images", folder, name), "wb") as f:
                     f.write(img)
-        print(f"  {args.data}/disks.txt + images/test_a.adf, test_b.adf  (flash with: idf.py -p COMx spiffs-flash)")
+        print(f"  {args.data}/disks.txt + images/filea/test_a.adf, images/savetest/test_b.adf  (flash with: idf.py -p COMx spiffs-flash)")
     if args.header:
         write_header(builtin, args.header)
         print(f"  {args.header}  ({len(builtin)} built-in images)")

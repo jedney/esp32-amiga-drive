@@ -217,7 +217,7 @@ The user's disks and collections (DESIGN §3), in `main/api_library.cpp`. Reads 
 
 **A disk** (lists leave out `notes`, `label` and `collections`):
 ```json
-{"id": "d1", "name": "dp5.2_1", "title": "", "path": "sd:/amiga/images/dp5.2_1.adf", "location": "sd",
+{"id": "d1", "name": "dp5.2_1", "title": "", "path": "sd:/amiga/images/dpaint/dp5.2_1.adf", "location": "sd",
  "bytes": 901120, "hd": false, "crc32": "62746b9f", "sha1": "b998…", "volume": "DPaintV_Install", "dos": "OFS",
  "readOnly": false, "system": false, "publisher": "", "year": null,
  "catalogue": {"id": "deluxe-paint-v-v5-2", "disk": 1, "of": 4}, "catalogueNone": false,
@@ -278,18 +278,20 @@ Downloads the disk image (`Content-Disposition: attachment; filename="<name>.adf
 ### `POST /api/disks/import` `{"paths": ["sd:/amiga/images/Lemmings (Disk 1 of 2).adf"]}` (async)
 Adds image files already on storage (found by a rescan) as disks without a collection, named after their files (title, year and publisher from the name); the files stay where they are. At most 500. → `{"ok": true, "added": [{"path", "id", "name"}], "failed": [{"path", "message"}], "message": "Added 2 disks to the library."}`.
 
-### `POST /api/storage/rescan` (async), `GET /api/storage/rescan`, `POST /api/storage/rescan/cancel`
-Starts a rescan in the background (a second POST while one runs just answers): every `.adf` file in `/images` and `sd:<sd.root>/images` (4 folders deep) that no disk uses is read; the disks whose files have gone are found. Progress comes as `job` messages (`kind` `rescan`). → `202`/`200`:
+### `POST /api/storage/rescan`, `GET /api/storage/rescan` (async), `POST /api/storage/rescan/cancel`
+The drive looks for image files nobody added by itself (at power-up and whenever the SD card goes in, DESIGN §3 "Where files live"); POST asks for that scan now and answers at once (`202`, `state` `queued` until the storage task starts it). The scan walks `/images` and `sd:<sd.root>/images` (4 folders deep) for `.adf` files no disk uses, reads each in the storage task's spare time, and **imports them**: a missing disk's file found again is relinked; a file in `images/` becomes a disk without a collection; a folder's files go to the collection whose folder it is, or make a new collection named after the folder, in disk order. Progress comes as `job` messages (`kind` `rescan`); new disks also bring a `toast`. GET gives the progress and the last report:
 ```json
-{"id": 3, "state": "done", "done": 37, "total": 37, "current": "", "message": "Found 37 new disk images; 3 disks are missing.", "started": "…",
- "report": {"finished": "…", "sd": true, "cancelled": false,
-   "found": [{"path": "sd:/amiga/images/Lemmings (Disk 1 of 2).adf", "location": "sd", "bytes": 901120, "image": true, "readable": true,
-              "crc32": "1a2b3c4d", "volume": "Lemmings", "dos": "OFS", "sameAs": null,
+{"id": 3, "state": "done", "done": 3, "total": 3, "current": "", "message": "Added 2 disks, and the collection Lemmings. 1 disk is missing.", "started": "…",
+ "report": {"finished": "…", "sd": true, "cancelled": false, "added": 2, "relinked": 0,
+   "madeCollections": ["Lemmings"], "grewCollections": [],
+   "found": [{"path": "sd:/amiga/images/Lemmings/Lemmings (Disk 1 of 2).adf", "location": "sd", "bytes": 901120, "image": true, "readable": true,
+              "crc32": "1a2b3c4d", "volume": "Lemmings", "dos": "OFS", "outcome": "added", "diskId": "d42",
+              "collection": {"id": "c9", "name": "Lemmings"}, "why": "",
               "suggest": {"base": "Lemmings", "n": 1, "of": 2, "year": null, "publisher": ""},
               "catalogue": [{"id": "…", "name": "Lemmings", "disk": 1, "of": 2}]}],
    "missing": [{"id": "d9", "name": "old game", "path": "sd:/amiga/images/old game.adf", "location": "sd"}]}}
 ```
-`state`: `none`, `running`, `done`, `cancelled`. `image`: the size of an ADF; `sameAs`: a disk with the same CRC32 and size (`{id, name}`); `catalogue`: every title holding that CRC32. `report` is the last finished scan (`null` before the first). Cancel stops after the file being read.
+`state`: `none`, `queued`, `running`, `done`, `cancelled`. `outcome`: `added`, `relinked` (`diskId`: the disk found again), `not_image` (not the size of an ADF), `unreadable`, `skipped` (`why`). `collection`: where an added disk went (`null`: none; `why` says when a collection was full). `catalogue`: every title holding that CRC32. `missing`: disks whose files are still gone. `report` is `null` before the first scan. Cancel stops reading; what was read is imported.
 
 ### `PUT /api/storage/{vol}/file?path=/amiga/images/x.adf` (async, raw body)
 Writes a file of at most 2 MB onto a volume (folders made as needed), e.g. an image to find with a rescan. Never over an existing file (`409 exists`) or into the library's folder `/db` (`409 system`). → `201 {"ok": true, "path": "sd:/amiga/images/x.adf", "bytes": 901120, "message": "x.adf is saved."}`.
@@ -298,10 +300,10 @@ Writes a file of at most 2 MB onto a volume (folders made as needed), e.g. an im
 → `{"rev": 12, "current": "c1", "collections": [...]}` (not in the Trashcan, in order). `?q=`: every word in the name, title, notes or a disk's name or volume. `current`: the collection id in the drive (`"quick"`, or `""`).
 
 ### `POST /api/collections` `{"name": "lemmings", "title": "Lemmings", "disks": ["d42", "d43"]}` (async)
-→ `201` with the collection (with `diskList`). It goes at the end of the list.
+→ `201` with the collection (with `diskList`), plus `copied`. It goes at the end of the list. **A disk's file belongs to one collection** (its folder, DESIGN §3): a file disk another collection already holds is copied for this one (a new disk with the same details; seconds on the SD card, ~11 s in the drive's memory each), the copy goes in instead, and `copied` counts them. Built-in disks are never copied.
 
 ### `GET /api/collections/{id}`, `PATCH /api/collections/{id}` (async), `DELETE /api/collections/{id}` (async)
-PATCH (and POST) any of `name`, `title`, `notes`, `disks` (the new list, in order), `cover`, `order`, `catalogueId` (a catalogue title's ID, or `null`; checked as a disk's) → the collection. If it is in the drive: renamed or reordered, the disk stays in (renumbered, no disk change); removing the disk in the drive ejects it. DELETE moves it to the Trashcan (only the record: its disks stay); `?permanent=1` deletes it and its RFID tags for good. → `{"ok": true, "id": "c7", "ejected": false, "message": "..."}`; a collection in the drive is ejected (`ejected: true`).
+PATCH (and POST) any of `name`, `title`, `notes`, `disks` (the new list, in order), `cover`, `order`, `catalogueId` (a catalogue title's ID, or `null`; checked as a disk's) → the collection. If it is in the drive: renamed or reordered, the disk stays in (renumbered, no disk change); removing the disk in the drive ejects it. DELETE moves it to the Trashcan (only the record: its disks stay); `?permanent=1` deletes it and its RFID tags for good. → `{"ok": true, "id": "c7", "ejected": false, "message": "..."}`; a collection in the drive is ejected (`ejected: true`). PATCH answers with `copied` too: disks newly put into it that another collection holds are copied, as for POST.
 
 ### `POST /api/collections/{id}/insert` `{"disk": 2}`
 Inserts disk `disk` (1-based; 0, absent or no body = disk 1). → `{"ok": true, "message": "Changing disks."}`; `409 blocked` with the reason; `404 not_found` (also for one in the Trashcan).

@@ -190,8 +190,9 @@ bool cmdSync(const Args &, Out &out) {
 
 bool cmdSeed(const Args &a, Out &out) {
   media::flushNow(30000);  // an ejected image may still be saving
-  const bool ok = media::seed(a[1] == "force");
-  libstore::filesChanged(media::seedPaths());  // their records: checks made again, missing cleared
+  const std::vector<std::string> paths = libstore::seedTargets(media::seedPaths());  // where they are now
+  const bool ok = media::seed(a[1] == "force", true, &paths);
+  libstore::filesChanged(paths);  // their records: checks made again, missing cleared
   out.println(ok ? "ok" : "failed");
   return true;
 }
@@ -287,7 +288,7 @@ void begin() {
        "Create an empty disk image file.", "storage", 0, cmdNewdisk});
   add({"sync", "", "save written sectors to the image file now (normally 1.5 s after the last write)",
        "Save the Amiga's changes to storage now.", "storage", WEB | SLOW, cmdSync});
-  add({"seed", "[force]", "create (or restore) /images/test_a.adf and test_b.adf",
+  add({"seed", "[force]", "create (or restore) the writable test disks test_a.adf and test_b.adf",
        "Create the two writable test disks, or put them back as new.", "storage", WEB | DANGER | SLOW, cmdSeed});
   add({"bench", "file <path>", "read speed of a file in storage", "Measure how fast a stored file can be read.",
        "diagnostics", SLOW, cmdBench});

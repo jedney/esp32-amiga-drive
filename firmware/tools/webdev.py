@@ -220,7 +220,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/storage/rescan":
             return self.reply(202, self.load("storage_rescan"))
         if path == "/api/collections" and self.command == "POST":
-            return self.reply(201, dict(req, id="c99", count=len(req.get("disks", [])), diskList=[], order=99, blocked="", inserted=False, missing=0))
+            return self.reply(201, dict(req, id="c99", count=len(req.get("disks", [])), diskList=[], order=99, blocked="", inserted=False, missing=0, copied=0))
         parts = path.strip("/").split("/")[1:]
         if self.command == "PATCH" and len(parts) == 2 and parts[0] == "disks":
             d = self.mock_disk(parts[1])

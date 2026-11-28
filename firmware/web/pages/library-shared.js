@@ -81,13 +81,14 @@ export async function pickDisks(disks, { title = 'Add disks', exclude = [], max 
   const rows = disks.filter(d => !exclude.includes(d.id)).map(d => `<label class="pick-row" data-find="${esc(`${d.name} ${d.title} ${d.volume}`.toLowerCase())}">
       <input type="checkbox" value="${esc(d.id)}" data-tip="Tick to add ${esc(d.name)}.">
       ${icon('disk', 'icon small')} <span>${esc(d.name)}${d.title && d.title !== d.name ? ` <span class="muted">${esc(d.title)}</span>` : ''}</span>
-      <span class="muted">${esc(d.volume || '')}${d.missing ? ' · missing' : ''}</span></label>`).join('');
+      <span class="muted">${esc(d.volume || '')}${d.missing ? ' · missing' : ''}${d.inSets && !d.system ? ' · in a collection: copied' : ''}</span></label>`).join('');
   const p = requester({
     title, ok: 'Add', okTip: 'Add the ticked disks.', cancelTip: 'Close this and add nothing.',
     html: `<search><input type="search" class="set-filter" placeholder="Search" aria-label="Search the library"
         data-tip="Type part of a name, title or volume to show only matching disks."></search>
       <div class="set-list pick-list">${rows || '<p class="muted">There are no other disks in the library.</p>'}</div>
-      <p class="muted pick-count">At most ${max}.</p>`,
+      <p class="muted pick-count">At most ${max}.</p>
+      <p class="muted">A disk already in another collection is copied for this one: each disk's file lives in its collection's folder.</p>`,
   });
   const d = lastDialog();
   const filter = d.querySelector('.set-filter'), count = d.querySelector('.pick-count');
@@ -171,7 +172,8 @@ export async function offerCollections(disks) {
     try {
       const body = { name: m.name, title: m.title || '', disks: m.disks };
       if (m.catalogueId) body.catalogueId = m.catalogueId;
-      await api.post('/api/collections', body);
+      const r = await api.post('/api/collections', body, { timeout: 300000 });
+      if (r.copied) toast(`${m.name}: ${r.copied === 1 ? 'one disk was' : `${r.copied} disks were`} in another collection, so copied for this one.`);
       made++;
     } catch (e) {
       toast(`${m.name}: ${e.message}`, { level: 'error' });

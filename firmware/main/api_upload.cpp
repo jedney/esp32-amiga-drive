@@ -493,175 +493,102 @@ esp_err_t postImport(web::Req &q) {
   return q.json(200, d);
 }
 
-// ------------------------------------------------------------------ rescan (a background task)
-std::mutex scanMtx;
-struct Scan {
-  uint32_t id = 0;
-  string state = "none";  // none, running, done, cancelled, failed
-  size_t done = 0, total = 0;
-  string current, message, startedAt, report;  // report: the JSON of the last finished scan
-  bool cancel = false;
-} scan;
-
-string isoNow() {
-  if (!net::timeValid()) return "";
-  const time_t t = time(nullptr);
-  struct tm g;
-  gmtime_r(&t, &g);
-  char b[24];
-  strftime(b, sizeof b, "%Y-%m-%dT%H:%M:%SZ", &g);
-  return b;
-}
-
-void scanJob() {
+// ------------------------------------------------------------------ scan and import (the storage task does it)
+void scanJob(const libstore::ScanState &s) {
   JsonDoc d;
-  {
-    std::lock_guard<std::mutex> l(scanMtx);
-    d["t"] = "job";
-    d["id"] = scan.id;
-    d["kind"] = "rescan";
-    d["state"] = scan.state;
-    d["done"] = scan.done;
-    d["total"] = scan.total;
-    d["pct"] = scan.total ? (int)(scan.done * 100 / scan.total) : (scan.state == "done" ? 100 : 0);
-    d["msg"] = scan.message;
-    d["name"] = scan.current;
-  }
-  string s;
-  serializeJson(d, s);
-  webws::broadcast("job", s);
-}
-
-void scanTask(void *) {
-  uint32_t lastSend = 0;
-  const libstore::ScanReport rep = libstore::scanStorage([&](size_t done, size_t total, const string &path) {
-    bool stop;
-    {
-      std::lock_guard<std::mutex> l(scanMtx);
-      scan.done = done;
-      scan.total = total;
-      scan.current = string(storepath::fileName(path));
-      scan.message = "Reading " + scan.current + "…";
-      stop = scan.cancel;
-    }
-    if (millis() - lastSend >= 250) {
-      lastSend = millis();
-      scanJob();
-    }
-    return !stop;
-  });
-  // The report: each file with what the catalogue and its name say about it.
-  JsonDoc d;
-  d["finished"] = isoNow();
-  d["sd"] = rep.sd;
-  d["cancelled"] = rep.cancelled;
-  JsonArray found = d["found"].to<JsonArray>();
-  size_t images = 0;
-  for (const libstore::FoundFile &f : rep.found) {
-    JsonObject o = found.add<JsonObject>();
-    o["path"] = f.path;
-    o["location"] = storepath::volumeName(storepath::volumeOf(f.path));
-    o["bytes"] = f.bytes;
-    o["image"] = f.image;
-    o["readable"] = f.readable;
-    o["crc32"] = f.crc32;
-    o["volume"] = f.volume;
-    o["dos"] = f.dos;
-    if (!f.sameAs.empty()) {
-      JsonObject s = o["sameAs"].to<JsonObject>();
-      s["id"] = f.sameAs;
-      s["name"] = f.sameAsName;
-    } else {
-      o["sameAs"] = nullptr;
-    }
-    string stem(storepath::fileName(f.path));
-    if (stem.size() > 4) stem.resize(stem.size() - 4);
-    suggestJson(o["suggest"].to<JsonObject>(), library::parseDiskName(stem));
-    JsonArray cat = o["catalogue"].to<JsonArray>();
-    if (f.image && f.readable && catalogue::present())
-      for (const catalogue::Match &m : catalogue::lookup((uint32_t)strtoul(f.crc32.c_str(), nullptr, 16), 8)) {
-        JsonObject c = cat.add<JsonObject>();
-        c["id"] = m.title.id;
-        c["name"] = m.title.name;
-        c["disk"] = m.disk;
-        c["of"] = m.of;
-      }
-    images += f.image && f.readable;
-  }
-  JsonArray missing = d["missing"].to<JsonArray>();
-  libstore::read([&](const Library &lib) {
-    for (const string &id : rep.missing)
-      if (const Disk *x = lib.disk(id)) {
-        JsonObject o = missing.add<JsonObject>();
-        o["id"] = id;
-        o["name"] = S(x->name);
-        o["path"] = S(x->path);
-        o["location"] = library::locationOf(x->path);
-      }
-  });
+  d["t"] = "job";
+  d["id"] = s.id;
+  d["kind"] = "rescan";
+  d["state"] = s.state;
+  d["done"] = s.done;
+  d["total"] = s.total;
+  d["pct"] = s.total ? (int)(s.done * 100 / s.total) : (s.state == "running" ? 0 : 100);
+  d["msg"] = s.message;
+  d["name"] = s.current;
   string text;
   serializeJson(d, text);
-  char msg[160];
-  snprintf(msg, sizeof msg, "%s %u new disk image%s; %u disk%s missing.", rep.cancelled ? "Stopped: found" : "Found",
-           (unsigned)images, images == 1 ? "" : "s", (unsigned)missing.size(), missing.size() == 1 ? " is" : "s are");
-  {
-    std::lock_guard<std::mutex> l(scanMtx);
-    scan.report = std::move(text);
-    scan.state = rep.cancelled ? "cancelled" : "done";
-    scan.done = scan.total;
-    scan.current.clear();
-    scan.message = msg;
-  }
-  CONSOLE.printf("storage: rescan: %s\n", msg);
-  scanJob();
-  vTaskDelete(nullptr);
+  webws::broadcast("job", text);
 }
 
-esp_err_t scanState(web::Req &q, int status) {
-  string text;
-  {
-    std::lock_guard<std::mutex> l(scanMtx);
-    JsonDoc d;
-    d["id"] = scan.id;
-    d["state"] = scan.state;
-    d["done"] = scan.done;
-    d["total"] = scan.total;
-    d["current"] = scan.current;
-    d["message"] = scan.message;
-    d["started"] = scan.startedAt;
-    serializeJson(d, text);
-    text.pop_back();  // '}': the last report goes in as it is
-    text += ",\"report\":";
-    text += scan.report.empty() ? "null" : scan.report;
-    text += '}';
-  }
-  return q.json(status, std::move(text));
-}
-
-esp_err_t postRescan(web::Req &q) {
-  {
-    std::lock_guard<std::mutex> l(scanMtx);
-    if (scan.state != "running") {
-      scan = Scan{scan.id + 1, "running", 0, 0, "", "Looking for files…", isoNow(), scan.report, false};
-      if (xTaskCreatePinnedToCore(scanTask, "rescan", 6144, nullptr, 1, nullptr, 1) != pdPASS) {
-        scan.state = "failed";
-        scan.message = "The drive is short of memory. Try again in a moment.";
-        return q.error(503, "busy", scan.message);
-      }
+void reportJson(JsonObject o, const libstore::ScanReport &r) {
+  o["finished"] = r.finished;
+  o["sd"] = r.sd;
+  o["cancelled"] = r.cancelled;
+  o["added"] = r.added;
+  o["relinked"] = r.relinked;
+  JsonArray made = o["madeCollections"].to<JsonArray>();
+  for (const string &n : r.madeCollections) made.add(n);
+  JsonArray grew = o["grewCollections"].to<JsonArray>();
+  for (const string &n : r.grewCollections) grew.add(n);
+  JsonArray found = o["found"].to<JsonArray>();
+  for (const libstore::FoundFile &f : r.found) {
+    JsonObject x = found.add<JsonObject>();
+    x["path"] = f.path;
+    x["location"] = storepath::volumeName(storepath::volumeOf(f.path));
+    x["bytes"] = f.bytes;
+    x["image"] = f.image;
+    x["readable"] = f.readable;
+    x["crc32"] = f.crc32;
+    x["volume"] = f.volume;
+    x["dos"] = f.dos;
+    x["outcome"] = f.outcome;
+    if (!f.diskId.empty()) x["diskId"] = f.diskId;
+    else x["diskId"] = nullptr;
+    if (!f.collId.empty()) {
+      JsonObject c = x["collection"].to<JsonObject>();
+      c["id"] = f.collId;
+      c["name"] = f.collName;
+    } else {
+      x["collection"] = nullptr;
+    }
+    x["why"] = f.why;
+    string stem(storepath::fileName(f.path));
+    if (stem.size() > 4) stem.resize(stem.size() - 4);
+    suggestJson(x["suggest"].to<JsonObject>(), library::parseDiskName(stem));
+    JsonArray cat = x["catalogue"].to<JsonArray>();
+    for (const libstore::TitleMatch &m : f.catalogue) {
+      JsonObject c = cat.add<JsonObject>();
+      c["id"] = m.id;
+      c["name"] = m.name;
+      c["disk"] = m.disk;
+      c["of"] = m.of;
     }
   }
-  scanJob();
-  return scanState(q, 202);
+  JsonArray missing = o["missing"].to<JsonArray>();
+  libstore::read([&](const Library &lib) {
+    for (const string &id : r.missing)
+      if (const Disk *x = lib.disk(id)) {
+        JsonObject m = missing.add<JsonObject>();
+        m["id"] = id;
+        m["name"] = S(x->name);
+        m["path"] = S(x->path);
+        m["location"] = library::locationOf(x->path);
+      }
+  });
 }
 
-esp_err_t getRescan(web::Req &q) { return scanState(q, 200); }
+esp_err_t scanReply(web::Req &q, int status, uint32_t id) {
+  const libstore::ScanState s = libstore::scanState();
+  JsonDoc d;
+  d["id"] = id ? id : s.id;
+  // Asked for a scan that hasn't started yet (the storage task picks it up within a moment).
+  const bool queued = id && id > s.id;
+  d["state"] = queued ? "queued" : s.state;
+  d["done"] = queued ? 0 : s.done;
+  d["total"] = queued ? 0 : s.total;
+  d["current"] = queued ? "" : s.current;
+  d["message"] = queued ? "Looking for new disk images…" : s.message;
+  d["started"] = s.started;
+  if (s.hasReport) reportJson(d["report"].to<JsonObject>(), s.report);
+  else d["report"] = nullptr;
+  return q.json(status, d);
+}
 
+esp_err_t postRescan(web::Req &q) { return scanReply(q, 202, libstore::requestScan()); }
+esp_err_t getRescan(web::Req &q) { return scanReply(q, 200, 0); }
 esp_err_t postRescanCancel(web::Req &q) {
-  {
-    std::lock_guard<std::mutex> l(scanMtx);
-    if (scan.state == "running") scan.cancel = true;
-  }
-  return scanState(q, 200);
+  libstore::cancelScan();
+  return scanReply(q, 200, 0);
 }
 
 // ------------------------------------------------------------------ PUT /api/storage/{vol}/file?path=
@@ -723,12 +650,14 @@ esp_err_t putFile(web::Req &q) {
 }  // namespace
 
 void beginUpload() {
+  libstore::onScanProgress(scanJob);
+  libstore::onNotice([](const char *level, const std::string &text) { webws::toast(level, text); });
   web::on(HTTP_POST, "/api/disks/upload", postUpload, web::ASYNC | web::RAW_BODY);
   web::on(HTTP_POST, "/api/disks/blank", postBlank, web::ASYNC);
   web::on(HTTP_POST, "/api/disks/import", postImport, web::ASYNC);
   web::on(HTTP_GET, "/api/disks/*/image", getImage, web::ASYNC);
-  web::on(HTTP_POST, "/api/storage/rescan", postRescan, web::ASYNC);
-  web::on(HTTP_GET, "/api/storage/rescan", getRescan);
+  web::on(HTTP_POST, "/api/storage/rescan", postRescan);
+  web::on(HTTP_GET, "/api/storage/rescan", getRescan, web::ASYNC);  // the report reads the library
   web::on(HTTP_POST, "/api/storage/rescan/cancel", postRescanCancel);
   web::on(HTTP_PUT, "/api/storage/*/file", putFile, web::ASYNC | web::RAW_BODY);
 }

@@ -24,8 +24,12 @@ __pycache__/
 # --- Disk images: this repository is public, so commercial software must never be committed.
 # Put your own copies in these folders; only the generated TEST_A/TEST_B disks are tracked.
 firmware/data/images/*
-!firmware/data/images/test_a.adf
-!firmware/data/images/test_b.adf
+!firmware/data/images/filea/
+!firmware/data/images/savetest/
+firmware/data/images/filea/*
+firmware/data/images/savetest/*
+!firmware/data/images/filea/test_a.adf
+!firmware/data/images/savetest/test_b.adf
 firmware/diskimages/*
 !firmware/diskimages/README.md
 
