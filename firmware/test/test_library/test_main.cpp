@@ -535,6 +535,78 @@ void test_import_export_round_trip() {
 
 // ---------------------------------------------------------------------------------------------
 
+void test_catalogue_links() {
+  Fixture f;
+  const std::string d1 = f.addDisk("DPaint 2", "/images/dp5.2_2.adf");
+  Disk d = *f.lib.disk(d1);
+  d.catalogue = "deluxe-paint-v-v5-2";
+  d.catalogueDisk = 2;
+  d.catalogueOf = 4;
+  TEST_ASSERT_TRUE(f.lib.putDisk(d).ok());
+  TEST_ASSERT_TRUE(f.sink.lines.back().find("\"catalogue\":{\"id\":\"deluxe-paint-v-v5-2\",\"disk\":2,\"of\":4}") !=
+                   std::string::npos);
+  // Validation: id length and control characters, disk 1-24, of 0-20.
+  Disk bad = d;
+  bad.catalogueDisk = 25;
+  TEST_ASSERT_EQUAL(Err::Invalid, f.lib.putDisk(bad).err);
+  bad = d;
+  bad.catalogueDisk = 0;
+  TEST_ASSERT_EQUAL(Err::Invalid, f.lib.putDisk(bad).err);
+  bad = d;
+  bad.catalogueOf = 21;
+  TEST_ASSERT_EQUAL(Err::Invalid, f.lib.putDisk(bad).err);
+  bad = d;
+  bad.catalogue = std::string(129, 'x').c_str();
+  TEST_ASSERT_EQUAL(Err::Invalid, f.lib.putDisk(bad).err);
+  bad = d;
+  bad.catalogue = "a	b";
+  TEST_ASSERT_EQUAL(Err::Invalid, f.lib.putDisk(bad).err);
+  // An all-digit id is kept as text.
+  d.catalogue = "130819";
+  d.catalogueDisk = 1;
+  d.catalogueOf = 0;
+  TEST_ASSERT_TRUE(f.lib.putDisk(d).ok());
+  // Clearing: disk/of reset; catalogueNone kept until a link is set again.
+  d.catalogue.clear();
+  d.catalogueNone = true;
+  TEST_ASSERT_TRUE(f.lib.putDisk(d).ok());
+  TEST_ASSERT_EQUAL(0, f.lib.disk(d1)->catalogueDisk);
+  TEST_ASSERT_TRUE(f.lib.disk(d1)->catalogueNone);
+  TEST_ASSERT_TRUE(f.sink.lines.back().find("\"catalogueNone\":true") != std::string::npos);
+  TEST_ASSERT_TRUE(f.sink.lines.back().find("\"catalogue\":") == std::string::npos);
+
+  const std::string c1 = f.addColl("dpaint", {d1});
+  Collection c = *f.lib.collection(c1);
+  c.catalogueId = "deluxe-paint-v-v5-2";
+  TEST_ASSERT_TRUE(f.lib.putCollection(c).ok());
+  c.catalogueId = "x\ny";
+  TEST_ASSERT_EQUAL(Err::Invalid, f.lib.putCollection(c).err);
+
+  // Replay keeps them; a journal without them (older lines) gives none.
+  Library again;
+  ReplayReport rr = again.replay(reader(f.sink.text()));
+  TEST_ASSERT_TRUE(rr.ok);
+  TEST_ASSERT_TRUE(again.disk(d1)->catalogue.empty());
+  TEST_ASSERT_TRUE(again.disk(d1)->catalogueNone);
+  TEST_ASSERT_EQUAL_STRING("deluxe-paint-v-v5-2", again.collection(c1)->catalogueId.c_str());
+  d = *again.disk(d1);
+  Sink s2;
+  again.setSink(&s2);
+  d.catalogue = "deluxe-paint-v-v5-2";
+  d.catalogueDisk = 2;
+  d.catalogueOf = 4;
+  TEST_ASSERT_TRUE(again.putDisk(d).ok());
+  TEST_ASSERT_FALSE(again.disk(d1)->catalogueNone);  // a link replaces "none"
+  Library third;
+  std::string compacted;
+  again.compact([&](const std::string &l) { compacted += l + "\n"; });
+  TEST_ASSERT_TRUE(third.replay(reader(compacted)).ok);
+  TEST_ASSERT_EQUAL_STRING("deluxe-paint-v-v5-2", third.disk(d1)->catalogue.c_str());
+  TEST_ASSERT_EQUAL(2, third.disk(d1)->catalogueDisk);
+  TEST_ASSERT_EQUAL(4, third.disk(d1)->catalogueOf);
+  TEST_ASSERT_EQUAL_STRING("deluxe-paint-v-v5-2", third.collection(c1)->catalogueId.c_str());
+}
+
 void test_replay_3000_disks_quickly() {
   Fixture f;
   for (int i = 0; i < 3000; i++) {
@@ -592,5 +664,6 @@ int main(int, char **) {
   RUN_TEST(test_trash_restore_purge);
   RUN_TEST(test_import_export_round_trip);
   RUN_TEST(test_replay_3000_disks_quickly);
+  RUN_TEST(test_catalogue_links);
   return UNITY_END();
 }

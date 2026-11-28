@@ -197,12 +197,23 @@ function notFound(id) {
   document.title = 'Retro Amiga Drive';
 }
 
+// The Workbench desktop: no window, only the menu's icons (after the last window is closed).
+function showDesktop() {
+  hideCurrent();
+  $('#page').replaceChildren();
+  markCurrent(null);
+  document.title = 'Retro Amiga Drive';
+}
+
 async function show(url) {
   currentUrl = url;
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
   if (!parts.length) {
+    // Opening the drive's address shows the default page; closing the last window leaves a
+    // history entry marked as the desktop (router.back()), which stays the desktop on reload.
     const d = registry.defaultPage();
-    if (d) router.navigate('/' + d.id, { replace: true });
+    if (d && !router.entryState().desktop) router.navigate('/' + d.id, { replace: true });
+    else showDesktop();
     return;
   }
   const [id, ...rest] = parts;

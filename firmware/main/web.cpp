@@ -379,7 +379,7 @@ esp_err_t Req::json(int status, const JsonDocument &doc) {
 }
 
 esp_err_t Req::error(int status, const char *code, const std::string &message, const JsonDocument *detail) {
-  JsonDocument d;
+  JsonDoc d;
   d["error"] = code;
   d["message"] = message;
   if (detail) d["detail"] = *detail;

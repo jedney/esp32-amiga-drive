@@ -40,7 +40,7 @@ void netState(JsonObject o) {
 }
 
 esp_err_t getNet(web::Req &q) {
-  JsonDocument d;
+  JsonDoc d;
   netState(d.to<JsonObject>());
   JsonArray allow = d["allow"].to<JsonArray>();
   for (const std::string &s : settings::registry().getList("net.allow")) allow.add(s);
@@ -55,7 +55,7 @@ esp_err_t getScan(web::Req &q) {
   std::vector<net::ScanResult> list;
   std::string err;
   if (!net::scan(list, &err)) return q.error(503, "scan_failed", err);
-  JsonDocument d;
+  JsonDoc d;
   JsonArray arr = d["networks"].to<JsonArray>();
   for (const net::ScanResult &r : list) {
     JsonObject o = arr.add<JsonObject>();
@@ -77,7 +77,7 @@ struct JoinWait {
 
 // ASYNC: waits up to 30 s for the outcome (also sent as a toast and a net state change).
 esp_err_t postJoin(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   const std::string ssid = in["ssid"] | "";
   const std::string pass = in["pass"] | "";
@@ -95,7 +95,7 @@ esp_err_t postJoin(web::Req &q) {
     if (ok) webws::toast("info", "Joined \"" + ssid + "\" as " + ipallow::ipStr(ip));
     else webws::toast("error", "Couldn't join \"" + ssid + "\": " + error);
   });
-  JsonDocument d;
+  JsonDoc d;
   if (xSemaphoreTake(w->done, pdMS_TO_TICKS(JOIN_WAIT_MS)) != pdTRUE) {
     d["ok"] = false;
     d["pending"] = true;
@@ -114,7 +114,7 @@ esp_err_t postJoin(web::Req &q) {
 
 esp_err_t postForget(web::Req &q) {
   net::forget();
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["message"] = "The drive forgot the Wi-Fi network and started its setup network.";
   return q.json(200, d);

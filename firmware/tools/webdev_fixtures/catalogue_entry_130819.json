@@ -1,0 +1,72 @@
+{
+ "id": "130819",
+ "name": "Worms",
+ "year": 1995,
+ "publisher": "Ocean Software",
+ "type": "Game",
+ "url": "https://en.wikipedia.org/wiki/Worms_(1995_video_game)",
+ "disks": [
+  {
+   "crc": "0e294467",
+   "disk": 1,
+   "of": 0
+  },
+  {
+   "crc": "17b3afbd",
+   "disk": 1,
+   "of": 0
+  },
+  {
+   "crc": "549c561c",
+   "disk": 1,
+   "of": 0
+  },
+  {
+   "crc": "d6da249d",
+   "disk": 1,
+   "of": 2
+  },
+  {
+   "crc": "6c46e96b",
+   "disk": 2,
+   "of": 2
+  }
+ ],
+ "images": [
+  {
+   "kind": "Logo",
+   "region": "",
+   "regionName": "No region recorded",
+   "file": "7d2fa67f-5c7b-4f75-adbe-49746d421144.png",
+   "url": "https://images.launchbox-app.com/7d2fa67f-5c7b-4f75-adbe-49746d421144.png"
+  },
+  {
+   "kind": "Logo",
+   "region": "",
+   "regionName": "No region recorded",
+   "file": "e81fd7d7-8475-4462-8e3a-7d5ffd8b7e78.png",
+   "url": "https://images.launchbox-app.com/e81fd7d7-8475-4462-8e3a-7d5ffd8b7e78.png"
+  },
+  {
+   "kind": "Disc",
+   "region": "EU",
+   "regionName": "Europe",
+   "file": "c088dd33-f92e-4e8a-a87d-880f3bb2d7de.png",
+   "url": "https://images.launchbox-app.com/c088dd33-f92e-4e8a-a87d-880f3bb2d7de.png"
+  },
+  {
+   "kind": "Fanart",
+   "region": "",
+   "regionName": "No region recorded",
+   "file": "f6f36eaa-d1bc-463c-a124-5aa898bd4c4c.png",
+   "url": "https://images.launchbox-app.com/f6f36eaa-d1bc-463c-a124-5aa898bd4c4c.png"
+  },
+  {
+   "kind": "Screenshot",
+   "region": "",
+   "regionName": "No region recorded",
+   "file": "70d3a3b8-8c87-4ca8-a17a-c85d6c962208.png",
+   "url": "https://images.launchbox-app.com/70d3a3b8-8c87-4ca8-a17a-c85d6c962208.png"
+  }
+ ]
+}

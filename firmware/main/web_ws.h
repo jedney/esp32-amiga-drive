@@ -8,6 +8,7 @@
 // 60 s. At most MAX_CLIENTS; another is closed with code 1013 ("try again later").
 #pragma once
 #include <ArduinoJson.h>
+#include "JsonAlloc.h"
 #include <esp_http_server.h>
 #include <stdint.h>
 

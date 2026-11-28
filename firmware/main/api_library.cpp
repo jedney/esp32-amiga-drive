@@ -4,6 +4,7 @@
 // Reads take the library lock briefly in the server task (no file I/O). Every change appends to
 // the journal, so those routes are ASYNC (a web worker), as are the ones that read files.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <string>
@@ -12,6 +13,7 @@
 #include "AdfDir.h"
 #include "api.h"
 #include "app.h"
+#include "catalogue.h"
 #include "library_store.h"
 #include "media.h"
 #include "web.h"
@@ -71,6 +73,15 @@ void diskJson(JsonObject o, const Disk &d, const Library &lib, const Now &now, b
   o["publisher"] = S(d.publisher);
   if (d.year) o["year"] = d.year;
   else o["year"] = nullptr;
+  if (!d.catalogue.empty()) {
+    JsonObject c = o["catalogue"].to<JsonObject>();
+    c["id"] = S(d.catalogue);
+    c["disk"] = d.catalogueDisk;
+    c["of"] = d.catalogueOf;
+  } else {
+    o["catalogue"] = nullptr;
+  }
+  o["catalogueNone"] = d.catalogueNone;
   o["added"] = S(d.added);
   o["updated"] = S(d.updated);
   if (!d.trashed.empty()) o["trashed"] = S(d.trashed);
@@ -102,6 +113,8 @@ void collJson(JsonObject o, const Collection &c, const Library &lib, const Now &
   o["count"] = (int)c.disks.size();
   o["cover"] = S(c.cover);
   o["order"] = c.order;
+  if (!c.catalogueId.empty()) o["catalogueId"] = S(c.catalogueId);
+  else o["catalogueId"] = nullptr;
   o["added"] = S(c.added);
   o["updated"] = S(c.updated);
   o["lastInserted"] = S(c.lastInserted);
@@ -184,7 +197,7 @@ esp_err_t getDisks(web::Req &q) {
       for (size_t k = i; k < ids.size() && k < i + 20; k++) {
         const Disk *d = lib.disk(ids[k]);
         if (!d) continue;  // purged meanwhile
-        JsonDocument doc;
+        JsonDoc doc;
         diskJson(doc.to<JsonObject>(), *d, lib, now, false);
         if (!first) part += ',';
         first = false;
@@ -200,9 +213,53 @@ esp_err_t getDisks(web::Req &q) {
   return q.end();
 }
 
+// The catalogue title of an ID, as {id, name, type, year, publisher}, plus disk/of when given.
+void catalogueTitle(JsonObject o, const catalogue::Title &t) {
+  o["id"] = t.id;
+  o["name"] = t.name;
+  o["type"] = amigadb::typeName(t.type);
+  if (t.year) o["year"] = t.year;
+  else o["year"] = nullptr;
+  if (!t.publisher.empty()) o["publisher"] = t.publisher;
+  else o["publisher"] = nullptr;
+}
+
+// A full disk record (after the library lock is released: this maps the catalogue): the link
+// resolved to the title, or, with no link, the titles its CRC32 matches as candidates.
+void resolveDisk(JsonDocument &d) {
+  if (!catalogue::present()) return;
+  if (d["catalogue"].is<JsonObject>()) {
+    const string id = d["catalogue"]["id"] | "";
+    const int disk = d["catalogue"]["disk"] | 0, of = d["catalogue"]["of"] | 0;
+    catalogue::Title t;
+    if (!catalogue::title(id, &t)) return;  // an ID the catalogue doesn't know: kept as it is
+    JsonObject c = d["catalogue"].to<JsonObject>();
+    catalogueTitle(c, t);
+    c["disk"] = disk;
+    c["of"] = of;
+    return;
+  }
+  const string crc = d["crc32"] | "";
+  if (crc.size() != 8) return;
+  JsonArray a = d["candidates"].to<JsonArray>();
+  for (const catalogue::Match &m : catalogue::lookup((uint32_t)strtoul(crc.c_str(), nullptr, 16), 16)) {
+    JsonObject o = a.add<JsonObject>();
+    catalogueTitle(o, m.title);
+    o["disk"] = m.disk;
+    o["of"] = m.of;
+  }
+}
+
+void resolveCollection(JsonDocument &d) {
+  const string id = d["catalogueId"] | "";
+  catalogue::Title t;
+  if (id.empty() || !catalogue::present() || !catalogue::title(id, &t)) return;
+  catalogueTitle(d["catalogue"].to<JsonObject>(), t);
+}
+
 esp_err_t getDisk(web::Req &q) {
   const Now now = driveNow();
-  JsonDocument d;
+  JsonDoc d;
   bool found = false;
   libstore::read([&](const Library &lib) {
     if (const Disk *x = lib.disk(q.param(0))) {
@@ -211,6 +268,7 @@ esp_err_t getDisk(web::Req &q) {
     }
   });
   if (!found) return q.error(404, "not_found", "There's no disk " + q.param(0) + ".");
+  resolveDisk(d);
   return q.json(200, d);
 }
 
@@ -247,25 +305,60 @@ bool takeList(web::Req &q, JsonObjectConst in, const char *key, library::Vec<lib
 
 esp_err_t replyDisk(web::Req &q, const string &id, int status = 200) {
   const Now now = driveNow();
-  JsonDocument d;
+  JsonDoc d;
   libstore::read([&](const Library &lib) {
     if (const Disk *x = lib.disk(id)) diskJson(d.to<JsonObject>(), *x, lib, now, true);
   });
+  resolveDisk(d);
   return q.json(status, d);
+}
+
+// A disk's catalogue link from a request: null clears it (and stops the drive recognising the
+// disk again); {id, disk, of} sets it. An ID the catalogue (when installed) doesn't know is refused.
+bool takeCatalogue(web::Req &q, JsonVariantConst v, Disk &d) {
+  if (v.isNull()) {
+    d.catalogue.clear();
+    d.catalogueNone = true;
+    return true;
+  }
+  if (!v.is<JsonObjectConst>() || !v["id"].is<const char *>()) {
+    q.error(400, "invalid", "catalogue must be null or {\"id\": \"...\", \"disk\": 1, \"of\": 2}.");
+    return false;
+  }
+  const string id = v["id"].as<const char *>();
+  const string why = Library::checkCatalogueId(id);
+  if (!why.empty()) {
+    q.error(400, "invalid", why);
+    return false;
+  }
+  if (!v["disk"].is<int>() || (!v["of"].isNull() && !v["of"].is<int>())) {
+    q.error(400, "invalid", "The catalogue disk number (and number of disks) must be numbers.");
+    return false;
+  }
+  catalogue::Title t;
+  if (catalogue::present() && !catalogue::title(id, &t)) {
+    q.error(400, "invalid", "There's no title with the ID '" + id + "' in the catalogue.");
+    return false;
+  }
+  d.catalogue.assign(id);
+  d.catalogueDisk = v["disk"].as<int>();
+  d.catalogueOf = v["of"] | 0;
+  return true;
 }
 
 // ASYNC (journal).
 esp_err_t patchDisk(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   JsonObjectConst o = in.as<JsonObjectConst>();
-  static const char *const KEYS[] = {"name", "title", "notes", "keywords", "readOnly", "publisher", "year"};
-  bool hasYear = false;
+  static const char *const KEYS[] = {"name", "title", "notes", "keywords", "readOnly", "publisher", "year", "catalogue"};
+  bool hasYear = false, hasCatalogue = false;
   for (JsonPairConst kv : o) {
     bool ok = false;
     for (const char *k : KEYS) ok |= strcmp(kv.key().c_str(), k) == 0;
     if (!ok) return q.error(400, "invalid", string("A disk has no setting called '") + kv.key().c_str() + "' that can be changed here.");
     hasYear |= strcmp(kv.key().c_str(), "year") == 0;
+    hasCatalogue |= strcmp(kv.key().c_str(), "catalogue") == 0;
   }
   Disk d;
   bool found = false;
@@ -289,13 +382,14 @@ esp_err_t patchDisk(web::Req &q) {
   if (o["year"].is<int>()) d.year = o["year"];
   else if (!o["year"].isNull()) return q.error(400, "invalid", "The year must be a number.");
   else if (hasYear) d.year = 0;  // null: unknown
+  if (hasCatalogue && !takeCatalogue(q, o["catalogue"], d)) return ESP_OK;
   const Result r = libstore::putDisk(d);
   if (!r.ok()) return fail(q, r);
   return replyDisk(q, r.id);
 }
 
 esp_err_t okReply(web::Req &q, const string &message, const string &id = "") {
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["message"] = message;
   if (!id.empty()) d["id"] = id;
@@ -362,7 +456,7 @@ esp_err_t getDiskDir(web::Req &q) {
   });
   if (!found) return q.error(404, "not_found", "There's no disk " + q.param(0) + ".");
   const media::Status st = media::status();
-  JsonDocument d;
+  JsonDoc d;
   d["id"] = q.param(0);
   d["path"] = path;
   adfdir::Info info;
@@ -417,7 +511,7 @@ esp_err_t postDiskInsert(web::Req &q) {
 
 esp_err_t getCollections(web::Req &q) {
   const Now now = driveNow();
-  JsonDocument d;
+  JsonDoc d;
   libstore::read([&](const Library &lib) {
     d["rev"] = libstore::rev();
     d["current"] = now.setId;
@@ -430,7 +524,7 @@ esp_err_t getCollections(web::Req &q) {
 
 esp_err_t replyCollection(web::Req &q, const string &id, int status = 200) {
   const Now now = driveNow();
-  JsonDocument d;
+  JsonDoc d;
   bool found = false;
   libstore::read([&](const Library &lib) {
     if (const Collection *c = lib.collection(id)) {
@@ -439,6 +533,7 @@ esp_err_t replyCollection(web::Req &q, const string &id, int status = 200) {
     }
   });
   if (!found) return q.error(404, "not_found", "There's no collection " + id + ".");
+  resolveCollection(d);
   return q.json(status, d);
 }
 
@@ -446,7 +541,7 @@ esp_err_t getCollection(web::Req &q) { return replyCollection(q, q.param(0)); }
 
 // Fills a collection from a request body (POST: all fields; PATCH: those given).
 bool takeCollection(web::Req &q, JsonObjectConst o, Collection &c) {
-  static const char *const KEYS[] = {"name", "title", "notes", "disks", "cover", "order"};
+  static const char *const KEYS[] = {"name", "title", "notes", "disks", "cover", "order", "catalogueId"};
   for (JsonPairConst kv : o) {
     bool ok = false;
     for (const char *k : KEYS) ok |= strcmp(kv.key().c_str(), k) == 0;
@@ -466,12 +561,38 @@ bool takeCollection(web::Req &q, JsonObjectConst o, Collection &c) {
     }
     c.order = o["order"];
   }
+  // catalogueId: the title the collection holds; null clears it.
+  bool hasCat = false;
+  for (JsonPairConst kv : o) hasCat |= strcmp(kv.key().c_str(), "catalogueId") == 0;
+  if (hasCat) {
+    JsonVariantConst v = o["catalogueId"];
+    if (v.isNull()) {
+      c.catalogueId.clear();
+    } else {
+      if (!v.is<const char *>()) {
+        q.error(400, "invalid", "catalogueId must be a catalogue title's ID (text), or null.");
+        return false;
+      }
+      const string id = v.as<const char *>();
+      const string why = Library::checkCatalogueId(id);
+      if (!why.empty()) {
+        q.error(400, "invalid", why);
+        return false;
+      }
+      catalogue::Title t;
+      if (catalogue::present() && !catalogue::title(id, &t)) {
+        q.error(400, "invalid", "There's no title with the ID '" + id + "' in the catalogue.");
+        return false;
+      }
+      c.catalogueId.assign(id);
+    }
+  }
   return true;
 }
 
 // ASYNC (journal).
 esp_err_t postCollection(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   Collection c;
   if (!takeCollection(q, in.as<JsonObjectConst>(), c)) return ESP_OK;
@@ -481,7 +602,7 @@ esp_err_t postCollection(web::Req &q) {
 }
 
 esp_err_t patchCollection(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   Collection c;
   bool found = false;
@@ -505,7 +626,7 @@ esp_err_t deleteCollection(web::Req &q) {
   const bool inDrive = media::currentSetId() == id;
   const Result r = permanent ? libstore::purge(Kind::Collection, id) : libstore::trash(Kind::Collection, id);
   if (!r.ok()) return fail(q, r);
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["id"] = id;
   d["ejected"] = inDrive;
@@ -514,7 +635,7 @@ esp_err_t deleteCollection(web::Req &q) {
 }
 
 esp_err_t postCollectionInsert(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   int disk = 0;
   if (q.contentLength() > 0) {
     if (!q.jsonBody(in)) return ESP_OK;
@@ -537,7 +658,7 @@ esp_err_t postCollectionInsert(web::Req &q) {
 
 // ASYNC (journal).
 esp_err_t postReorder(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   if (!in["ids"].is<JsonArrayConst>()) return q.error(400, "invalid", "Give the collection ids in order, as a list.");
   std::vector<string> ids;
@@ -553,7 +674,7 @@ esp_err_t postReorder(web::Req &q) {
 esp_err_t getTrash(web::Req &q) {
   const uint64_t bytes = libstore::trashBytes();
   const Now now = driveNow();
-  JsonDocument d;
+  JsonDoc d;
   libstore::read([&](const Library &lib) {
     JsonArray ds = d["disks"].to<JsonArray>();
     for (const Disk *x : lib.disks(true)) diskJson(ds.add<JsonObject>(), *x, lib, now, false);
@@ -577,7 +698,7 @@ esp_err_t postRestore(web::Req &q) {
 esp_err_t postEmpty(web::Req &q) {
   libstore::EmptyReport rep;
   const Result r = libstore::emptyTrash(&rep);
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = r.ok();
   d["message"] = r.message;
   d["disks"] = rep.disks;
@@ -599,11 +720,11 @@ esp_err_t getExport(web::Req &q) {
 
 // ASYNC (journal).
 esp_err_t postImport(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   if (!in["text"].is<const char *>()) return q.error(400, "invalid", "Send the disks.txt text as {\"text\": \"...\"}.");
   const library::ImportReport rep = libstore::importText(in["text"].as<const char *>());
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["disksAdded"] = rep.disksAdded;
   d["collectionsAdded"] = rep.collectionsAdded;
@@ -621,7 +742,7 @@ esp_err_t postImport(web::Req &q) {
 
 esp_err_t getStats(web::Req &q) {
   const libstore::Stats s = libstore::stats();
-  JsonDocument d;
+  JsonDoc d;
   d["rev"] = libstore::rev();
   d["disks"] = s.disks;
   d["collections"] = s.collections;

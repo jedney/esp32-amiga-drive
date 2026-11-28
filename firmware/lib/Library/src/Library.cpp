@@ -2,6 +2,7 @@
 #include "Library.h"
 
 #include <ArduinoJson.h>
+#include "JsonAlloc.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,6 +137,10 @@ struct Line {
     }
     o += ']';
   }
+  void raw(const char *k, const string &json) {
+    key(k);
+    o += json;
+  }
   string done() { return o + "}"; }
 };
 
@@ -170,6 +175,15 @@ bool readDisk(JsonObjectConst o, Disk &d) {
   getS(o, "label", d.label);
   getS(o, "publisher", d.publisher);
   d.year = o["year"] | 0;
+  JsonObjectConst cat = o["catalogue"];
+  d.catalogue.clear();
+  d.catalogueDisk = d.catalogueOf = 0;
+  if (cat) {
+    getS(cat, "id", d.catalogue);
+    d.catalogueDisk = cat["disk"] | 0;
+    d.catalogueOf = cat["of"] | 0;
+  }
+  d.catalogueNone = o["catalogueNone"] | false;
   getS(o, "added", d.added);
   getS(o, "updated", d.updated);
   getS(o, "trashed", d.trashed);
@@ -185,6 +199,7 @@ bool readCollection(JsonObjectConst o, Collection &c) {
   getList(o, "disks", c.disks);
   getS(o, "cover", c.cover);
   c.order = o["order"] | 0;
+  getS(o, "catalogueId", c.catalogueId);
   getS(o, "added", c.added);
   getS(o, "updated", c.updated);
   getS(o, "lastInserted", c.lastInserted);
@@ -255,10 +270,11 @@ bool iequals(string_view a, string_view b) {
 
 Disk::Disk(const allocator_type &a)
     : id(a), name(a), title(a), notes(a), keywords(a), path(a), crc32(a), sha1(a), volume(a), dos(a), label(a),
-      publisher(a), added(a), updated(a), trashed(a) {}
+      publisher(a), catalogue(a), added(a), updated(a), trashed(a) {}
 
 Collection::Collection(const allocator_type &a)
-    : id(a), name(a), title(a), notes(a), disks(a), cover(a), added(a), updated(a), lastInserted(a), trashed(a) {}
+    : id(a), name(a), title(a), notes(a), disks(a), cover(a), catalogueId(a), added(a), updated(a), lastInserted(a),
+      trashed(a) {}
 
 Tag::Tag(const allocator_type &a) : uid(a), coll(a), nickname(a), lastSeen(a) {}
 
@@ -281,6 +297,13 @@ string diskLine(const Disk &d) {
   l.s("label", d.label);
   l.s("publisher", d.publisher);
   l.n("year", d.year);
+  if (!d.catalogue.empty()) {
+    string c = "{\"id\":";
+    jstr(c, d.catalogue);
+    c += ",\"disk\":" + std::to_string(d.catalogueDisk) + ",\"of\":" + std::to_string(d.catalogueOf) + "}";
+    l.raw("catalogue", c);
+  }
+  l.b("catalogueNone", d.catalogueNone);
   l.s("added", d.added);
   l.s("updated", d.updated);
   l.s("trashed", d.trashed);
@@ -296,6 +319,7 @@ string collectionLine(const Collection &c) {
   l.list("disks", c.disks, true);
   l.s("cover", c.cover);
   l.n("order", c.order);
+  l.s("catalogueId", c.catalogueId);
   l.s("added", c.added);
   l.s("updated", c.updated);
   l.s("lastInserted", c.lastInserted);
@@ -326,6 +350,12 @@ string Library::checkName(string_view name, const char *what) {
   if (hasControl(name)) return string(what) + " can't contain control characters.";
   if (name.find(',') != string_view::npos) return string(what) + " can't contain commas.";
   if (trim(name).size() != name.size()) return string(what) + " can't start or end with a space.";
+  return "";
+}
+
+string Library::checkCatalogueId(string_view id) {
+  if (id.empty() || id.size() > MAX_CATALOGUE_ID || hasControl(id))
+    return "A catalogue ID is 1 to 128 characters, with no control characters.";
   return "";
 }
 
@@ -472,6 +502,12 @@ Result Library::checkDisk(const Disk &d, const Disk *old) const {
   if (d.volume.size() > 120 || hasControl(d.volume) || d.dos.size() > 16 || hasControl(d.dos))
     return bad("That volume name or DOS type isn't valid.");
   if (d.label.size() > MAX_PATH || hasControl(d.label)) return bad("That label path isn't valid.");
+  if (!d.catalogue.empty()) {
+    e = checkCatalogueId(d.catalogue);
+    if (!e.empty()) return bad(e);
+    if (d.catalogueDisk < 1 || d.catalogueDisk > 24) return bad("The catalogue disk number must be from 1 to 24.");
+    if (d.catalogueOf < 0 || d.catalogueOf > 20) return bad("The catalogue's number of disks must be from 0 to 20.");
+  }
   if (const Disk *other = diskByPath(d.path))
     if (string_view(other->id) != string_view(d.id))
       return Result::fail(Err::Conflict, "Another disk (" + S(other->name) + ") already uses the file " + S(d.path) + ".");
@@ -484,6 +520,10 @@ Result Library::checkCollection(const Collection &c, const Collection *old) cons
   if (!e.empty()) return bad(e);
   if (chars(c.title) > MAX_TITLE || hasControl(c.title)) return bad("The title can be at most 128 characters, with no control characters.");
   if (chars(c.notes) > MAX_NOTES || hasControl(c.notes, true)) return bad("Notes can be at most 2000 characters.");
+  if (!c.catalogueId.empty()) {
+    e = checkCatalogueId(c.catalogueId);
+    if (!e.empty()) return bad(e);
+  }
   if (c.disks.empty() || (int)c.disks.size() > diskset::MAX_DISKS) return bad("A collection holds 1 to 10 disks.");
   for (const Str &id : c.disks) {
     const Disk *d = disk(id);
@@ -523,6 +563,8 @@ Result Library::putDisk(const Disk &in) {
   if (d.system) d.readOnly = true;
   for (char &c : d.crc32) c = (char)tolower((unsigned char)c);
   for (char &c : d.sha1) c = (char)tolower((unsigned char)c);
+  if (d.catalogue.empty()) d.catalogueDisk = d.catalogueOf = 0;
+  else d.catalogueNone = false;
   if (!old) set(d.id, "");
   Result r = checkDisk(d, old);
   if (!r.ok()) return r;
@@ -964,7 +1006,7 @@ ReplayReport Library::replay(const std::function<bool(string &line)> &next) {
     rep.bytes += line.size() + 1;
     while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
     if (trim(line).empty()) continue;
-    JsonDocument doc;
+    JsonDoc doc;
     string err;
     bool ok = !deserializeJson(doc, line) && doc.is<JsonObjectConst>();
     if (ok && string(doc["t"] | "") == "meta") {

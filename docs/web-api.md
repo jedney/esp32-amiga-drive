@@ -26,7 +26,7 @@ The server is `main/web.*` (guards, routing, workers, static files), `main/web_w
 ```json
 {"error": "invalid", "message": "Nothing was changed: Eject gap must be between 300 and 10000 ms.", "detail": {"drive.gapMs": "Eject gap must be between 300 and 10000 ms."}}
 ```
-`detail` is optional. Codes used so far: `forbidden`, `wrong_host`, `not_found`, `method` (405), `too_large`, `unsupported_type`, `bad_json`, `incomplete`, `invalid`, `no_set` (409), `busy`, `unsaved`, `scan_failed`, `internal`; the library (§8): `conflict` (409: a name or file already used, already in or not in the Trashcan), `in_drive` (409: the disk is in the drive, or in the collection in the drive: eject it first), `system` (409: a firmware disk can't be deleted or unprotected), `blocked` (409: a collection with a disk in the Trashcan can't be inserted), `missing` (404: the disk's file isn't there), `storage` (500: the change couldn't be saved; nothing changed), `locked` (503: the library was saved by newer firmware and can't be changed); storage (§9): `no_card` (409: the SD card isn't in), `in_library` (409: the file is a disk in the library, or in the Trashcan), `not_empty` (409: a folder with files in it), `storage` (409 from a move or file operation that can't be done now, e.g. the card is out or full).
+`detail` is optional. Codes used so far: `forbidden`, `wrong_host`, `not_found`, `method` (405), `too_large`, `unsupported_type`, `bad_json`, `incomplete`, `invalid`, `no_set` (409), `busy`, `unsaved`, `scan_failed`, `internal`; the library (§8): `conflict` (409: a name or file already used, already in or not in the Trashcan), `in_drive` (409: the disk is in the drive, or in the collection in the drive: eject it first), `system` (409: a firmware disk can't be deleted or unprotected), `blocked` (409: a collection with a disk in the Trashcan can't be inserted), `missing` (404: the disk's file isn't there), `storage` (500: the change couldn't be saved; nothing changed), `locked` (503: the library was saved by newer firmware and can't be changed); storage (§9): `no_card` (409: the SD card isn't in), `in_library` (409: the file is a disk in the library, or in the Trashcan), `not_empty` (409: a folder with files in it), `storage` (409 from a move or file operation that can't be done now, e.g. the card is out or full); the catalogue (§10): `catalogue_missing` (503), `bad_query`, `bad_limit`, `bad_crc`.
 
 **Unknown paths.** `/api/*` → `404 {"error":"not_found"}`; a known path with the wrong method → `405 {"error":"method"}`. Any other GET path serves the web UI's file of that name, or `index.html` (client-side routes).
 
@@ -154,6 +154,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `library` | `rev` (bumps on every library change: refetch lists when it moves), `disks`, `collections` (not in the Trashcan), `trash` (disks + collections in the Trashcan) | 250 ms |
 | `sd` | `present`, `mounted`, `ejected` (safely removed, still in), `type` (`SDSC`, `SDHC`, `SDXC`), `name`, `fs` (`FAT32`…), `sizeMB`, `freeMB`, `cardMB`, `mhz`, `forced` (the clock is above what the card agreed to), `error` (why a card that's there can't be used, plain language) | 500 ms |
 | `storage` | `orphans` (changes waiting for an SD card that was taken out), `orphanSectors`, `jobs` (a move is queued or running) | 500 ms |
+| `catalogue` | `present`, `version`, `records`, `crcOk` (`null` until the boot-time check has run) | 1 s |
 
 ## 6. Drive (DF0)
 
@@ -216,23 +217,26 @@ The user's disks and collections (DESIGN §3), in `main/api_library.cpp`. Reads 
 
 **A disk** (lists leave out `notes`, `label` and `collections`):
 ```json
-{"id": "d1", "name": "dp5.2_1", "title": "", "path": "/images/dp5.2_1.adf", "location": "internal",
- "bytes": 901120, "hd": false, "crc32": "964e40fb", "sha1": "a1b9…", "volume": "DPaintV_Install", "dos": "OFS",
- "readOnly": false, "system": false, "publisher": "", "year": null, "added": "2026-11-27T09:58:15Z", "updated": "…",
+{"id": "d1", "name": "dp5.2_1", "title": "", "path": "sd:/amiga/images/dp5.2_1.adf", "location": "sd",
+ "bytes": 901120, "hd": false, "crc32": "62746b9f", "sha1": "b998…", "volume": "DPaintV_Install", "dos": "OFS",
+ "readOnly": false, "system": false, "publisher": "", "year": null,
+ "catalogue": {"id": "deluxe-paint-v-v5-2", "disk": 1, "of": 4}, "catalogueNone": false,
+ "added": "2026-11-27T09:58:15Z", "updated": "…",
  "missing": false, "inserted": true, "inSets": 1, "keywords": [],
  "notes": "", "label": "", "collections": [{"id": "c1", "name": "dpaint"}]}
 ```
 - `location`: `internal`, `sd` or `program` (`builtin:`/`embedded:`, the firmware's own: `system`, always `readOnly`).
 - `bytes`, `crc32`, `sha1`, `volume`, `dos` are filled in by the drive in the background (`""`/0 until then; `dos` `""` for a non-DOS disk). `missing`: the file isn't there. `inserted`: it's the disk in the drive. `inSets`: how many collections use it. `trashed` (a time) only appears in the Trashcan.
+- `catalogue`: the catalogue title this file is (§10, DESIGN §15), `{id, disk, of}` (`of` 0 = unknown), or `null`. Set automatically when the disk's CRC32 matches exactly one catalogue title, or by PATCH; kept when the Amiga's writes change the file. `catalogueNone`: the user cleared it, so the drive doesn't recognise the disk again. **`GET /api/disks/{id}`** resolves the link to the title while the catalogue is installed: `"catalogue": {"id", "name", "type", "year", "publisher", "disk", "of"}`; with no link it adds `"candidates": [{"id", "name", "type", "year", "publisher", "disk", "of"}]`, every title holding its CRC32 (several for a pack, `[]` for none). An ID the catalogue doesn't know stays as `{id, disk, of}`.
 
 **A collection** (`GET /api/collections/{id}` adds `diskList`):
 ```json
 {"id": "c1", "name": "dpaint", "title": "", "notes": "", "disks": ["d1", "d2", "d3", "d4"], "count": 4, "cover": "",
- "order": 0, "added": "…", "updated": "…", "lastInserted": "…", "blocked": "", "inserted": true, "missing": 0,
+ "order": 0, "catalogueId": "deluxe-paint-v-v5-2", "added": "…", "updated": "…", "lastInserted": "…", "blocked": "", "inserted": true, "missing": 0,
  "diskList": [{"id": "d1", "name": "dp5.2_1", "path": "/images/dp5.2_1.adf", "volume": "DPaintV_Install",
                "readOnly": false, "missing": false, "trashed": false}]}
 ```
-`blocked`: why it can't go into the drive now (a disk in the Trashcan), `""` if it can. `missing`: how many of its disks have no file. `order`: its place in the list; the first is the default at power-up (`drive.startup`).
+`catalogueId`: the catalogue title the collection holds, or `null`; `GET /api/collections/{id}` adds `"catalogue": {"id", "name", "type", "year", "publisher"}` while the catalogue is installed and knows it. `blocked`: why it can't go into the drive now (a disk in the Trashcan), `""` if it can. `missing`: how many of its disks have no file. `order`: its place in the list; the first is the default at power-up (`drive.startup`).
 
 **Validation** (`400 invalid` with a plain message unless noted): names 1–64 characters, no commas or control characters; collection names unique, case-insensitively (`409 conflict`: "There's already a collection called 'X'."); 1–10 disks, each known, none newly added from the Trashcan; one disk per file (`409 conflict`); titles ≤ 128 characters, notes ≤ 2000, ≤ 20 keywords of ≤ 32 characters, year 1970–2100 or null. Unknown fields in a PATCH are refused.
 
@@ -246,7 +250,7 @@ All disks not in the Trashcan, ranked by `q`, streamed in pieces. → `{"rev": 1
 The disk with `notes`, `label` and `collections`. Trashed disks too (with `trashed`). `404 not_found`.
 
 ### `PATCH /api/disks/{id}` `{"name": "Lemmings (Disk 1)", "readOnly": true}` (async)
-Any of `name`, `title`, `notes`, `keywords` (list), `readOnly`, `publisher`, `year` (number or null). → the disk. A firmware disk can't be unprotected (`409 system`); a disk in the Trashcan can't be changed (`409 conflict`). Changing the write protection of the disk in the drive applies at once.
+Any of `name`, `title`, `notes`, `keywords` (list), `readOnly`, `publisher`, `year` (number or null), `catalogue` (`{"id": "deluxe-paint-v-v5-2", "disk": 2, "of": 4}`, or `null` to clear it: then `catalogueNone` is set and the drive won't recognise the disk again until a link is set). A catalogue ID is 1–128 characters with no control characters, `disk` 1–24, `of` 0–20; while the catalogue is installed the ID must be one of its titles (`400 invalid`). → the disk. A firmware disk can't be unprotected (`409 system`); a disk in the Trashcan can't be changed (`409 conflict`). Changing the write protection of the disk in the drive applies at once.
 
 ### `DELETE /api/disks/{id}` (async)
 Moves the disk to the Trashcan: its file goes to `/trash/<id>-<file>`. `?permanent=1` deletes the record and its file for good (from the Trashcan or not). → `{"ok": true, "id": "d5", "message": "dp5.2_2 is in the Trashcan."}`. Refused: the disk in the drive, or in the collection in the drive (`409 in_drive`, "… Eject it first."), a firmware disk (`409 system`). Collections that use a trashed disk stay, `blocked` until it's back or removed from them.
@@ -264,7 +268,7 @@ The disk's AmigaDOS volume and root directory, read from its file (or, for the d
 → `201` with the collection (with `diskList`). It goes at the end of the list.
 
 ### `GET /api/collections/{id}`, `PATCH /api/collections/{id}` (async), `DELETE /api/collections/{id}` (async)
-PATCH any of `name`, `title`, `notes`, `disks` (the new list, in order), `cover`, `order` → the collection. If it is in the drive: renamed or reordered, the disk stays in (renumbered, no disk change); removing the disk in the drive ejects it. DELETE moves it to the Trashcan (only the record: its disks stay); `?permanent=1` deletes it and its RFID tags for good. → `{"ok": true, "id": "c7", "ejected": false, "message": "..."}`; a collection in the drive is ejected (`ejected: true`).
+PATCH (and POST) any of `name`, `title`, `notes`, `disks` (the new list, in order), `cover`, `order`, `catalogueId` (a catalogue title's ID, or `null`; checked as a disk's) → the collection. If it is in the drive: renamed or reordered, the disk stays in (renumbered, no disk change); removing the disk in the drive ejects it. DELETE moves it to the Trashcan (only the record: its disks stay); `?permanent=1` deletes it and its RFID tags for good. → `{"ok": true, "id": "c7", "ejected": false, "message": "..."}`; a collection in the drive is ejected (`ejected: true`).
 
 ### `POST /api/collections/{id}/insert` `{"disk": 2}`
 Inserts disk `disk` (1-based; 0, absent or no body = disk 1). → `{"ok": true, "message": "Changing disks."}`; `409 blocked` with the reason; `404 not_found` (also for one in the Trashcan).
@@ -362,3 +366,33 @@ Throws the waiting changes away. → `{"ok": true, "message": "The changes were 
 **Toasts** (§5): "The SD card is ready: 15.9 GB free." on mounting; "The SD card was taken out."; "The SD card was removed before the Amiga's changes to 'X' were saved. Put the same card back to save them." (error); "The changes to 'X' were saved to the SD card." when the same card comes back.
 
 **Console:** `sd …` and `storage …` (DESIGN §8).
+
+## 10. Catalogue
+
+The read-only Amiga software catalogue (DESIGN §15), in `main/api_catalogue.cpp`. **Reads only**: no `X-ARD` header needed. A lookup takes a few ms and a search under 100 ms, so they run in the server task (not async). While the catalogue isn't installed every endpoint but the first answers `503 {"error": "catalogue_missing", "message": "The Amiga software catalogue isn't installed on this drive."}`. Strings are UTF-8 ("Svar På Tal"). IDs are strings, even all-digit ones.
+
+### `GET /api/catalogue`
+```json
+{"present": true, "version": 1, "records": 38846, "disks": 50843, "images": 18612, "publishers": 8933,
+ "buildDate": "2026-11-28T04:00:00Z", "bytes": 4739268, "crcOk": true,
+ "attribution": [{"role": "Software catalogue", "name": "LaunchBox Games Database", "url": "https://gamesdb.launchbox-app.com/"},
+                 {"role": "Disk checksums", "name": "TOSEC", "url": "https://www.tosecdev.org/"}]}
+```
+Not installed: `present: false`, `reason` (`not flashed`, `bad header`, `unsupported version N`, `bad CRC`, `no amigadb partition`), the counts 0. `buildDate` is `null` when the file has none. `crcOk`: `null` until the boot-time check has run.
+
+### `GET /api/catalogue/search?q=space%20harrier&limit=20`
+Titles whose name matches, best first: names starting with `q`, then a word starting with it, then `q` anywhere; by search key within each. → `[{"id": "123176", "name": "Space Harrier", "year": 1989, "publisher": "Sega", "type": "Game", "disks": 2}, …]`. `year`, `publisher`: `null` when unknown; `type`: `Application`, `Game`, `Demo`, `Educational`, `CoverDisk`, `System` or `Other`; `disks`: how many disk entries it has. Send `q` folded (NFKD, no accents, lower case, runs of other characters as one space: DESIGN §15); the drive folds it again in ASCII. `limit` 1–50 (default 20; else `400 bad_limit`). A `q` with no letter or digit → `400 bad_query`.
+
+### `GET /api/catalogue/lookup?crc=c826cbe4`
+The titles holding a disk image with this CRC32 (8 hex digits, either case; else `400 bad_crc`). → `[{"id": "deluxe-paint-v-v5-2", "name": "Deluxe Paint V v5.2", "disk": 2, "of": 4}]`; several for a pack (one disk with several titles); `[]` when unknown. `of` 0: not recorded (a single-disk release).
+
+### `GET /api/catalogue/entry/{id}`
+One title (the id URL-encoded). → 
+```json
+{"id": "130819", "name": "Worms", "year": 1995, "publisher": "Ocean Software", "type": "Game",
+ "url": "https://en.wikipedia.org/wiki/Worms_(1995_video_game)",
+ "disks": [{"crc": "0e294467", "disk": 1, "of": 0}, …, {"crc": "6c46e96b", "disk": 2, "of": 2}],
+ "images": [{"kind": "Disc", "region": "EU", "regionName": "Europe", "file": "c088dd33-f92e-4e8a-a87d-880f3bb2d7de.png",
+             "url": "https://images.launchbox-app.com/c088dd33-f92e-4e8a-a87d-880f3bb2d7de.png"}, …]}
+```
+`url`: `null` when it has none. Disks by disk number, then CRC. Images by kind (`Logo`, `Disc`, `Fanart`, `Screenshot`); `region` `""` with `regionName` "No region recorded" when none. Unknown id → `404 not_found`.

@@ -31,3 +31,6 @@ firmware/diskimages/*
 
 # --- Local scratch (investigation output, data awaiting import)
 temp/
+
+# --- The SD card mirror: what goes onto a fresh card (Deluxe Paint and other commercial images).
+firmware/sdcard/

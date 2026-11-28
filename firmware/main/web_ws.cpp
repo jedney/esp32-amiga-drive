@@ -193,7 +193,7 @@ void runCommand(int fd, long id, const std::string &line) {
   console::CappedOut out(CMD_OUTPUT_MAX);
   const bool known = console::run(line, out);
   if (out.truncated) out.text += "\n(output cut short: it was longer than 16 KB)\n";
-  JsonDocument d;
+  JsonDoc d;
   d["t"] = "cmdout";
   d["id"] = id;
   d["ok"] = known;
@@ -204,7 +204,7 @@ void runCommand(int fd, long id, const std::string &line) {
 }
 
 void handleText(int fd, const std::string &text) {
-  JsonDocument d;
+  JsonDoc d;
   if (deserializeJson(d, text) || !d.is<JsonObject>()) return;
   const char *t = d["t"] | "";
   if (!strcmp(t, "sub")) {
@@ -220,7 +220,7 @@ void handleText(int fd, const std::string &text) {
     const long id = d["id"] | 0L;
     const std::string line = d["line"] | "";
     if (!web::runInWorker([fd, id, line]() { runCommand(fd, id, line); })) {
-      JsonDocument r;
+      JsonDoc r;
       r["t"] = "cmdout";
       r["id"] = id;
       r["ok"] = false;
@@ -254,7 +254,7 @@ esp_err_t wsHandler(httpd_req_t *r) {
 }
 
 esp_err_t refuseHandshake(httpd_req_t *r, int status, const char *code, const char *message) {
-  JsonDocument d;
+  JsonDoc d;
   d["error"] = code;
   d["message"] = message;
   std::string s;
@@ -307,10 +307,10 @@ esp_err_t postHandshake(httpd_req_t *r) {
   }
   const timeval tv = {SEND_TIMEOUT_S, 0};
   setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-  JsonDocument d;
+  JsonDoc d;
   d["t"] = "hello";
   d["fw"] = esp_app_get_description()->version;
-  JsonDocument all;
+  JsonDoc all;
   state::snapshot(all.to<JsonObject>());
   if (all["rev"].is<JsonObject>()) d["rev"] = all["rev"];
   else d["rev"].to<JsonObject>();
@@ -385,7 +385,7 @@ void pumpState() {
   }
   std::string diff;
   for (auto &p : due) {
-    JsonDocument d;
+    JsonDoc d;
     p.second(d.to<JsonObject>());
     std::string s;
     serializeJson(d, s);
@@ -476,7 +476,7 @@ void begin(httpd_handle_t server) {
 }
 
 void toast(const char *level, const std::string &text) {
-  JsonDocument d;
+  JsonDoc d;
   d["t"] = "toast";
   d["level"] = level;
   d["text"] = text;

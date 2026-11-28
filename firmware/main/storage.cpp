@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 
 #include <ArduinoJson.h>
+#include "JsonAlloc.h"
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -111,7 +112,7 @@ struct Pending {
 std::deque<Pending> work;  // what the task does, in order (same order as queue)
 
 void send(const Job &j) {
-  JsonDocument d;
+  JsonDoc d;
   d["t"] = "job";
   d["id"] = j.id;
   d["kind"] = j.kind;

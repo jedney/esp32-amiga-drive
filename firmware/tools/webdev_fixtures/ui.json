@@ -52,6 +52,7 @@
  "capabilities": {
   "console": true,
   "wifi": true,
-  "sd": true
+  "sd": true,
+  "catalogue": true
  }
 }

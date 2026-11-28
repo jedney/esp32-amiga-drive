@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "JsonAlloc.h"
 #include "Settings.h"
 
 using namespace settings;
@@ -349,6 +350,42 @@ static void test_to_json_schema() {
   TEST_ASSERT_EQUAL_STRING("ms", g["unit"]);
 }
 
+// The firmware puts JSON documents in PSRAM through jsonalloc::set (lib/JsonAlloc): the
+// registry's toJson and fromJson must use that allocator, and free all they take.
+struct CountingAllocator : ArduinoJson::Allocator {
+  int allocs = 0, frees = 0, live = 0;
+  void *allocate(size_t n) override {
+    allocs++;
+    live++;
+    return malloc(n);
+  }
+  void deallocate(void *p) override {
+    frees++;
+    live--;
+    free(p);
+  }
+  void *reallocate(void *p, size_t n) override {
+    if (!p) allocs++, live++;
+    return realloc(p, n);
+  }
+};
+
+static void test_json_uses_set_allocator() {
+  Registry r;
+  r.addGroup({"drive", "Drive", "How the drive behaves.", "disk", 1});
+  r.add(gapDef());
+  CountingAllocator a;
+  jsonalloc::set(&a);
+  std::string json = r.toJson();
+  Report rep = r.fromJson(R"({"drive.gapMs": 2500})");
+  jsonalloc::set(nullptr);
+  TEST_ASSERT_FALSE(json.empty());
+  TEST_ASSERT_TRUE(rep.ok());
+  TEST_ASSERT_GREATER_THAN(1, a.allocs);  // both documents
+  TEST_ASSERT_EQUAL(0, a.live);
+  TEST_ASSERT_EQUAL_PTR(ArduinoJson::detail::DefaultAllocator::instance(), jsonalloc::get());
+}
+
 static void test_key_length() {
   Registry r;
   std::string err;
@@ -472,6 +509,7 @@ int main() {
   RUN_TEST(test_from_json);
   RUN_TEST(test_from_json_all_or_nothing);
   RUN_TEST(test_to_json_schema);
+  RUN_TEST(test_json_uses_set_allocator);
   RUN_TEST(test_key_length);
   RUN_TEST(test_tip_required_and_rejections_listed);
   RUN_TEST(test_callbacks_after_save);

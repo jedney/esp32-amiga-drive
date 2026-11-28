@@ -132,7 +132,7 @@ The font is Topaz Unicode (`fonts/LICENSE.txt`), drawn on an 8 × 16 grid: keep 
 
 | Element | Use |
 |---|---|
-| `<ard-window title="…">` | Window chrome: close gadget (goes back), depth gadget, drag bar, scrolling body; children with `slot="toolbar"` go in a toolbar. Every page is shown in one. |
+| `<ard-window title="…">` | Window chrome: close gadget (goes back; with no window behind it, to the empty desktop at `/`), depth gadget, drag bar, scrolling body; children with `slot="toolbar"` go in a toolbar. Every page is shown in one. |
 | `<ard-button tip="…" icon danger busy disabled why="…">` | Bevelled button. Disabled or busy, it ignores clicks but stays focusable, and its tip says `why`. `type="submit"` submits its form. |
 | `<ard-cycle tip label>` | Cycle gadget: `el.options = [{value, label, tip}]`, `el.value`, `change`. Each choice's tip follows the gadget's. |
 | `<ard-toggle tip label checked>` | Check gadget: `el.checked`, `change`. |

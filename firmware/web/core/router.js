@@ -22,15 +22,42 @@ function render(url) {
 const isAppUrl = url => url.origin === location.origin && !url.pathname.startsWith('/api') &&
   !/\.[a-z0-9]+$/i.test(url.pathname);
 
-/** Goes to an app path, e.g. navigate('/settings/wifi'). */
-export function navigate(path, { replace = false } = {}) {
+/** Goes to an app path, e.g. navigate('/settings/wifi'). `state` is kept with the history entry
+ *  (entryState()), so it's still there after a reload or going back and forward. */
+export function navigate(path, { replace = false, state } = {}) {
   const target = new URL(href(path), location.origin);
   if (window.navigation?.navigate) {
-    window.navigation.navigate(target.href, { history: replace ? 'replace' : 'auto' });
+    window.navigation.navigate(target.href, { history: replace ? 'replace' : 'auto', state });
     return;
   }
-  if (target.href !== location.href) history[replace ? 'replaceState' : 'pushState'](null, '', target.href);
+  const s = { ...nextState(replace), ...state };
+  if (target.href !== location.href) history[replace ? 'replaceState' : 'pushState'](s, '', target.href);
+  else if (state) history.replaceState(s, '', target.href);
   render(target);
+}
+
+/** The state navigate() kept with the current history entry, if any. */
+export const entryState = () => (window.navigation?.currentEntry ? navigation.currentEntry.getState() : history.state) || {};
+
+// Without the Navigation API, each entry the app pushes counts how many app entries lie behind it.
+const depth = () => history.state?.ardDepth || 0;
+const nextState = (replace = false) => ({ ardDepth: replace ? depth() : depth() + 1 });
+
+/** True when going back stays in the app (the entry behind this one is one of its pages). */
+function canGoBackInApp() {
+  if (window.navigation?.entries) {
+    const i = navigation.currentEntry?.index ?? 0;
+    const prev = i > 0 ? navigation.entries()[i - 1] : null;
+    return !!prev?.url && isAppUrl(new URL(prev.url));
+  }
+  return depth() > 0;
+}
+
+/** The window close gadget: back to the previous window, or to the desktop (/) when there's none,
+ *  rather than leaving the app. */
+export function back() {
+  if (canGoBackInApp()) history.back();
+  else navigate('/', { replace: true, state: { desktop: true } });
 }
 
 /** Starts routing: fn(url) is called for the current URL and on every navigation. */
@@ -52,7 +79,7 @@ export function start(fn) {
       const url = new URL(a.href, location.href);
       if (!isAppUrl(url)) return;
       e.preventDefault();
-      if (url.href !== location.href) history.pushState(null, '', url.href);
+      if (url.href !== location.href) history.pushState(nextState(), '', url.href);
       render(url);
     });
     addEventListener('popstate', () => render(new URL(location.href)));

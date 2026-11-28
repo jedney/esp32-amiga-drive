@@ -2,6 +2,7 @@
 #include "Settings.h"
 
 #include <ArduinoJson.h>
+#include "JsonAlloc.h"
 #include <ctype.h>
 #include <stdlib.h>
 
@@ -381,7 +382,7 @@ bool Registry::restartNeeded() const {
 std::string Registry::toJson(bool includeSecrets) const {
   const std::vector<Group> gs = groups();
   const std::vector<Def> ds = defs();
-  JsonDocument doc;
+  JsonDoc doc;
   JsonArray ga = doc["groups"].to<JsonArray>();
   for (const Group &g : gs) {
     JsonObject o = ga.add<JsonObject>();
@@ -463,7 +464,7 @@ bool jsonText(JsonVariantConst v, std::string *text, std::string *err) {
 
 Report Registry::fromJson(const std::string &json, bool allOrNothing) {
   Report r;
-  JsonDocument doc;
+  JsonDoc doc;
   if (deserializeJson(doc, json) || !doc.is<JsonObjectConst>()) {
     r.errors.push_back("The settings must be a JSON object.");
     return r;

@@ -17,6 +17,7 @@
   Target: ESP32-S3-WROOM-1 N16R8. Console on the UART/COM port, 115200 baud.
 */
 #include <esp_app_desc.h>
+#include <esp_heap_caps.h>
 
 #include <assert.h>
 
@@ -25,11 +26,13 @@
 #include "api.h"
 #include "app.h"
 #include "button.h"
+#include "catalogue.h"
 #include "console.h"
 #include "drive_cmds.h"
 #include "drive_log.h"
 #include "gw_device.h"
 #include "hwtest.h"
+#include "JsonAlloc.h"
 #include "library_store.h"
 #include "logtee.h"
 #include "media.h"
@@ -43,7 +46,23 @@
 #include "web.h"
 
 // ------------------------------------------------------------------ setup / loop
+// Every JSON document (JsonDoc, lib/JsonAlloc) in PSRAM, or in internal RAM if PSRAM is full.
+// Without it, a document's many small blocks stay in internal RAM, the scarce kind with Wi-Fi
+// up: GET /api/settings took ~33 KB of it.
+class PsramJsonAllocator : public ArduinoJson::Allocator {
+ public:
+  void *allocate(size_t size) override {
+    return heap_caps_malloc_prefer(size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+  }
+  void deallocate(void *ptr) override { heap_caps_free(ptr); }
+  void *reallocate(void *ptr, size_t size) override {
+    return heap_caps_realloc_prefer(ptr, size, 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
+  }
+};
+
 static void setup() {
+  static PsramJsonAllocator psramJson;
+  jsonalloc::set(&psramJson);  // first: the library's replay and the settings use documents
   pins::idle();
   CONSOLE.begin();
   logtee::begin();     // from here on, console and ESP-IDF log lines also go to the log ring
@@ -54,6 +73,7 @@ static void setup() {
                  esp_app_get_description()->version);
   sound::begin();
   sdcard::begin();   // before media: a collection on the card can go in at power-up
+  catalogue::begin();  // before media: the library's background checks recognise disks from it
   storage::begin();
   media::begin();
   drivecmds::begin();

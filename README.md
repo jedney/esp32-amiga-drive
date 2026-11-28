@@ -17,23 +17,25 @@ A 3D-printed, A1011-style external floppy drive for Amiga emulators. The product
 4. Connect the board's **UART/COM** port and run `idf.py -p COMx build flash monitor` (VS Code: Ctrl+Shift+B).
 5. **Disk images**, once: `idf.py -p COMx spiffs-flash`.
    - This writes `data/` (`disks.txt` and `images/`) to the drive's flash. It needs **Python 3.13** (`py install 3.13`; see Notes) and takes about 3.5 minutes.
-   - The `dpaint` collection's Deluxe Paint images are commercial software, so they aren't in the repository. Add your own copies as `data/images/dp5.2_1..4.adf`, or change `data/disks.txt`.
+   - The `dpaint` collection's Deluxe Paint images are commercial software, so they aren't in the repository. They live on the **SD card**: copy your own as `/amiga/images/dp5.2_1..4.adf` onto a FAT32 card (`firmware/sdcard/` is a git-ignored folder for the copies that go onto a fresh card), or change `data/disks.txt`.
    - It replaces everything stored on the drive, so `idf.py flash` doesn't do it. That includes the **library** of your disks and collections: the next start builds it again from `data/disks.txt`.
-6. Connect the native **USB** port to the emulator PC. It appears as a Greaseweazle serial port (VID:PID 1209:4D69).
-7. **WinUAE** (or Amiga Forever): DF0 → Configure FloppyBridge → **Greaseweazle**. Leave FloppyBridge's defaults: COM port auto-detect, Drive A, density Auto. **Amiberry** has FloppyBridge built in.
-8. The first collection (`dpaint`) is inserted at power-up. Press **BOOT** for the next disk.
+6. **The software catalogue**, once: `idf.py -p COMx amigadb-flash` (about 3.5 minutes; `idf.py build` builds it from `catalogue/amiga_min.json`). Without it everything else works; disks just aren't recognised.
+7. Connect the native **USB** port to the emulator PC. It appears as a Greaseweazle serial port (VID:PID 1209:4D69).
+8. **WinUAE** (or Amiga Forever): DF0 → Configure FloppyBridge → **Greaseweazle**. Leave FloppyBridge's defaults: COM port auto-detect, Drive A, density Auto. **Amiberry** has FloppyBridge built in.
+9. The first collection (`dpaint`, with the SD card in) is inserted at power-up. Press **BOOT** for the next disk.
 
 ## Using the drive
 **The library and collections.** The drive keeps a **library** of your disks and **collections** (groups of up to 10 disks that belong together, like the disks of one game; the console calls them disk sets). It lives in the drive's own storage (`/db/library.jsonl`), whatever else changes.
 - **A fresh drive** fills its library from `data/disks.txt` (flashed with `spiffs-flash`; without it, the firmware's built-in list), adds the firmware's own disks and any other image in `/images`, and keeps it from then on. Each line of `disks.txt` is one collection:
   ```
-  dpaint,/images/dp5.2_1.adf,/images/dp5.2_2.adf,/images/dp5.2_3.adf,/images/dp5.2_4.adf
+  dpaint,sd:/amiga/images/dp5.2_1.adf,sd:/amiga/images/dp5.2_2.adf,sd:/amiga/images/dp5.2_3.adf,sd:/amiga/images/dp5.2_4.adf
   gamea,builtin:test_a.adf
   ```
   Paths: `/images/<file>` (a file in the drive's flash, from `data/images/`; prefix `!` = write-protected), `sd:/<path>` (a file on the SD card), `builtin:<name>` (the test disks TEST_A–D, compiled into the firmware), `embedded:<name>` (an ADF from `diskimages/`, linked into the firmware). Firmware disks are always write-protected.
-- **At power-up** the first collection goes in (Settings > Drive > *At power-up*: the first, the last one used, or none).
+- **At power-up** the first collection goes in (Settings > Drive > *At power-up*: the first, the last one used, or none). A collection whose disks aren't all there (its card is out) is skipped, and the next one goes in.
 - **Deleted** disks and collections go to the **Trashcan** (a page of the admin page, or `trash`), and can be put back until it's emptied. A disk in the drive, or in the collection in the drive, can't be deleted: eject it first.
 - The drive works out each disk's size, CRC32, SHA-1 and volume name by itself, a disk at a time, when it isn't busy.
+- **Recognising disks:** the drive carries a **catalogue** of 38,846 Amiga titles (games, applications, demos and more) with the CRC32s of 50,843 known disk images. A disk whose CRC32 matches exactly one title is linked to it ("Deluxe Paint V v5.2, disk 2 of 4"); `disk <id>` shows it. Copies that were cracked, trained or changed by saving won't match: the link can be set or cleared by hand (`PATCH /api/disks/<id>`). Console: `catalogue search <text>`, `catalogue lookup <crc>`, `catalogue entry <id>`. The data comes from the LaunchBox Games Database (titles) and TOSEC (disk checksums); the About page credits both.
 - `disks.txt` is also the export format: `library export` (or `GET /api/library/export`) writes one, and importing one adds its collections.
 
 Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are stored as AmigaDOS sectors.
@@ -122,9 +124,11 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 |---|---|
 | `firmware/` | The ESP-IDF project. Run `idf.py`, `pio` and the tools from here. |
 | `firmware/version.txt` | Firmware version (read by ESP-IDF; shown by the banner and `status`) |
-| `firmware/CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv`, `dependencies.lock` | N16R8 flash/PSRAM, two 3 MB app slots (OTA) + 9.9 MB LittleFS, the `spiffs-flash` image target, pinned component versions |
-| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (collections in the drive, images, PSRAM write-back cache), `sdcard.*` (the SD card), `storage.*` (both volumes, moves), `library_store.*` (the library: journal, Trashcan files, background disk checks), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `web.*` + `web_ws.*` + `webui.*` + `api_*.cpp` (the admin web server, its WebSocket hub, menu manifest and JSON API; `api_drive.cpp` the DF0 page's API and disk toasts, `api_library.cpp` disks, collections and the Trashcan, `api_storage.cpp` storage and the SD card), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
-| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `Library` (the library of disks, collections and tags: journal, search, `disks.txt` import/export), `AdfFormat` (CRC32, SHA-1), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply; URL, route and Host/Origin checks for the web server), `StoragePaths` (the internal and SD card path scheme) |
+| `firmware/CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv`, `dependencies.lock` | N16R8 flash/PSRAM, two 3 MB app slots (OTA) + 5.3 MB LittleFS + the 4.6 MB catalogue partition, the `spiffs-flash` and `amigadb-flash` image targets, pinned component versions |
+| `firmware/catalogue/` | The catalogue's source data (`amiga_min.json`, Git LFS), its README (sources, rebuilding, attribution) and `fold-vectors.json` (search-key examples) |
+| `firmware/sdcard/` | Not in git: a mirror of what goes onto a fresh SD card (`amiga/images/dp5.2_1..4.adf`) |
+| `firmware/main/` | Firmware: `gw_device.*` (Greaseweazle device; its task owns USB), `usb_dwc2.*` (the USB controller), `media.*` (collections in the drive, images, PSRAM write-back cache), `sdcard.*` (the SD card), `storage.*` (both volumes, moves), `catalogue.*` + `api_catalogue.cpp` (the software catalogue: mapped for each use, console, API), `library_store.*` (the library: journal, Trashcan files, background disk checks), `console.*` (command registry), `drive_cmds.*` (drive and storage commands), `settings_nvs.*` (settings in NVS), `logtee.*` (log ring), `net.*` + `net_dns.*` (Wi-Fi, setup network, captive DNS, mDNS, time), `web.*` + `web_ws.*` + `webui.*` + `api_*.cpp` (the admin web server, its WebSocket hub, menu manifest and JSON API; `api_drive.cpp` the DF0 page's API and disk toasts, `api_library.cpp` disks, collections and the Trashcan, `api_storage.cpp` storage and the SD card), `button.*`, `status_led.*`, `drive_log.*` (event log), `sound.*` (sound settings and hook), `main.cpp` (wiring). `idf_component.yml` pins the dependencies. |
+| `firmware/lib/` | Plain C++ libraries, unit-tested on the PC: `GwProtocol` (the Greaseweazle protocol), `GwUsb` (Greaseweazle's USB stack, ported), `AmigaMfm` (MFM tracks, PLL, flux codec, AmigaDOS directory reader), `DiskSet` (disk sets, changer, button), `Library` (the library of disks, collections and tags: journal, search, `disks.txt` import/export), `AdfFormat` (CRC32, SHA-1), `EventLog`, `BuiltinMedia`, `Settings` (settings registry), `LogRing` (log line ring), `IpAllowlist` (who may open the admin page), `WebUtil` (the captive DNS reply; URL, route and Host/Origin checks for the web server), `StoragePaths` (the internal and SD card path scheme), `AmigaDb` (the catalogue reader: CRC lookup, title search) |
 | `firmware/web/` | The admin web page (ES modules, custom elements, CSS; no framework), packed into the firmware at build time (`tools/pack_web.py`, which runs the tooltip check `tools/check_web.py`). How to extend it: `docs/WEB_UI.md` |
 | `firmware/include/builtin_media.h` | Test disks TEST_A–D compiled into the firmware (generated) |
 | `firmware/data/` | What `spiffs-flash` puts on the drive: `disks.txt` (imported into a fresh library), `images/` |
@@ -133,7 +137,8 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | `firmware/platformio.ini`, `firmware/test/` | Host unit tests only: `pio test -e native` |
 | `firmware/tools/make_test_media.py` | Regenerates the test disks, `builtin_media.h` and `data/disks.txt` |
 | `firmware/tools/latency_probe.py` | Measures how fast the drive answers Greaseweazle commands over USB, and checks every stream (tests L1, L2; `--dump` saves corrupt streams) |
-| `firmware/tools/webtest.py`, `webdev.py` | Checks the web API and UI files on the board (W1–W29); serves `web/` from disk for UI work, against the drive or mock data |
+| `firmware/tools/build_amigadb.py`, `test_build_amigadb.py` | Builds and checks the catalogue file `build/amigadb.bin` from `catalogue/amiga_min.json` (Python standard library) |
+| `firmware/tools/webtest.py`, `webdev.py` | Checks the web API and UI files on the board (W1–W34); serves `web/` from disk for UI work, against the drive or mock data |
 | `firmware/tools/make_icons.py`, `icons.txt` | The web UI's 16 × 16 pixel-art icons |
 | `firmware/tools/usb_check.ps1`, `usb_trace.ps1`, `usb_trace_analyse.py` | Independent SourceBytes/flux integrity checker; elevated Windows USB metadata capture and exact received/cancelled byte accounting |
 | `docs/web-api.md` | The web API: guards, errors, endpoints, WebSocket messages |

@@ -21,6 +21,7 @@
 // runs in one of three web workers (core 1, priority 4). With all busy, an ASYNC request gets 503.
 #pragma once
 #include <ArduinoJson.h>
+#include "JsonAlloc.h"
 #include <esp_http_server.h>
 #include <stddef.h>
 #include <stdint.h>

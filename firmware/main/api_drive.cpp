@@ -78,14 +78,14 @@ void tracksState(JsonObject o) {
 }
 
 esp_err_t driveReply(web::Req &q, const char *message) {
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["message"] = message;
   return q.json(200, d);
 }
 
 esp_err_t postInsert(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   const std::string set = in["set"] | "";
   const int disk = in["disk"] | 0;
@@ -109,7 +109,7 @@ esp_err_t postEject(web::Req &q) {
 // ASYNC: saving may take seconds.
 esp_err_t postSync(web::Req &q) {
   const bool saved = media::flushNow(30000);
-  JsonDocument d;
+  JsonDoc d;
   d["saved"] = saved;
   d["message"] = saved ? "All changes are saved." : "The drive is still saving. Try again in a moment.";
   return q.json(200, d);
@@ -128,7 +128,7 @@ const char *kindName(adfdir::Entry::Kind k) {
 // 512-byte copies at most, each under the media lock on its own: no file I/O.
 esp_err_t getDir(web::Req &q) {
   const media::Status s = media::status();
-  JsonDocument d;
+  JsonDoc d;
   d["present"] = s.present;
   d["loading"] = s.loading;
   d["path"] = s.path;
@@ -158,7 +158,7 @@ esp_err_t getDir(web::Req &q) {
 
 esp_err_t getStats(web::Req &q) {
   const evlog::Stats s = eventlog::stats();
-  JsonDocument d;
+  JsonDoc d;
   d["events"] = s.events;
   d["ejects"] = s.ejects;
   d["inserts"] = s.inserts;
@@ -201,7 +201,7 @@ esp_err_t getStats(web::Req &q) {
 esp_err_t getSets(web::Req &q) {
   const diskset::ParseResult r = media::setsCopy();
   const media::Status s = media::status();
-  JsonDocument d;
+  JsonDoc d;
   d["source"] = "library";
   d["current"] = s.setName;
   JsonArray sets = d["sets"].to<JsonArray>();

@@ -7,7 +7,8 @@ A 3D-printed Commodore A1011-style external floppy drive built around an **ESP32
 - Repository: https://github.com/jedney/esp32-amiga-drive (**private** since 27 Nov 2026), branch `main`. One repository for the firmware, the 3D models (`hardware/`) and, later, the admin tool.
 - Commit and push only when asked. Tag firmware releases `firmware-vX.Y`; tag other parts with their own prefix (e.g. `case-v1`).
 - **Never commit commercial disk images** (e.g. the Deluxe Paint ADFs): `.gitignore` excludes `firmware/data/images/*` except `test_a/test_b.adf`, and all of `firmware/diskimages/`.
-- Large binaries (STL, 3MF, STEP, ADF, …) go through Git LFS (`.gitattributes`).
+- Large binaries (STL, 3MF, STEP, ADF, …) go through Git LFS (`.gitattributes`), and so does the catalogue's source data `firmware/catalogue/amiga_min.json` (`fold-vectors.json` beside it is plain text).
+- **Never commit `firmware/sdcard/`**: the git-ignored mirror of what goes onto a fresh SD card (the Deluxe Paint ADFs).
 
 ## Sources of truth
 - `docs/DESIGN.md`: the firmware as built.
@@ -43,12 +44,13 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
   - `COMx` here is the **UART/COM** port.
   - VS Code: Ctrl+Shift+B.
   - Board settings are in `sdkconfig.defaults`; `idf.py menuconfig` for anything else.
-- **Unit tests:** `pio test -e native`. If `pio` isn't on PATH, use `~/.platformio/penv/Scripts/pio.exe`.
+- **Unit tests:** `pio test -e native`. If `pio` isn't on PATH, use `~/.platformio/penv/Scripts/pio.exe`. `test_amigadb` needs `build/amigadb.bin` (`idf.py build` makes it, or `python tools/build_amigadb.py`): it fails without it, on purpose.
+- **Catalogue** (DESIGN §15): `idf.py build` converts `catalogue/amiga_min.json` into `build/amigadb.bin` (`tools/build_amigadb.py`, stdlib only; it checks the known counts and fails, writing nothing, on any difference); `idf.py -p COMx amigadb-flash` writes it to partition `amigadb` (about 3.5 minutes; not part of `idf.py flash`; the data never changes). Converter checks: `py -V:3.13 -m unittest tools/test_build_amigadb.py`; `--verify build/amigadb.bin`. Console `catalogue [search|lookup|entry|verify|selftest|bench]`.
 - **LittleFS image:** `idf.py -p COMx spiffs-flash` builds `data/` into a LittleFS image and flashes it (about 3.5 minutes).
   - It is **not** part of `idf.py flash`, because it replaces everything stored on the drive. **That erases the library** (`/db`): the next boot imports `data/disks.txt` into a fresh one.
   - It runs `littlefs-python` in `build/littlefs_venv`, made from **Python 3.13** (`py install 3.13`). littlefs-python has no wheel for Python 3.15, which is the IDF's Python here. See the top-level `CMakeLists.txt`.
   - Without a flashed image, the firmware formats the partition on first boot and imports its built-in disk list into the library. It also creates writable `/images/test_a.adf` and `test_b.adf` from the built-in disks (console `seed force` restores them).
-- **Collections (disk sets)** come from the **library** (`/db/library.jsonl`, DESIGN §3): a fresh drive imports `/disks.txt` (or the built-in list) once, then renames it `disks.txt.imported`; editing `data/disks.txt` changes nothing on a drive that has a library (`POST /api/library/import`, or `spiffs-flash` for a fresh one). The first collection is inserted at power-up (`drive.startup`). It is `dpaint` (`/images/dp5.2_1..4.adf`, from `data/images/`; local copies only, not in git).
+- **Collections (disk sets)** come from the **library** (`/db/library.jsonl`, DESIGN §3): a fresh drive imports `/disks.txt` (or the built-in list) once, then renames it `disks.txt.imported`; editing `data/disks.txt` changes nothing on a drive that has a library (`POST /api/library/import`, or `spiffs-flash` for a fresh one). The first collection whose disks are all there is inserted at power-up (`drive.startup`). It is `dpaint`, on the **SD card** (`sd:/amiga/images/dp5.2_1..4.adf`; local copies in the git-ignored `sdcard/amiga/images/`, the TOSEC dumps the catalogue recognises): inserted at power-up when the card is in, skipped (with a log line) when it isn't. Internal storage keeps only the test images (`data/images/test_a/b.adf`).
   - `newdisk` + `gw write` copies an image in over USB without reflashing; `newdisk` adds it to the library without a collection (`POST /api/disks/<id>/insert` puts it in on its own).
   - Console: `disks`, `coll`, `disk`, `trash`, `library stats|compact|export|rescan`, `reload`.
   - ADFs in `diskimages/` are linked into the firmware as `embedded:<name>` (naming rule in `main/CMakeLists.txt`).
@@ -57,13 +59,13 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
   - `gw info`
   - `gw read --format amiga.amigados out.adf`
 - **SD card checks:** console `sd` (state), `sd test [MB]` (read/write check in the background; result in the log), `sd simulate remove|back|other|off` (hot removal without touching the card: DESIGN §14). W25–W29 need a mounted card. You can't pull or swap the card: ask the user for the physical checks.
-- **Web checks:** `tools/webtest.py --host amigadrive.local` (W1–W29; Python 3.13 venv with `tools/requirements-dev.txt`). W8 changes the allowlist through the UART console (`--uart COM15`) and always restores it. `--loop <s>` repeats W1–W7 as web load for the USB tests.
+- **Web checks:** `tools/webtest.py --host amigadrive.local` (W1–W34; Python 3.13 venv with `tools/requirements-dev.txt`). W8 changes the allowlist through the UART console (`--uart COM15`) and always restores it. `--loop <s>` repeats W1–W7 as web load for the USB tests.
 - **Web UI without flashing:** `tools/webdev.py --drive <ip>` (open `http://localhost:8080/?ws=<ip>`; the WebSocket needs `set web.devOrigin http://localhost:8080` on the drive, reset it afterwards) or `--mock` (`?mock=1`, fixtures in `tools/webdev_fixtures/`, which must never hold real network names, addresses or MACs: the repository may be shared).
 - **USB latency probe:** `tools/latency_probe.py --mode mixed --seconds 60` (Python 3.13 venv with `pyserial`; finds the drive by VID:PID). Worst reply must stay under 250 ms (FloppyBridge gives up at 2.2 s), with no timeout and no corrupt stream. Run it after any change that adds work on the device. Never let a test host change serial settings mid-run: on Windows each pyserial `timeout` change sends SET_LINE_CODING to the drive.
 
 ## Constraints
 - **Platform:**
-  - **Plain ESP-IDF 6.1** (Arduino-ESP32 was removed in firmware 0.19). Registry components, pinned in `main/idf_component.yml`: `joltwallet/littlefs`, `espressif/led_strip`, `espressif/mdns` and `bblanchon/arduinojson` (ArduinoJson 7, used by `lib/Settings`; the native tests get it through `platformio.ini` `lib_deps`). Add a component only when it earns its place: each one is code, build time and attack surface (Arduino's dependencies were what blocked IPv6-off).
+  - **Plain ESP-IDF 6.1** (Arduino-ESP32 was removed in firmware 0.19). Registry components, pinned in `main/idf_component.yml`: `joltwallet/littlefs`, `espressif/led_strip`, `espressif/mdns` and `bblanchon/arduinojson` (ArduinoJson 7, used by `lib/Settings`, `lib/Library` and the web API; documents through `lib/JsonAlloc`; the native tests get it through `platformio.ini` `lib_deps`). Add a component only when it earns its place: each one is code, build time and attack surface (Arduino's dependencies were what blocked IPv6-off).
   - Don't change the board settings (`sdkconfig.defaults`, `partitions.csv`) unless needed.
 - **USB:**
   - The native port runs our port of **Greaseweazle's own USB stack**: `lib/GwUsb` (device core, descriptors, CDC-ACM requests, byte-stream link; host-tested) and `main/usb_dwc2.*` (the ESP32-S3's DWC2 controller). Descriptors as a real Greaseweazle: one non-composite CDC-ACM function, endpoints 0x81, 0x02, 0x83, 64 bytes, Full Speed.
@@ -95,6 +97,7 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
   - Add routes with `web::on(method, pattern, fn, flags)` in a module's `begin()`, live data with `state::provide()`, menu pages with `webui::addPage()`. Every error is `{"error","message"}` with plain language.
   - **Never do file I/O or anything slow in the server task.** Flag such a route `web::ASYNC` (it runs in one of three web workers; all busy → 503). Only the server task sends WebSocket frames (the hub queues them).
   - `malloc` above 4 KB goes to PSRAM (`CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`): at IDF's 16 KB default a settings response took internal free RAM down to 16 KB. Ask for internal/DMA memory with `heap_caps_malloc` where it's needed. Watch `sys.heapMin` (`GET /api/state`).
+  - **Declare every JSON document as `JsonDoc` (`lib/JsonAlloc`), never `JsonDocument`:** its allocator puts the document in PSRAM (set at the start of `main.cpp`'s setup). ArduinoJson's blocks are all under 4 KB, so a plain `JsonDocument` stays in internal RAM (a settings response took ~33 KB of it before 0.82). Functions may take a `JsonDocument &`.
   - `firmware/web/` is packed into the firmware at build time (`tools/pack_web.py`: gzip, ETags; it runs `tools/check_web.py` first). It needs no build toolchain: plain ES modules and CSS. Icons: 16 × 16 pixel art in `tools/icons.txt` → `python tools/make_icons.py` → `web/img/`.
 - **Console:** UART0, 115200, through the ESP-IDF UART driver (`main/uart_console.cpp`; `CONSOLE` in `app.h`). `printf`/`ESP_LOG` share the same driver. The main loop (console, button, changer, LED) runs in task `main` on core 1.
   - **Commands** are registered with `console::add` (`main/console.h`) by the module that owns them, in its `begin()`, and print to the `console::Out &` they're given, not to `CONSOLE`. `help` is generated.
@@ -103,9 +106,9 @@ The ESP-IDF project is `firmware/`: run `idf.py`, `pio` and the tools from there
 - **Pins:** the whole allocation is in `main/pins.h` (DESIGN §10); take pins from there, never as literals. BOOT 0, LED 48, I2S amp LRC 42/BCLK 41/DOUT 40/SD 39, RC522 on SPI3 SS 4/SCK 5/MOSI 6/MISO 7/IRQ 15/RST 16, SD card (a 3.3 V SPI module, no card-detect pin; the user's answers, 27–28 Nov 2026) on SPI2 IO_MUX pins CS 10/MOSI 11/SCK 12/MISO 13 (SPI at 40 MHz, forced past the 20 MHz the card agrees to: `sd.mhz`; the user keeps this SPI module, no 4-bit SD mode for now), USB 19/20, UART0 43/44. `pins::idle()` holds the amp off, the RC522 in reset and both chip selects high until their drivers exist (the SD card's CS belongs to `main/sdcard.*` once it starts: `pins::claimSd()`).
 - **Status LED:** WS2812 on **GPIO48**, driven by `led_strip` (RMT). Blue 1% = disk in, green 2% = reading, red 2% = writing, red 1% = writes not yet saved to flash, off = no disk. No hold time: it mirrors activity every loop pass (~2 ms).
 - **Storage:**
-  - Images are in onboard flash (LittleFS, 9.9 MB, partition `spiffs`). The flash also holds two 3 MB app slots (`app0`, `app1`) for firmware updates with rollback (`partitions.csv`).
+  - Images are in onboard flash (LittleFS, 5.3 MB, partition `spiffs` 0x550000 at 0x610000) or on the SD card. The flash also holds two 3 MB app slots (`app0`, `app1`) for firmware updates with rollback, and the read-only catalogue `amigadb` (data subtype 0x40, 0x490000 at 0xB60000: the file rounded up to 64 KB, no spare room) (`partitions.csv`). Changing the table erases LittleFS; a bigger catalogue needs a new table, flashed over USB.
   - **Never do file I/O while a USB command waits for it, or while holding the media lock.** LittleFS rewrites the rest of a file on a mid-file write (5–8 s for an 880 KB image), and FloppyBridge gives up after 2.2 s. Inserted images live in PSRAM; the `storage` task in `main/media.cpp` loads and saves them (protocol doc §6, "Write persistence").
-  - **Code runs from PSRAM** (`CONFIG_SPIRAM_XIP_FROM_PSRAM`, ~1.45 MB), so flash writes don't turn the cache off and don't stall the USB task (DESIGN §6; flash auto-suspend isn't supported on this BOYA flash). **Don't keep flash mapped:** a mapping without `SPI_FLASH_MMAP_FLAG_BLOCKS_WRITE` brings the stall back for every write, and one with it holds all writes off until unmapped. Map briefly with the flag, or use `esp_partition_read`.
+  - **Code runs from PSRAM** (`CONFIG_SPIRAM_XIP_FROM_PSRAM`, ~1.45 MB), so flash writes don't turn the cache off and don't stall the USB task (DESIGN §6; flash auto-suspend isn't supported on this BOYA flash). **Don't keep flash mapped:** a mapping without `SPI_FLASH_MMAP_FLAG_BLOCKS_WRITE` brings the stall back for every write, and one with it holds all writes off until unmapped. Map briefly with the flag, or use `esp_partition_read`. The catalogue (`main/catalogue.*`) maps its partition per call with `ESP_PARTITION_MMAP_BLOCKS_WRITE` and copies results out: **inside a mapping never write flash, take another lock or wait** (a writer blocked on the mapping could hold what you wait for); callers only get copies.
   - LittleFS buffers come from PSRAM (`CONFIG_LITTLEFS_MALLOC_STRATEGY_SPIRAM_PREFER`).
   - **The library** (`lib/Library`, `main/library_store.*`, DESIGN §3) is always in internal storage: an append-only JSON Lines journal (`/db/library.jsonl`) replayed into PSRAM at boot, compacted by write-new-then-rename in the storage task's spare time. Writes append while holding the library mutex, never the media lock; lock order is library, then media (media never calls the library). Web routes that change it are `ASYNC`. After each change `media::setSets()` gets the collections (no I/O). Don't hold an image file open in the background (the checks take `fileMtx`): esp_littlefs refuses to rename or delete an open file.
   - Disks in the Trashcan have their files in `/trash/<id>-<file>` (on the SD card: `sd:<sd.root>/trash/`).
@@ -144,22 +147,27 @@ firmware/                                                the ESP-IDF project
     main/web.* (HTTP server, guards, routing, workers, static files; `web`), main/web_ws.* (WebSocket hub, state providers),
     main/webui.* (menu manifest), main/api.h + main/api_system/drive/settings/console/net/library.cpp (JSON API handlers; api_drive: DF0 endpoints, drive + tracks providers, disk toasts; api_library: disks, collections, Trashcan, import/export, the library provider, the Trashcan page; api_storage: volumes, files, SD card, moves, jobs, orphans, the sd/storage providers, the Storage page),
     main/sdcard.* (the SD card: SPI2 bus, mount, presence polling, Busy, format, sd test; `sd`), main/storage.* (path resolution, where new files go, move jobs; `storage`),
+    main/catalogue.* (the software catalogue: mapped per use, boot CRC check; `catalogue`), main/api_catalogue.cpp (its API),
     main/hwtest.* (temporary `hw` bring-up tests: RFID, amp)
   lib/AmigaMfm/  lib/DiskSet/  lib/GwProtocol/  lib/GwUsb/  lib/EventLog/  lib/BuiltinMedia/  lib/Settings/  lib/LogRing/
-  lib/Library/ (disks, collections, tags; journal replay/compaction, search, disks.txt import/export)  lib/AdfFormat/ (CRC32, SHA-1)
+  lib/Library/ (disks, collections, tags; journal replay/compaction, search, disks.txt import/export)  lib/AdfFormat/ (CRC32, SHA-1)  lib/JsonAlloc/ (JsonDoc: JSON documents with a settable allocator)
   lib/IpAllowlist/  lib/WebUtil/ (DnsReply.h: captive DNS packet builder; WebUtil.h: URL/query/route parsing, Host/Origin guard, ETags, UTF-8)
   lib/StoragePaths/ (internal and sd: paths, user path checks, track rounding, the card removal debouncer)
+  lib/AmigaDb/ (the catalogue reader over a (pointer, length) view: CRC lookup, tiered title search, IDs, images, URLs; -O2)
   web/                                                   the admin web UI (packed into the firmware by tools/pack_web.py): index.html, app.js (shell),
                                                          core/ (api, ws, store, router, registry, tips, ui, wizard), components/ (ard-* elements), pages/ (page.js base, drive, storage, console, settings + settings-panels, trash, about),
                                                          css/ (layers, reset, tokens, base, components, themes, print), fonts/ (Topaz Unicode, ISC), img/ (generated icons)
   include/builtin_media.h                                generated: built-in disks + default disk sets
-  data/disks.txt, data/images/                           the LittleFS image (spiffs-flash)
+  data/disks.txt, data/images/                           the LittleFS image (spiffs-flash): disks.txt + test_a/b.adf only
+  catalogue/                                             amiga_min.json (LFS), README.md, fold-vectors.json: the catalogue's source (amigadb-flash)
+  sdcard/                                                not in git: what goes onto a fresh SD card (amiga/images/dp5.2_*.adf)
   diskimages/*.adf                                       optional, linked in as embedded:<name> (not in git)
   testdisks/                                             reference TEST_A-D ADFs (generated)
   tools/make_test_media.py, tools/latency_probe.py      test media; USB reply-latency probe (TEST_PLAN L1/L2; --dump DIR saves corrupt streams)
   tools/usb_check.ps1                                    USB integrity check, independent of the probe (PowerShell 7; SourceBytes + ReadFlux; TEST_PLAN L3)
-  tools/pack_web.py, tools/check_web.py, tools/webdev.py (+ webdev_fixtures/), tools/webtest.py, tools/requirements-dev.txt   web UI packer; tip check; dev server (proxy/mock); board API checks W1–W29
+  tools/pack_web.py, tools/check_web.py, tools/webdev.py (+ webdev_fixtures/), tools/webtest.py, tools/requirements-dev.txt   web UI packer; tip check; dev server (proxy/mock); board API checks W1–W34
   tools/make_icons.py, tools/icons.txt                  the web UI's pixel-art icons
+  tools/build_amigadb.py, tools/test_build_amigadb.py    the catalogue converter (amiga_min.json -> build/amigadb.bin) and its checks
   platformio.ini, test/test_*/                           host unit tests only
 hardware/case/, hardware/floppy/                         printable models (STL, Git LFS)
 docs/DESIGN.md  docs/greaseweazle-protocol.md  docs/TEST_PLAN.md  docs/web-api.md  docs/WEB_UI.md

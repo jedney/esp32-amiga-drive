@@ -31,6 +31,9 @@ export default class AboutPage extends Page {
           <ard-button class="restart" tip="Restart the drive. Disk changes are saved first; the emulator loses the drive for about 10 seconds.">Restart</ard-button>
           <ard-button class="wizard" tip="Open the first-time setup again: join a Wi-Fi network step by step.">Run setup again</ard-button>
         </div></section>
+      <section><h2>Software catalogue</h2>
+        <p class="muted">The drive carries a list of Amiga software, so it can recognise your disk images and suggest titles.</p>
+        <dl class="facts catalogue"><dd class="muted">Loading…</dd></dl></section>
       <section><h2>Licences</h2>
         <p class="muted">The drive is built from these, and thanks their authors.</p>
         <dl class="facts">${LICENCES.map(l => row(l.name,
@@ -55,6 +58,26 @@ export default class AboutPage extends Page {
     }
   }
 
+  // The catalogue's state and where its data comes from (the attribution its sources ask for).
+  async showCatalogue() {
+    const el = this.root.querySelector('.catalogue');
+    let c;
+    try {
+      c = await this.api.get('/api/catalogue');
+    } catch (e) {
+      el.innerHTML = `<dd>${esc(e.message)}</dd>`;
+      return;
+    }
+    const n = v => Number(v || 0).toLocaleString();
+    const state = c.present
+      ? `${esc(n(c.records))} titles and ${esc(n(c.disks))} known disks` +
+        (c.buildDate ? ` <span class="muted">(built ${esc(new Date(c.buildDate).toLocaleDateString())})</span>` : '')
+      : `Not installed <span class="muted">(${esc(c.reason || 'unknown')})</span>`;
+    const sources = (c.attribution || []).map(a => row(a.role,
+      `${esc(a.name)}. <a href="${esc(a.url)}" target="_blank" rel="noopener" data-tip="The ${esc(a.name)} website (opens in a new tab; needs the internet).">Website</a>`));
+    el.innerHTML = [row('Catalogue', state), ...sources].join('');
+  }
+
   async onShow() {
     const info = this.root.querySelector('.info');
     try {
@@ -71,6 +94,8 @@ export default class AboutPage extends Page {
     } catch (e) {
       info.innerHTML = `<dd>${esc(e.message)}</dd>`;
     }
+    this.showCatalogue();
+    this.watch('catalogue', () => this.showCatalogue(), { now: false });
     const health = this.root.querySelector('.health');
     const draw = () => {
       const s = this.store.get('sys') || {}, n = this.store.get('net') || {};

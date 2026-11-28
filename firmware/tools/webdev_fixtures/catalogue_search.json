@@ -1,0 +1,42 @@
+[
+ {
+  "id": "123176",
+  "name": "Space Harrier",
+  "year": 1989,
+  "publisher": "Sega",
+  "type": "Game",
+  "disks": 2
+ },
+ {
+  "id": "space-harrier-elite",
+  "name": "Space Harrier (Elite)",
+  "year": 1989,
+  "publisher": "Elite",
+  "type": "Game",
+  "disks": 1
+ },
+ {
+  "id": "154968",
+  "name": "Space Harrier II",
+  "year": 1988,
+  "publisher": "Grandslam Entertainments",
+  "type": "Game",
+  "disks": 3
+ },
+ {
+  "id": "space-harrier-live-and-let-die",
+  "name": "Space Harrier & Live and Let Die",
+  "year": 1989,
+  "publisher": "Elite",
+  "type": "Game",
+  "disks": 1
+ },
+ {
+  "id": "9526",
+  "name": "Space Harrier: Return to the Fantasy Zone",
+  "year": 1989,
+  "publisher": "Elite Systems",
+  "type": "Game",
+  "disks": 2
+ }
+]

@@ -49,7 +49,7 @@ float chipTemp() {
 
 esp_err_t getInfo(web::Req &q) {
   const esp_app_desc_t *app = esp_app_get_description();
-  JsonDocument d;
+  JsonDoc d;
   d["name"] = "Retro Amiga Drive";
   d["fw"] = app->version;
   d["idf"] = esp_get_idf_version();
@@ -78,24 +78,24 @@ esp_err_t getInfo(web::Req &q) {
 }
 
 esp_err_t getUi(web::Req &q) {
-  JsonDocument d;
+  JsonDoc d;
   webui::manifest(d.to<JsonObject>());
   return q.json(200, d);
 }
 
 esp_err_t getState(web::Req &q) {
-  JsonDocument d;
+  JsonDoc d;
   state::snapshot(d.to<JsonObject>());
   return q.json(200, d);
 }
 
 esp_err_t postTime(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   if (!in["epochMs"].is<long long>() && !in["epochMs"].is<double>())
     return q.error(400, "invalid", "The time must be given as epochMs, milliseconds since 1970.");
   const int64_t ms = in["epochMs"].as<long long>();
-  JsonDocument d;
+  JsonDoc d;
   d["set"] = net::setTimeFromClient(ms);
   d["timeValid"] = net::timeValid();
   return q.json(200, d);
@@ -113,7 +113,7 @@ esp_err_t postRestart(web::Req &q) {
   if (!media::flushNow(30000))
     return q.error(503, "unsaved",
                    "The drive couldn't finish saving disk changes, so it didn't restart. Try again in a moment.");
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["message"] = "The drive is restarting.";
   const esp_err_t e = q.json(200, d);

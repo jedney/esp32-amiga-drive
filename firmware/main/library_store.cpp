@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <map>
 #include <memory>
 #include <memory_resource>
 #include <set>
@@ -28,6 +29,7 @@
 #include "AmigaMfm.h"
 #include "StoragePaths.h"
 #include "app.h"
+#include "catalogue.h"
 #include "console.h"
 #include "media.h"
 #include "net.h"
@@ -90,6 +92,7 @@ std::atomic<uint32_t> nDisks{0}, nColls{0}, nTrashDisks{0}, nTrashColls{0};
 std::set<string> missing_;  // disk ids whose file isn't there
 std::set<string> stale_;    // disk ids whose file changed since their checks
 std::set<string> failed_;   // disk ids whose checks couldn't be made (not retried until reload)
+std::map<string, string> catLooked_;  // disk id -> the CRC32 last looked up in the catalogue (this boot)
 size_t journalLines = 0, skippedLines = 0;
 uint32_t compactions = 0;
 string lastCompaction;
@@ -465,15 +468,33 @@ bool pickCheck(string *id, string *path) {
   return false;
 }
 
-void checkOne() {
+// The catalogue title of a CRC32: the one title holding it ("" when none, or a pack of several).
+// Maps the catalogue: call it with no lock held.
+catalogue::Match recognise(uint32_t crc) {
+  if (!catalogue::present()) return {};
+  const std::vector<catalogue::Match> m = catalogue::lookup(crc, 2);
+  return m.size() == 1 ? m[0] : catalogue::Match{};
+}
+
+// Sets the link when the disk has none and the user hasn't cleared it.
+bool link(Disk &n, const Disk &d, const catalogue::Match &m) {
+  if (m.title.id.empty() || !d.catalogue.empty() || d.catalogueNone) return false;
+  n.catalogue.assign(m.title.id);
+  n.catalogueDisk = m.disk;
+  n.catalogueOf = m.of;
+  return true;
+}
+
+// Returns false when there was nothing to check.
+bool checkOne() {
   string id, path;
-  if (!pickCheck(&id, &path)) return;
+  if (!pickCheck(&id, &path)) return false;
   const bool program = diskset::isProgramImage(path);
   const long size = program ? media::programSize(path) : sizeOf(path);
   if (size <= 0) {
     Lock l;
     failed_.insert(id);
-    return;
+    return true;
   }
   // The file stays open only while fileMtx is held, and never with the library lock (the
   // Trashcan takes the library lock, then fileMtx, to move or delete a file).
@@ -483,7 +504,7 @@ void checkOne() {
     busy.reset(new sdcard::Busy);
     if (!*busy) {  // the card went: its disks are marked missing, and checked when it's back
       xSemaphoreGive(fileMtx);
-      return;
+      return true;
     }
   }
   FILE *f = program ? nullptr : fopen(media::fullPath(path).c_str(), "rb");
@@ -523,7 +544,7 @@ void checkOne() {
     Lock l;
     failed_.insert(id);
   }
-  if (!ok) return;
+  if (!ok) return true;
   // Volume name and DOS type, from the boot and root blocks seen on the way.
   const bool adf = size == amfm::DD_IMAGE_BYTES || size == amfm::HD_IMAGE_BYTES;
   string volume, dos;
@@ -542,9 +563,11 @@ void checkOne() {
     else volume.clear();
     if (memcmp(boot, "DOS", 3) == 0) dos = adfdir::dosTypeName(boot[3]);
   }
+  const catalogue::Match cat = recognise(crc);  // before the lock: it maps the catalogue
   Lock l;
+  catLooked_[id] = adffmt::crcHex(crc);
   const Disk *d = lib->disk(id);
-  if (!d || !d->trashed.empty() || S(d->path) != path) return;  // changed meanwhile: next time
+  if (!d || !d->trashed.empty() || S(d->path) != path) return true;  // changed meanwhile: next time
   Disk n(*d);
   n.bytes = (uint32_t)size;
   n.hd = size == amfm::HD_IMAGE_BYTES;
@@ -552,16 +575,56 @@ void checkOne() {
   n.sha1.assign(sha.hex());
   n.volume.assign(volume);
   n.dos.assign(dos);
+  const bool linked = link(n, *d, cat);  // the link is kept when the bytes change: it says what the disk is
   stale_.erase(id);
-  if (n.bytes == d->bytes && n.hd == d->hd && n.crc32 == d->crc32 && n.sha1 == d->sha1 && n.volume == d->volume &&
-      n.dos == d->dos)
-    return;  // unchanged: nothing to write
+  if (!linked && n.bytes == d->bytes && n.hd == d->hd && n.crc32 == d->crc32 && n.sha1 == d->sha1 &&
+      n.volume == d->volume && n.dos == d->dos)
+    return true;  // unchanged: nothing to write
   if (lib->putDisk(n).ok()) {
+    if (linked)
+      CONSOLE.printf("library: %s is %s, disk %u%s%s (catalogue)\n", S(n.name).c_str(), cat.title.name.c_str(),
+                     cat.disk, cat.of ? " of " : "", cat.of ? std::to_string(cat.of).c_str() : "");
     recount();
     rev_++;
   } else {
     failed_.insert(id);
   }
+  return true;
+}
+
+// Disks whose CRC32 is known but have no catalogue link: looked up once per CRC32 per boot (a
+// catalogue flashed after they were checked, say). A few per call, in the storage task's spare
+// time. Returns false when there was nothing to do.
+bool recogniseSome() {
+  if (!catalogue::present()) return false;
+  std::vector<std::pair<string, string>> todo;  // disk id, CRC32
+  {
+    Lock l;
+    for (const Disk *d : lib->disks()) {
+      if (d->crc32.empty() || !d->catalogue.empty() || d->catalogueNone) continue;
+      const auto it = catLooked_.find(S(d->id));
+      if (it != catLooked_.end() && it->second == S(d->crc32)) continue;
+      todo.emplace_back(S(d->id), S(d->crc32));
+      if (todo.size() >= 8) break;
+    }
+  }
+  if (todo.empty()) return false;
+  for (const auto &t : todo) {
+    const catalogue::Match m = recognise((uint32_t)strtoul(t.second.c_str(), nullptr, 16));
+    Lock l;
+    catLooked_[t.first] = t.second;
+    const Disk *d = lib->disk(t.first);
+    if (!d || !d->trashed.empty() || S(d->crc32) != t.second) continue;
+    Disk n(*d);
+    if (!link(n, *d, m)) continue;
+    if (lib->putDisk(n).ok()) {
+      CONSOLE.printf("library: %s is %s, disk %u%s%s (catalogue)\n", S(d->name).c_str(), m.title.name.c_str(),
+                     m.disk, m.of ? " of " : "", m.of ? std::to_string(m.of).c_str() : "");
+      recount();
+      rev_++;
+    }
+  }
+  return true;
 }
 
 void idleWork() {
@@ -574,7 +637,7 @@ void idleWork() {
     compactNow(nullptr);
     return;
   }
-  checkOne();
+  if (!checkOne()) recogniseSome();
 }
 
 // The SD card came or went (SD task): its disks' missing flags again. A stat per disk, without
@@ -646,6 +709,17 @@ string flags(const Disk &d) {
   return f;
 }
 
+// "Deluxe Paint V v5.2 (Application, 1995), disk 2 of 4" for a catalogue ID; the ID alone while
+// the catalogue is off. Maps the catalogue (the library lock may be held: it comes first).
+string catalogueText(const string &id, int disk, int of) {
+  catalogue::Title t;
+  string s = catalogue::title(id, &t)
+                 ? t.name + " (" + amigadb::typeName(t.type) + (t.year ? ", " + std::to_string(t.year) : "") + ")"
+                 : "ID " + id + (catalogue::present() ? " (not in the catalogue)" : "");
+  if (disk) s += ", disk " + std::to_string(disk) + (of ? " of " + std::to_string(of) : "");
+  return s;
+}
+
 void printDisk(Out &out, const Disk &d) {
   out.printf("%s  %s\n", d.id.c_str(), d.name.c_str());
   out.printf("  file      %s%s\n", d.path.c_str(), flags(d).c_str());
@@ -654,6 +728,16 @@ void printDisk(Out &out, const Disk &d) {
   if (!d.volume.empty() || !d.dos.empty()) out.printf("  volume    %s (%s)\n", d.volume.c_str(), d.dos.empty() ? "not DOS" : d.dos.c_str());
   if (!d.crc32.empty()) out.printf("  crc32     %s   sha1 %s\n", d.crc32.c_str(), d.sha1.c_str());
   else out.println("  checks    not made yet");
+  if (!d.catalogue.empty()) {
+    out.printf("  catalogue %s\n", catalogueText(S(d.catalogue), d.catalogueDisk, d.catalogueOf).c_str());
+  } else if (d.catalogueNone) {
+    out.println("  catalogue none (cleared by hand)");
+  } else if (!d.crc32.empty() && catalogue::present()) {
+    const auto m = catalogue::lookup((uint32_t)strtoul(d.crc32.c_str(), nullptr, 16), 8);
+    if (m.empty()) out.println("  catalogue not recognised (its CRC32 isn't in the catalogue)");
+    for (const catalogue::Match &x : m)
+      out.printf("  catalogue could be %s\n", catalogueText(x.title.id, x.disk, x.of).c_str());
+  }
   string used;
   for (const Collection *c : lib->collectionsUsing(d.id)) used += (used.empty() ? "" : ", ") + S(c->name) + " (" + S(c->id) + ")";
   out.printf("  in        %s\n", used.empty() ? "no collection" : used.c_str());
@@ -685,6 +769,7 @@ bool cmdColl(const Args &a, Out &out) {
   if (c) {
     out.printf("%s  %s%s\n", c->id.c_str(), c->name.c_str(), c->trashed.empty() ? "" : "  (in the Trashcan)");
     if (!c->title.empty()) out.printf("  title %s\n", c->title.c_str());
+    if (!c->catalogueId.empty()) out.printf("  catalogue %s\n", catalogueText(S(c->catalogueId), 0, 0).c_str());
     const string why = lib->blockedReason(*c);
     if (!why.empty()) out.printf("  ! %s\n", why.c_str());
     int n = 1;
@@ -1296,11 +1381,32 @@ string startupCollection() {
   const string mode = settings::registry().get("drive.startup");
   if (mode == "none") return "";
   const diskset::ParseResult sets = media::setsCopy();
+  // Every disk's file is there (a collection on the SD card isn't while the card is out). The
+  // card is mounted before media starts, so the missing flags are current.
+  auto present = [](const diskset::SetDef &s) {
+    Lock l;
+    const Collection *c = lib->collection(s.id);
+    if (!c) return true;
+    for (const library::Str &id : c->disks) {
+      const Disk *d = lib->disk(id);
+      if (!d || missing_.count(S(id))) return false;
+    }
+    return true;
+  };
+  auto skipped = [](const diskset::SetDef &s) {
+    CONSOLE.printf("drive.startup: %s skipped: not all of its disks are there (is the SD card in?)\n", s.name.c_str());
+  };
   if (mode == "last" && !lastStored.empty())
     for (const diskset::SetDef &s : sets.sets)
-      if (s.id == lastStored && s.blocked.empty()) return s.name;
-  for (const diskset::SetDef &s : sets.sets)
-    if (s.blocked.empty()) return s.name;
+      if (s.id == lastStored && s.blocked.empty()) {
+        if (present(s)) return s.name;
+        skipped(s);
+      }
+  for (const diskset::SetDef &s : sets.sets) {
+    if (!s.blocked.empty() || (mode == "last" && s.id == lastStored)) continue;
+    if (present(s)) return s.name;
+    skipped(s);
+  }
   return "";
 }
 

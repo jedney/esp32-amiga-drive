@@ -1,0 +1,23 @@
+{
+ "present": true,
+ "version": 1,
+ "records": 38846,
+ "disks": 50843,
+ "images": 18612,
+ "publishers": 8933,
+ "buildDate": "2026-11-28T04:00:00Z",
+ "bytes": 4739268,
+ "crcOk": true,
+ "attribution": [
+  {
+   "role": "Software catalogue",
+   "name": "LaunchBox Games Database",
+   "url": "https://gamesdb.launchbox-app.com/"
+  },
+  {
+   "role": "Disk checksums",
+   "name": "TOSEC",
+   "url": "https://www.tosecdev.org/"
+  }
+ ]
+}

@@ -5,10 +5,11 @@ cmake_minimum_required(VERSION 3.16)
 # Local components: the Greaseweazle protocol, its USB device stack, the MFM/flux track engine,
 # disk sets, event log, built-in media reader, settings registry, log ring, IP allowlist and web
 # helpers (the captive DNS reply), image checksums, the library (disks and collections) and the
-# storage volumes' path scheme (internal and SD card).
+# storage volumes' path scheme (internal and SD card), and the software catalogue's reader.
 set(EXTRA_COMPONENT_DIRS
     ${CMAKE_CURRENT_LIST_DIR}/lib/AmigaMfm
     ${CMAKE_CURRENT_LIST_DIR}/lib/DiskSet
+    ${CMAKE_CURRENT_LIST_DIR}/lib/JsonAlloc
     ${CMAKE_CURRENT_LIST_DIR}/lib/GwProtocol
     ${CMAKE_CURRENT_LIST_DIR}/lib/GwUsb
     ${CMAKE_CURRENT_LIST_DIR}/lib/EventLog
@@ -19,7 +20,8 @@ set(EXTRA_COMPONENT_DIRS
     ${CMAKE_CURRENT_LIST_DIR}/lib/WebUtil
     ${CMAKE_CURRENT_LIST_DIR}/lib/AdfFormat
     ${CMAKE_CURRENT_LIST_DIR}/lib/Library
-    ${CMAKE_CURRENT_LIST_DIR}/lib/StoragePaths)
+    ${CMAKE_CURRENT_LIST_DIR}/lib/StoragePaths
+    ${CMAKE_CURRENT_LIST_DIR}/lib/AmigaDb)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
@@ -64,3 +66,24 @@ add_custom_target(littlefs_image
     COMMENT "Building the LittleFS image of data/"
     VERBATIM)
 esp_partition_register_target(spiffs "${lfs_image}" ALWAYS_PLAINTEXT DEPENDS littlefs_image)
+
+# The software catalogue (docs/DESIGN.md, "Catalogue"): catalogue/amiga_min.json converted by
+# tools/build_amigadb.py into build/amigadb.bin for the 'amigadb' partition, flashed with
+# `idf.py -p COMx amigadb-flash`. Built by every `idf.py build` (only when the JSON or the script
+# changed), so the host tests (test_amigadb) find it. Not part of `idf.py flash`: 4.6 MB that
+# never changes. The converter fails, and writes nothing, if the counts aren't the known ones or
+# the file doesn't fit the partition. Python 3.13 and the IDF's 3.15 (Unicode 15.1 and 17.0) give
+# byte-identical files, so the IDF's Python runs it.
+idf_build_get_property(idf_python PYTHON)
+partition_table_get_partition_info(amigadb_size "--partition-name amigadb" "size")
+set(amigadb_image "${CMAKE_BINARY_DIR}/amigadb.bin")
+add_custom_command(
+    OUTPUT "${amigadb_image}"
+    COMMAND ${idf_python} "${CMAKE_CURRENT_LIST_DIR}/tools/build_amigadb.py"
+            --in "${CMAKE_CURRENT_LIST_DIR}/catalogue/amiga_min.json" --out "${amigadb_image}"
+            --summary --max-size ${amigadb_size}
+    DEPENDS "${CMAKE_CURRENT_LIST_DIR}/catalogue/amiga_min.json" "${CMAKE_CURRENT_LIST_DIR}/tools/build_amigadb.py"
+    COMMENT "Building the software catalogue (amigadb.bin)"
+    VERBATIM)
+add_custom_target(amigadb_image ALL DEPENDS "${amigadb_image}")
+esp_partition_register_target(amigadb "${amigadb_image}" ALWAYS_PLAINTEXT DEPENDS amigadb_image)

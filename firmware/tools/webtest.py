@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W29).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W34).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -21,6 +21,7 @@ import requests
 import websocket
 
 TIMEOUT = 10
+DP2 = "sd:/amiga/images/dp5.2_2.adf"  # Deluxe Paint lives on the SD card
 
 
 class Fail(Exception):
@@ -615,7 +616,7 @@ class T:
             j = self.error_shape(self.send("DELETE", f"/api/disks/{fa['id']}"), 409, "in_drive")
             check("Eject it first" in j["message"], j["message"])
             self.restore_drive()  # dpaint, disk 1
-            d2 = self.disk_by_path("/images/dp5.2_2.adf")
+            d2 = self.disk_by_path(DP2)
             j = self.error_shape(self.send("DELETE", f"/api/disks/{d2['id']}"), 409, "in_drive")
             check("part of the collection in the drive" in j["message"], j["message"])
             sy = self.disk_by_path("builtin:test_c.adf")
@@ -813,8 +814,8 @@ class T:
             j = self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "sd"}), 409, "in_drive")
             check("Eject it first" in j["message"], j["message"])
             self.restore_drive()  # dpaint, disk 1
-            d2 = self.disk_by_path("/images/dp5.2_2.adf")
-            self.error_shape(self.send("POST", f"/api/disks/{d2['id']}/move", {"to": "sd"}), 409, "in_drive")
+            d2 = self.disk_by_path(DP2)
+            self.error_shape(self.send("POST", f"/api/disks/{d2['id']}/move", {"to": "internal"}), 409, "in_drive")
             sy = self.disk_by_path("builtin:test_c.adf")
             self.error_shape(self.send("POST", f"/api/disks/{sy['id']}/move", {"to": "sd"}), 409, "system")
             self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "internal"}), 409, "conflict")
@@ -874,7 +875,101 @@ class T:
             self.restore_drive()
 
 
-ALL = [f"W{i}" for i in range(1, 30)]
+    # ------------------------------------------------------------ the catalogue
+    def W30(self):
+        """GET /api/catalogue: present, version 1, the known counts, attribution"""
+        j = self.get("/api/catalogue").json()
+        check(j["present"] and j["version"] == 1, f"catalogue {j}")
+        want = {"records": 38846, "disks": 50843, "images": 18612, "publishers": 8933}
+        check(all(j[k] == v for k, v in want.items()), f"counts {j}")
+        check(j["crcOk"] is True, f"crcOk {j['crcOk']}")
+        names = [a["name"] for a in j["attribution"]]
+        check(names == ["LaunchBox Games Database", "TOSEC"] and all(a["url"].startswith("https://") for a in j["attribution"]),
+              f"attribution {j['attribution']}")
+        return f"{j['records']} titles, {j['disks']} disks, {j['bytes']} bytes, CRC good"
+
+    def W31(self):
+        """catalogue search: space harrier (both), svar pa tal, limit, bad queries"""
+        r = self.get("/api/catalogue/search", params={"q": "space harrier"})
+        check(r.status_code == 200, f"status {r.status_code}")
+        v = r.json()
+        names = [x["name"] for x in v]
+        check("Space Harrier" in names and "Space Harrier: Return to the Fantasy Zone" in names, f"space harrier -> {names}")
+        for x in v:
+            check(set(x) == {"id", "name", "year", "publisher", "type", "disks"}, f"fields {x}")
+        sv = self.get("/api/catalogue/search", params={"q": "svar pa tal"}).json()
+        check(sv and sv[0]["id"] == "424712" and sv[0]["name"] == "Svar På Tal", f"svar pa tal -> {sv[:2]}")
+        check(len(self.get("/api/catalogue/search", params={"q": "the", "limit": 3}).json()) == 3, "limit 3")
+        check(len(self.get("/api/catalogue/search", params={"q": "the"}).json()) == 20, "default limit 20")
+        self.error_shape(self.get("/api/catalogue/search", params={"q": ""}), 400, "bad_query")
+        self.error_shape(self.get("/api/catalogue/search", params={"q": " !! "}), 400, "bad_query")
+        self.error_shape(self.get("/api/catalogue/search", params={"q": "the", "limit": 51}), 400, "bad_limit")
+        t0 = time.time()
+        self.get("/api/catalogue/search", params={"q": "ing", "limit": 50})
+        return f"{len(v)} for space harrier; svar pa tal -> 424712; limits and empty refused; 'ing' in {1000 * (time.time() - t0):.0f} ms"
+
+    def W32(self):
+        """catalogue lookup: the Deluxe Paint V v5.2 disks, a pack, unknown, a bad CRC"""
+        for crc, n in (("62746b9f", 1), ("c826cbe4", 2), ("74bced4d", 3), ("3cb7b52f", 4)):
+            v = self.get("/api/catalogue/lookup", params={"crc": crc}).json()
+            check(v == [{"id": "deluxe-paint-v-v5-2", "name": "Deluxe Paint V v5.2", "disk": n, "of": 4}], f"{crc} -> {v}")
+        check(len(self.get("/api/catalogue/lookup", params={"crc": "000EC473"}).json()) > 1, "pack 000ec473")
+        check(self.get("/api/catalogue/lookup", params={"crc": "12345678"}).json() == [], "unknown CRC")
+        self.error_shape(self.get("/api/catalogue/lookup", params={"crc": "xyz"}), 400, "bad_crc")
+        self.error_shape(self.get("/api/catalogue/lookup", params={"crc": "c826cbe4f"}), 400, "bad_crc")
+        return "disks 1-4 of 4, a pack (upper-case hex), [] and bad CRCs"
+
+    def W33(self):
+        """catalogue entry: Worms (images, regions, link), a slug, an all-digit slug, unknown"""
+        w = self.get("/api/catalogue/entry/130819").json()
+        check(w["name"] == "Worms" and w["year"] == 1995 and w["publisher"] == "Ocean Software" and w["type"] == "Game", f"worms {w}")
+        check(len(w["disks"]) == 5 and {"crc": "6c46e96b", "disk": 2, "of": 2} in w["disks"], f"disks {w['disks']}")
+        check(w["url"] == "https://en.wikipedia.org/wiki/Worms_(1995_video_game)", f"url {w['url']}")
+        check(len(w["images"]) == 5 and all(i["url"] == "https://images.launchbox-app.com/" + i["file"] for i in w["images"]), "images")
+        eu = [i for i in w["images"] if i["region"] == "EU"]
+        check(eu and eu[0]["regionName"] == "Europe" and eu[0]["kind"] == "Disc", f"regions {w['images']}")
+        check(any(i["regionName"] == "No region recorded" and i["region"] == "" for i in w["images"]), "no-region image")
+        dp = self.get("/api/catalogue/entry/deluxe-paint-v-v5-2").json()
+        check(dp["type"] == "Application" and dp["url"] is None and len(dp["disks"]) == 4, f"dpaint {dp}")
+        check(self.get("/api/catalogue/entry/1941").json()["name"] == "1941", "all-digit slug")
+        self.error_shape(self.get("/api/catalogue/entry/no-such-title"), 404, "not_found")
+        return "Worms with 5 disks, 5 images and its link; slugs; unknown 404"
+
+    def W34(self):
+        """the library's catalogue links: a recognised disk, a collection's catalogueId, clearing and setting"""
+        d2 = self.disk_by_path(DP2)
+        g = self.get(f"/api/disks/{d2['id']}").json()
+        check(g["catalogue"] and g["catalogue"]["id"] == "deluxe-paint-v-v5-2" and g["catalogue"]["disk"] == 2 and
+              g["catalogue"]["of"] == 4 and g["catalogue"]["name"] == "Deluxe Paint V v5.2", f"recognised {g['catalogue']}")
+        c = self.coll_by_name("dpaint")
+        try:
+            r = self.send("PATCH", f"/api/collections/{c['id']}", {"catalogueId": "deluxe-paint-v-v5-2"})
+            check(r.status_code == 200, f"PATCH {r.status_code} {r.text[:200]}")
+            j = r.json()
+            check(j["catalogueId"] == "deluxe-paint-v-v5-2" and j["catalogue"]["name"] == "Deluxe Paint V v5.2" and
+                  j["catalogue"]["publisher"] == "Electronic Arts", f"collection {j.get('catalogue')}")
+            self.error_shape(self.send("PATCH", f"/api/collections/{c['id']}", {"catalogueId": "no-such-title"}), 400, "invalid")
+            self.error_shape(self.send("PATCH", f"/api/collections/{c['id']}", {"catalogueId": 5}), 400, "invalid")
+            # Clearing a disk's link: none, candidates offered, not recognised again; then set by hand.
+            r = self.send("PATCH", f"/api/disks/{d2['id']}", {"catalogue": None})
+            j = r.json()
+            check(r.status_code == 200 and j["catalogue"] is None and j["catalogueNone"] and
+                  [x["id"] for x in j["candidates"]] == ["deluxe-paint-v-v5-2"], f"cleared {r.status_code} {j}")
+            time.sleep(3)
+            check(self.get(f"/api/disks/{d2['id']}").json()["catalogue"] is None, "recognised again after clearing")
+            self.error_shape(self.send("PATCH", f"/api/disks/{d2['id']}", {"catalogue": {"id": "deluxe-paint-v-v5-2", "disk": 25}}), 400, "invalid")
+            self.error_shape(self.send("PATCH", f"/api/disks/{d2['id']}", {"catalogue": {"id": "nope", "disk": 1}}), 400, "invalid")
+            self.error_shape(self.send("PATCH", f"/api/disks/{d2['id']}", {"catalogue": "deluxe-paint-v-v5-2"}), 400, "invalid")
+            r = self.send("PATCH", f"/api/disks/{d2['id']}", {"catalogue": {"id": "deluxe-paint-v-v5-2", "disk": 2, "of": 4}})
+            j = r.json()
+            check(r.status_code == 200 and j["catalogue"]["name"] == "Deluxe Paint V v5.2" and not j["catalogueNone"], f"set {j}")
+            return f"{d2['id']} recognised as disk 2 of 4; collection linked; cleared (stays cleared) and set again"
+        finally:
+            self.send("PATCH", f"/api/collections/{c['id']}", {"catalogueId": None})
+            self.send("PATCH", f"/api/disks/{d2['id']}", {"catalogue": {"id": "deluxe-paint-v-v5-2", "disk": 2, "of": 4}})
+
+
+ALL = [f"W{i}" for i in range(1, 35)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 

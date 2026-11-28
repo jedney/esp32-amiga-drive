@@ -31,6 +31,7 @@ constexpr size_t MAX_NOTES = 2000;
 constexpr size_t MAX_KEYWORDS = 20, MAX_KEYWORD = 32;
 constexpr size_t MAX_PATH = 200;   // bytes
 constexpr size_t MAX_NICKNAME = 40;
+constexpr size_t MAX_CATALOGUE_ID = 128;  // bytes: a catalogue title's ID (lib/AmigaDb)
 constexpr size_t COMPACT_SLACK = 16 * 1024;
 
 using Str = std::pmr::string;
@@ -71,6 +72,12 @@ struct Disk {
   Str label;       // label art path (labels feature), "" for none
   Str publisher;
   int year = 0;    // 0 = unknown
+  // The catalogue title and disk this file is: the title's ID ("" for none), disk 1-24 of 0-20
+  // (0 = unknown). It records what the disk is, so it stays when the Amiga's writes change the
+  // file. catalogueNone: the user cleared it, so the drive doesn't recognise the disk again.
+  Str catalogue;
+  int catalogueDisk = 0, catalogueOf = 0;
+  bool catalogueNone = false;
   Str added, updated, trashed;  // ISO 8601 UTC, "" unknown; trashed "" = not in the Trashcan
 };
 
@@ -90,6 +97,7 @@ struct Collection {
   Vec<Str> disks;  // disk ids, disk 1..N (1-10)
   Str cover;       // one of its disk ids, or ""
   int order = 0;   // position in the list; the first is the default at power-up
+  Str catalogueId; // the catalogue title the collection holds, "" for none
   Str added, updated, lastInserted, trashed;
 };
 
@@ -232,6 +240,7 @@ public:
   // Validation used by the writes, for callers that build names (e.g. from file names).
   static std::string checkName(std::string_view name, const char *what);  // "" if fine
   static std::string checkPath(std::string_view path);
+  static std::string checkCatalogueId(std::string_view id);  // 1-128 bytes, no control characters
   static std::string cleanName(std::string_view raw);  // a valid name from a file name, "" if none
 
   std::pmr::memory_resource *resource() const { return mr_; }

@@ -1,0 +1,12 @@
+menu "Retro Amiga Drive"
+
+    config ARD_CATALOGUE_KEYS_PSRAM
+        bool "Search the software catalogue from a copy of its keys in PSRAM"
+        default n
+        help
+            Copies the catalogue's search keys (about 740 KB) from the amigadb partition into
+            PSRAM at boot, so title searches scan PSRAM instead of mapped flash. Both go through
+            the same cache: measure with `catalogue bench` (it compares the two) before turning
+            it on. Off: the keys are read from flash, which costs no RAM.
+
+endmenu

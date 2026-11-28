@@ -52,14 +52,15 @@ idf_component_register(
          "web.cpp" "web_ws.cpp" "webui.cpp" "api_system.cpp" "api_drive.cpp" "api_settings.cpp" "api_console.cpp" "api_net.cpp"
          "library_store.cpp" "api_library.cpp"
          "sdcard.cpp" "storage.cpp" "api_storage.cpp"
+         "catalogue.cpp" "api_catalogue.cpp"
     INCLUDE_DIRS "." "../include"
     REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia Settings LogRing IpAllowlist WebUtil AdfFormat Library
-             StoragePaths
+             StoragePaths JsonAlloc AmigaDb
              joltwallet__littlefs espressif__led_strip nvs_flash log
              esp_app_format esp_hw_support esp_timer esp_driver_uart esp_driver_gpio esp_rom
              esp_driver_spi esp_driver_sdspi esp_driver_i2s fatfs sdmmc
              esp_wifi esp_netif esp_event lwip espressif__mdns
-             esp_http_server app_update esp_driver_tsens bblanchon__arduinojson
+             esp_http_server app_update esp_driver_tsens bblanchon__arduinojson esp_partition spi_flash
     EMBED_FILES ${EMBED_FILES_LIST})
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_include_directories(${COMPONENT_LIB} PRIVATE ${EMBED_DIR})

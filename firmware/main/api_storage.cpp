@@ -134,7 +134,7 @@ void orphansJson(JsonArray a) {
 }
 
 esp_err_t getStorage(web::Req &q) {
-  JsonDocument d;
+  JsonDoc d;
   const storage::Space s = storage::internalSpace();
   JsonObject in = d["internal"].to<JsonObject>();
   in["totalB"] = s.totalB;
@@ -195,7 +195,7 @@ esp_err_t getFiles(web::Req &q) {
   });
   const LibFiles lf = libFiles();
   const media::Status ms = media::status();
-  JsonDocument d;
+  JsonDoc d;
   d["vol"] = storepath::volumeName(v);
   d["dir"] = rel;
   d["more"] = more;
@@ -282,7 +282,7 @@ esp_err_t deleteFileRoute(web::Req &q) {
   }
   if (v == Volume::Sd) sdcard::noteWritten();
   CONSOLE.printf("storage: deleted %s\n", p.c_str());
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["message"] = string(storepath::fileName(rel)) + " is deleted.";
   return q.json(200, d);
@@ -291,14 +291,14 @@ esp_err_t deleteFileRoute(web::Req &q) {
 // ------------------------------------------------------------------ the SD card (ASYNC)
 esp_err_t okMessage(web::Req &q, bool ok, const string &msg, int failStatus, const char *code) {
   if (!ok) return q.error(failStatus, code, msg);
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["message"] = msg;
   return q.json(200, d);
 }
 
 esp_err_t postFormat(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   if (strcmp(in["confirm"] | "", "FORMAT") != 0)
     return q.error(400, "invalid", "Type FORMAT to confirm: everything on the card will be erased.");
@@ -320,7 +320,7 @@ esp_err_t postEject(web::Req &q) {
   string msg;
   const bool ok = sdcard::eject(&msg);
   if (!ok) return q.error(409, "no_card", msg);
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["ejectedDisk"] = sdIn;
   d["message"] = sdIn ? "The disk from the SD card left the drive. " + msg : msg;
@@ -337,7 +337,7 @@ esp_err_t postSpeed(web::Req &q) {
   if (!sdcard::mounted()) return q.error(409, "no_card", sdcard::notIn());
   const sdcard::Speed s = sdcard::speedTest(4u << 20);
   if (!s.ok) return q.error(500, "storage", s.error);
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["bytes"] = s.bytes;
   d["writeMBs"] = (double)(int)(s.writeMBs * 100 + 0.5) / 100;
@@ -368,7 +368,7 @@ void jobJson(JsonObject o, const storage::Job &j) {
 }
 
 esp_err_t postMove(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   Volume to;
   if (!storepath::parseVolume(in["to"] | "", &to)) return q.error(400, "invalid", "Say where to: {\"to\": \"sd\"} or {\"to\": \"internal\"}.");
@@ -377,7 +377,7 @@ esp_err_t postMove(web::Req &q) {
   string err;
   const uint32_t id = storage::queueMove(q.param(0), to, &err);
   if (!id) return q.error(409, "conflict", err);
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["job"] = id;
   d["message"] = "Moving the disk.";
@@ -385,14 +385,14 @@ esp_err_t postMove(web::Req &q) {
 }
 
 esp_err_t postMoveAll(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   Volume from, to;
   if (!storepath::parseVolume(in["from"] | "", &from) || !storepath::parseVolume(in["to"] | "", &to) || from == to)
     return q.error(400, "invalid", "Say where from and to: {\"from\": \"internal\", \"to\": \"sd\"}.");
   const string kind = in["kind"] | "images";
   if (kind != "images" && kind != "labels") return q.error(400, "invalid", "kind is images or labels.");
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   JsonArray jobs = d["jobs"].to<JsonArray>();
   JsonArray skipped = d["skipped"].to<JsonArray>();
@@ -436,7 +436,7 @@ esp_err_t postMoveAll(web::Req &q) {
 }
 
 esp_err_t getJobs(web::Req &q) {
-  JsonDocument d;
+  JsonDoc d;
   JsonArray a = d["jobs"].to<JsonArray>();
   for (const storage::Job &j : storage::jobs()) jobJson(a.add<JsonObject>(), j);
   return q.json(200, d);
@@ -445,7 +445,7 @@ esp_err_t getJobs(web::Req &q) {
 esp_err_t postCancel(web::Req &q) {
   const uint32_t id = (uint32_t)strtoul(q.param(0).c_str(), nullptr, 10);
   if (!storage::cancel(id)) return q.error(404, "not_found", "That job has already finished, or there's no such job.");
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["message"] = "Stopping.";
   return q.json(200, d);
@@ -456,7 +456,7 @@ esp_err_t postOrphanSave(web::Req &q) {
   const uint32_t id = (uint32_t)strtoul(q.param(0).c_str(), nullptr, 10);
   string path, err;
   if (!media::saveOrphan(id, &path, &err)) return q.error(409, "storage", err);
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["path"] = path;
   d["message"] = "Saved in the drive's memory as " + string(storepath::fileName(path)) + ", and added to the library.";
@@ -466,7 +466,7 @@ esp_err_t postOrphanSave(web::Req &q) {
 esp_err_t postOrphanDiscard(web::Req &q) {
   const uint32_t id = (uint32_t)strtoul(q.param(0).c_str(), nullptr, 10);
   if (!media::discardOrphan(id)) return q.error(404, "not_found", "Those changes aren't waiting any more.");
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = true;
   d["message"] = "The changes were discarded.";
   return q.json(200, d);

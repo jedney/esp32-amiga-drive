@@ -20,7 +20,7 @@ esp_err_t patchSettings(web::Req &q) {
   if (!rep.ok()) {
     if (rep.invalid.empty())  // not a JSON object
       return q.error(400, "bad_json", "The drive couldn't read those settings (they must be a JSON object).");
-    JsonDocument detail;
+    JsonDoc detail;
     for (const auto &kv : rep.invalid) detail[kv.first] = kv.second;
     const std::string first = rep.invalid[0].second;
     return q.error(400, "invalid",
@@ -29,7 +29,7 @@ esp_err_t patchSettings(web::Req &q) {
                                                  std::to_string(rep.invalid.size() - 1) + " more)",
                    &detail);
   }
-  JsonDocument d;
+  JsonDoc d;
   JsonArray changed = d["changed"].to<JsonArray>();
   bool restart = false;
   for (const std::string &k : rep.applied) {

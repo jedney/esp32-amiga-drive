@@ -15,7 +15,7 @@ constexpr size_t OUTPUT_MAX = 16 * 1024;
 constexpr long long LOG_DEFAULT = 16 * 1024, LOG_MAX = 32 * 1024;
 
 esp_err_t getCommands(web::Req &q) {
-  JsonDocument d;
+  JsonDoc d;
   JsonArray arr = d["commands"].to<JsonArray>();
   for (const console::Command &c : console::all()) {
     JsonObject o = arr.add<JsonObject>();
@@ -34,7 +34,7 @@ esp_err_t getCommands(web::Req &q) {
 
 // ASYNC: a command may take seconds (wifi scan, sync).
 esp_err_t postConsole(web::Req &q) {
-  JsonDocument in;
+  JsonDoc in;
   if (!q.jsonBody(in)) return ESP_OK;
   if (!in["line"].is<const char *>()) return q.error(400, "invalid", "Send the command as {\"line\": \"...\"}.");
   const std::string line = in["line"].as<const char *>();
@@ -43,7 +43,7 @@ esp_err_t postConsole(web::Req &q) {
   logtee::append(logring::Src::Web, 'I', shown.data(), shown.size());
   console::CappedOut out(OUTPUT_MAX);
   const bool known = console::run(line, out);
-  JsonDocument d;
+  JsonDoc d;
   d["ok"] = known;
   d["text"] = out.text;
   d["truncated"] = out.truncated;
