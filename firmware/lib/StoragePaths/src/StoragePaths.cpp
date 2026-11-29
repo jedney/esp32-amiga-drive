@@ -214,6 +214,46 @@ void trackSpan(uint32_t &lo, uint32_t &hi, uint32_t trackBytes, uint32_t size) {
   if (lo > hi) lo = hi;
 }
 
+std::string pictureExt(std::string_view fileName) {
+  const size_t dot = fileName.rfind('.');
+  if (dot == std::string_view::npos) return "";
+  std::string e(fileName.substr(dot));
+  for (char &c : e)
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+  if (e == ".jpeg") return ".jpg";
+  return e == ".jpg" || e == ".png" || e == ".webp" ? e : "";
+}
+
+std::string labelFile(std::string_view labelsDir, std::string_view folder, std::string_view ext) {
+  std::string f(folder);
+  f += "-label";
+  f += ext.empty() ? std::string_view(".jpg") : ext;
+  return join(join(labelsDir, folder), f);
+}
+
+std::string labelSibling(std::string_view labelPath, std::string_view kind) {
+  const std::string_view dir = dirName(labelPath), file = fileName(labelPath);
+  const size_t dot = file.rfind('.');
+  std::string_view stem = dot == std::string_view::npos ? file : file.substr(0, dot);
+  const bool named = stem.size() > 6 && stem.substr(stem.size() - 6) == "-label";
+  std::string name;
+  if (kind == "thumb") {
+    name = std::string(named ? stem.substr(0, stem.size() - 6) : stem) + "-thumb.jpg";
+  } else {
+    name = std::string(stem) + ".new.jpg";
+  }
+  return join(dir, name);
+}
+
+bool labelCandidateName(std::string_view n) {
+  if (pictureExt(n).empty() || n.substr(0, 2) == "._") return false;
+  std::string l(n);
+  for (char &c : l)
+    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+  return l.find("-thumb.") == std::string::npos && l.find(".new.") == std::string::npos &&
+         l.find(".part") == std::string::npos;
+}
+
 const char *cardType(bool highCapacity, uint64_t bytes) {
   if (!highCapacity) return "SDSC";
   return bytes > 32ull * 1024 * 1024 * 1024 ? "SDXC" : "SDHC";

@@ -1,5 +1,13 @@
-/* Printing: the page content only, black on white (label sheets bring their own print rules). */
+/* Printing: the page content only, black on white. Label sheets (pages/labels.js, while <html> has
+   .printing-labels) print alone, on A4 with no margins: Avery L7164, 3 × 4 labels of 63.5 × 71.97 mm
+   with 3 mm rounded corners, as in Avery's Word template (its die-cut shapes): left margin 7.21 mm,
+   column pitch 66.04 mm (2.54 mm gap), top margin 4.60 mm, row pitch 71.97 mm (no gap);
+   7.21 + 2 × 66.04 + 63.5 = 202.79 (7.21 to the right edge), 4.60 + 4 × 71.97 = 292.48.
+   --dx/--dy: the printer adjustment from the page. Print output is paper: black and white, not
+   theme colours. */
 @layer print {
+  @page labels { size: A4 portrait; margin: 0; }
+  #print-sheets { display: none; }
   @media print {
     html, body { background: #FFF !important; color: #000 !important; }
     #screenbar, #menu, #guru, #tip, ard-toast-stack, .win-titlebar, .win-toolbar { display: none !important; }
@@ -7,5 +15,20 @@
     #page { padding: 0; }
     ard-window { box-shadow: none !important; background: #FFF !important; }
     a { color: #000; }
+
+    html.printing-labels body > :not(#print-sheets) { display: none !important; }
+    html.printing-labels, html.printing-labels body { margin: 0 !important; padding: 0 !important; }
+    html.printing-labels #print-sheets { display: block; }
+    .lbl-sheet { page: labels; position: relative; width: 210mm; height: 297mm; overflow: hidden; break-after: page; }
+    .lbl-sheet:last-child { break-after: auto; }
+    .lbl-box {
+      position: absolute; width: 63.5mm; height: 71.97mm; overflow: hidden;
+      left: calc(7.21mm + var(--c) * 66.04mm + var(--dx, 0mm));
+      top: calc(4.6mm + var(--r) * 71.97mm + var(--dy, 0mm));
+    }
+    .lbl-box img { display: block; width: 100%; height: 100%; object-fit: fill; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .lbl-box.test { outline: 0.2mm solid #000; outline-offset: -0.1mm; border-radius: 3mm; }
+    .lbl-box.test .tf { position: absolute; left: 0; right: 0; border-top: 0.2mm dashed #000; }
+    .lbl-box.test span { position: absolute; left: 3mm; top: 3mm; font: 10pt sans-serif; }
   }
 }

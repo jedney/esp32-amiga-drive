@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W46).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W51).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -40,6 +40,9 @@ def check(cond, why):
 
 
 class T:
+    fake_port = 8089  # the pretend OpenAI server (labels)
+    ART_TITLE = "9546"  # Lemmings: a catalogue title with artwork (Logo, Disc, Screenshot)
+
     def __init__(self, host, uart, gw=None):
         self.gw = gw
         self.host = host
@@ -1434,7 +1437,275 @@ class T:
             self.restore_drive()
 
 
-ALL = [f"W{i}" for i in range(1, 47)]
+    # ------------------------------------------------------------ labels (tools/fake_openai.py, started here)
+    def fake(self):
+        """Starts the pretend OpenAI server (once) and points the drive at it. The drive must not hold a
+        real API key: it would be sent to the pretend server."""
+        if not getattr(self, "_fake", None):
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import fake_openai
+            import threading
+            from http.server import ThreadingHTTPServer
+            fake_openai.JPEG_B64 = __import__("base64").b64encode(fake_openai.make_jpeg(900_000)).decode()
+            self.fake_jpeg = __import__("base64").b64decode(fake_openai.JPEG_B64)
+            self.fake_thumb = fake_openai.make_jpeg(0)
+            srv = ThreadingHTTPServer(("0.0.0.0", self.fake_port), fake_openai.Handler)
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            fake_openai.Handler.log_message = lambda *a: None
+            self._fake = fake_openai
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:  # this PC's address towards the drive
+                u.connect((self.host, 80))
+                self.fake_ip = u.getsockname()[0]
+        st = self.get("/api/labels/status").json()
+        if st["keySet"] and not getattr(self, "_fakeKey", False):
+            raise Fail("the drive holds an OpenAI API key: these checks would send it to the pretend server. "
+                       "Clear it (Settings → Labels) and run them again")
+        r = self.send("PATCH", "/api/settings", {"labels.key": "sk-fake-webtest", "labels.endpoint": f"http://{self.fake_ip}:{self.fake_port}/v1/images",
+                                                 "labels.refs": True})
+        check(r.status_code == 200, f"settings {r.status_code} {r.text[:200]}")
+        self._fakeKey = True
+        self.fake_mode("ok", 2)
+        return self._fake
+
+    def fake_mode(self, mode, delay=2):
+        with self._fake.LOCK:
+            self._fake.STATE["mode"], self._fake.STATE["delay"] = mode, delay
+            self._fake.STATE["requests"] = []
+
+    def fake_requests(self):
+        with self._fake.LOCK:
+            return list(self._fake.STATE["requests"])
+
+    def unfake(self):
+        if getattr(self, "_fakeKey", False):
+            self.send("PATCH", "/api/settings", {"labels.key": "", "labels.endpoint": None, "labels.refs": None})
+            self._fakeKey = False
+
+    def label_job(self, coll, body=None, timeout=60):
+        r = self.send("POST", f"/api/labels/{coll}/generate", body or {})
+        check(r.status_code == 202, f"generate {r.status_code} {r.text[:200]}")
+        job = r.json()["jobId"]
+        end = time.time() + timeout
+        while time.time() < end:
+            j = self.get("/api/labels/status").json().get("job") or {}
+            if j.get("id") == job and j.get("state") != "running":
+                return j
+            time.sleep(0.5)
+        raise Fail(f"label job {job} didn't end in {timeout} s")
+
+    def label_coll(self, name, catalogue_id=None):
+        """A collection of one blank disk on the SD card, optionally linked to a catalogue title."""
+        r = self.send("POST", "/api/disks/blank", {"name": f"{name} disk", "volume": "LBL", "location": "sd"})
+        check(r.status_code == 201, f"blank {r.status_code} {r.text[:200]}")
+        d = r.json()
+        body = {"name": name, "disks": [d["id"]]}
+        if catalogue_id:
+            body["catalogueId"] = catalogue_id
+        r = self.send("POST", "/api/collections", body)
+        check(r.status_code == 201, f"collection {r.status_code} {r.text[:200]}")
+        return d["id"], r.json()["id"]
+
+    def drop_label_coll(self, disk_id, coll_id):
+        if coll_id:
+            self.send("DELETE", f"/api/collections/{coll_id}?permanent=1")
+        if disk_id:
+            self.purge(disk_id)
+
+    def sd_files(self, rel):
+        r = self.get("/api/storage/sd/files", params={"dir": rel})
+        return [] if r.status_code == 404 else [f["name"] for f in r.json().get("files", r.json().get("entries", []))]
+
+    def dpaint_catalogue(self):
+        dp = self.coll_by_name("dpaint")
+        check(dp, "no collection dpaint (the SD card's Deluxe Paint)")
+        p = self.get(f"/api/labels/{dp['id']}/prompt").json()
+        check(p.get("catalogueId"), "dpaint has no catalogue title (is the catalogue flashed?)")
+        return dp, p
+
+    def W47(self):
+        """labels: generate (pretend OpenAI) -> candidate -> accept -> the label (ETag, 304) in labels/<folder>/; JPEG asked;
+        reference images as input images with a catalogue title, none with labels.refs off"""
+        self.fake()
+        cat = self.ART_TITLE
+        disk = coll = None
+        try:
+            disk, coll = self.label_coll("W47 Label", cat)
+            j = self.label_job(coll)
+            check(j["state"] == "done", f"job {j}")
+            reqs = self.fake_requests()
+            check(len(reqs) == 1, f"{len(reqs)} requests")
+            q = reqs[0]
+            b = q["body"]
+            check(q["path"] == "/v1/images/edits" and q["auth"], f"path {q['path']} auth {q['auth']}")
+            check(b["output_format"] == "jpeg" and b["size"] == "1504x1696" and b["n"] == 1 and b["background"] == "opaque" and
+                  b["output_compression"] == 92 and b["quality"] == "high", f"request {({k: v for k, v in b.items() if k != 'prompt'})}")
+            imgs = [i["image_url"] for i in b.get("images", [])]
+            check(1 <= len(imgs) <= 4 and all(u.startswith("https://images.launchbox-app.com/") for u in imgs), f"images {imgs}")
+            refs = [r["url"] for r in self.get(f"/api/labels/{coll}/prompt").json()["references"]]
+            check(imgs == refs, f"not the references the prompt shows, in order: {imgs} {refs}")
+            check("Title: " in b["prompt"] and "63.5 mm wide" in b["prompt"] and "The attached reference images" in b["prompt"], "prompt")
+            check("sk-fake" not in json.dumps(b), "the key is in the body")
+            c = self.get(f"/api/labels/{coll}?candidate=1")
+            check(c.status_code == 200 and c.content == self.fake_jpeg, f"candidate {c.status_code} {len(c.content)} bytes")
+            r = self.send("POST", f"/api/labels/{coll}/accept")
+            check(r.status_code == 200, f"accept {r.status_code} {r.text[:200]}")
+            g = self.get(f"/api/labels/{coll}")
+            check(g.status_code == 200 and g.headers["Content-Type"] == "image/jpeg" and g.content == self.fake_jpeg, f"label {g.status_code}")
+            etag = g.headers.get("ETag")
+            check(etag, "no ETag")
+            check(self.get(f"/api/labels/{coll}", headers={"If-None-Match": etag}).status_code == 304, "no 304")
+            t = self.s.put(self.base + f"/api/labels/{coll}", params={"thumb": "1"}, data=self.fake_thumb,
+                           headers={"X-ARD": "1", "Content-Type": "image/jpeg"}, timeout=60)
+            check(t.status_code == 200, f"thumb {t.status_code} {t.text[:200]}")
+            names = self.sd_files("/amiga/labels/W47 Label")
+            check("W47 Label-label.jpg" in names and "W47 Label-thumb.jpg" in names, f"files {names}")
+            cl = self.get(f"/api/collections/{coll}").json()
+            check(cl["label"] is True and cl["labelEtag"], f"collection {cl.get('label')} {cl.get('labelEtag')}")
+            check(self.get(f"/api/labels/{coll}?thumb=1").content == self.fake_thumb, "thumbnail")
+            # labels.refs off: the text-only endpoint, no images.
+            self.fake_mode("ok", 1)
+            self.send("PATCH", "/api/settings", {"labels.refs": False})
+            j = self.label_job(coll)
+            q = self.fake_requests()[0]
+            check(j["state"] == "done" and q["path"] == "/v1/images/generations" and not q["body"].get("images") and
+                  "reference images" not in q["body"]["prompt"], f"refs off: {q['path']} {len(q['body'].get('images') or [])}")
+            check(self.send("POST", f"/api/labels/{coll}/discard").status_code == 200, "discard")
+            check(self.get(f"/api/labels/{coll}?candidate=1").status_code == 404, "candidate still there")
+            return f"{len(imgs)} reference images to /edits, none to /generations with refs off; {len(self.fake_jpeg)} byte JPEG kept, ETag {etag}"
+        finally:
+            self.drop_label_coll(disk, coll)
+            time.sleep(1)
+            check(not self.sd_files("/amiga/labels/W47 Label"), "the label folder stays after the collection is deleted")
+            self.unfake()
+
+    def W48(self):
+        """labels: each OpenAI error has its plain message; a reference-fetch error retries once without references, with a notice"""
+        self.fake()
+        cat = self.ART_TITLE
+        disk = coll = None
+        want = {"401": "didn't accept the API key", "403": "must be verified", "429": "reached a limit",
+                "moderation": "refused this picture", "500": "had a problem", "garbage": "didn't hold a JPEG"}
+        try:
+            disk, coll = self.label_coll("W48 Label", cat)
+            seen = []
+            for mode, text in want.items():
+                self.fake_mode(mode, 0.5)
+                j = self.label_job(coll)
+                check(j["state"] == "failed" and text in j["msg"], f"{mode}: {j}")
+                seen.append(mode)
+            self.fake_mode("reffetch", 0.5)
+            j = self.label_job(coll)
+            reqs = self.fake_requests()
+            check(j["state"] == "done", f"reffetch {j}")
+            check([r["path"] for r in reqs] == ["/v1/images/edits", "/v1/images/generations"], f"paths {[r['path'] for r in reqs]}")
+            check("reference images" not in reqs[1]["body"]["prompt"], "the retry still mentions the references")
+            self.send("POST", f"/api/labels/{coll}/discard")
+            # The notice comes with the job's end (WebSocket); the status shows the outcome only.
+            return f"plain messages for {', '.join(seen)}; reffetch retried without references"
+        finally:
+            self.drop_label_coll(disk, coll)
+            self.unfake()
+
+    def W49(self):
+        """labels: cancel while OpenAI draws: the job stops, nothing is kept"""
+        self.fake()
+        disk = coll = None
+        try:
+            disk, coll = self.label_coll("W49 Label")
+            self.fake_mode("ok", 20)
+            r = self.send("POST", f"/api/labels/{coll}/generate", {})
+            check(r.status_code == 202, f"generate {r.status_code}")
+            job = r.json()["jobId"]
+            time.sleep(4)
+            st = self.get("/api/labels/status").json()
+            check(st["busy"] and st["job"]["stage"] == "drawing", f"not drawing: {st['job']}")
+            check(self.send("POST", f"/api/labels/{coll}/generate", {}).status_code == 409, "a second job started")
+            t0 = time.time()
+            check(self.send("POST", "/api/labels/cancel").status_code == 200, "cancel")
+            while time.time() - t0 < 5:
+                j = self.get("/api/labels/status").json()["job"]
+                if j["id"] == job and j["state"] != "running":
+                    break
+                time.sleep(0.2)
+            check(j["state"] == "cancelled", f"after cancel: {j}")
+            check(self.get(f"/api/labels/{coll}?candidate=1").status_code == 404, "a candidate was kept")
+            check(self.send("POST", "/api/labels/cancel").status_code == 409, "cancel with nothing running")
+            return f"stopped {time.time() - t0:.1f} s after cancel"
+        finally:
+            self.drop_label_coll(disk, coll)
+            self.unfake()
+
+    def W50(self):
+        """labels: the prompt: dpaint (4 disks) says "4 disks"; a one-disk collection says nothing about disks; references"""
+        dp, p = self.dpaint_catalogue()
+        check("The original came on 4 disks." in p["contentSection"] and '"4 disks" small' in p["contentSection"], "4 disks")
+        check(p["prompt"].startswith("Create the artwork for a printed adhesive label") and "[Describe the label here" not in p["prompt"], "brief")
+        check(p["prompt"] == p["before"] + p["contentSection"].rstrip("\n") + p["after"] or
+              p["prompt"] == p["before"] + p["contentSection"].rstrip("\n") + p["after"] + "\n", "before + content + after")
+        refs = p["references"]
+        check(len(refs) <= 4 and all(r["url"] in p["contentSection"] for r in refs), "the references are listed in the prompt")
+        check(p["fields"]["of"] == 4 and p["fields"]["title"], f"fields {p['fields']}")
+        disk = coll = None
+        try:
+            disk, coll = self.label_coll("W50 Single")
+            q = self.get(f"/api/labels/{coll}/prompt").json()
+            check("disks" not in q["contentSection"] and "disks" not in q["generateSection"], "a one-disk label mentions disks")
+            check('- Back flap: "W50 Single"' in q["contentSection"], "back flap without publisher/year: the name")
+            check(self.get("/api/labels/c99999/prompt").status_code == 404, "unknown collection")
+            return f"dpaint: {p['fields']['title']} ({p['fields'].get('publisher')}, {p['fields'].get('year')}), {len(refs)} references"
+        finally:
+            self.drop_label_coll(disk, coll)
+
+    def W51(self):
+        """labels: upload label + thumbnail; a rename moves labels/<folder>/ with it; a PNG copied into labels/<folder>/ is taken; delete"""
+        disk = coll = None
+        jpeg = self.fake_thumb if getattr(self, "fake_thumb", None) else None
+        if not jpeg:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import fake_openai
+            jpeg = self.fake_thumb = fake_openai.make_jpeg(0)
+        png = (b"\x89PNG\r\n\x1a\n" + self.png_chunk(b"IHDR", bytes([0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0])) +
+               self.png_chunk(b"IDAT", zlib.compress(b"\x00\xff\x88\x00")) + self.png_chunk(b"IEND", b""))
+        put = lambda c, data, ctype, **p: self.s.put(self.base + f"/api/labels/{c}", params=p, data=data,
+                                                     headers={"X-ARD": "1", "Content-Type": ctype}, timeout=60)
+        try:
+            disk, coll = self.label_coll("W51 Label")
+            check(put(coll, b"GIF89a....", "image/jpeg").status_code == 415, "not a picture accepted")
+            check(put(coll, jpeg, "image/jpeg", thumb="1").status_code == 409, "a thumbnail without a label accepted")
+            check(put(coll, jpeg, "image/jpeg").status_code == 200, "upload")
+            check(put(coll, jpeg, "image/jpeg", thumb="1").status_code == 200, "thumbnail")
+            check(set(self.sd_files("/amiga/labels/W51 Label")) >= {"W51 Label-label.jpg", "W51 Label-thumb.jpg"}, "files")
+            check(self.send("PATCH", f"/api/collections/{coll}", {"name": "W51 Renamed"}).status_code == 200, "rename")
+            end = time.time() + 15
+            while time.time() < end and "W51 Renamed-label.jpg" not in self.sd_files("/amiga/labels/W51 Renamed"):
+                time.sleep(0.5)
+            names = self.sd_files("/amiga/labels/W51 Renamed")
+            check({"W51 Renamed-label.jpg", "W51 Renamed-thumb.jpg"} <= set(names), f"after the rename: {names}")
+            check(not self.sd_files("/amiga/labels/W51 Label"), "the old folder stays")
+            check(self.get(f"/api/labels/{coll}").content == jpeg, "the label after the move")
+            check(self.send("DELETE", f"/api/labels/{coll}").status_code == 200, "delete")
+            check(self.get(f"/api/labels/{coll}").status_code == 404 and not self.sd_files("/amiga/labels/W51 Renamed"), "deleted")
+            # A PNG copied in on a PC becomes the label on the next scan.
+            check(self.put_file("sd", "/amiga/labels/W51 Renamed/scan.png", png).status_code == 201, "copy the PNG in")
+            self.scan()
+            end = time.time() + 15
+            while time.time() < end and not self.get(f"/api/collections/{coll}").json()["label"]:
+                time.sleep(0.5)
+            g = self.get(f"/api/labels/{coll}")
+            check(g.status_code == 200 and g.headers["Content-Type"] == "image/png" and g.content == png, f"PNG label {g.status_code}")
+            check("W51 Renamed-label.png" in self.sd_files("/amiga/labels/W51 Renamed"), "renamed to <folder>-label.png")
+            check(self.get(f"/api/labels/{coll}?thumb=1").status_code == 404, "a thumbnail out of nowhere")
+            return "upload, thumbnail, moved with the rename, deleted, a PNG copied in taken as it is"
+        finally:
+            self.drop_label_coll(disk, coll)
+
+    @staticmethod
+    def png_chunk(kind, data):
+        import struct
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+
+ALL = [f"W{i}" for i in range(1, 52)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 
@@ -1461,6 +1732,7 @@ def main():
     ap.add_argument("--only", help="comma-separated checks, e.g. W3,W4")
     ap.add_argument("--uart", default="COM15", help="the UART console port, for W8")
     ap.add_argument("--loop", type=float, help="repeat W1-W7 for this many seconds")
+    ap.add_argument("--fake-port", type=int, default=8089, help="the port of the pretend OpenAI server the label checks start (W47-W49)")
     ap.add_argument("--gw", help='the command that runs the Greaseweazle tools, for W41 (e.g. "python gw.py")')
     a = ap.parse_args()
     host = a.host
@@ -1470,6 +1742,7 @@ def main():
         except OSError:
             pass
     t = T(host, a.uart, a.gw)
+    t.fake_port = a.fake_port
     names = a.only.upper().split(",") if a.only else (LOOP if a.loop else ALL)
     failures = 0
     if a.loop:

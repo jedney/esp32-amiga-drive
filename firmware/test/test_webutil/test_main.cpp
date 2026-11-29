@@ -5,6 +5,7 @@
 
 #include <string.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -308,8 +309,89 @@ static void test_utf8() {
   TEST_ASSERT_EQUAL_STRING("a\\\"b\\\\c\\nd\\u0001\xEF\xBF\xBD\xC3\xA9", e.c_str());
 }
 
+// ---- streaming base64 and the JSON string scanner (the OpenAI label image)
+
+static void appendBytes(void *ctx, const uint8_t *d, size_t n) { ((std::string *)ctx)->append((const char *)d, n); }
+static void appendChars(void *ctx, const char *d, size_t n) { ((std::string *)ctx)->append(d, n); }
+
+static std::string b64(const std::string &in) {
+  static const char *A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string o;
+  size_t i = 0;
+  for (; i + 2 < in.size(); i += 3) {
+    const uint32_t v = (uint8_t)in[i] << 16 | (uint8_t)in[i + 1] << 8 | (uint8_t)in[i + 2];
+    o += A[v >> 18 & 63], o += A[v >> 12 & 63], o += A[v >> 6 & 63], o += A[v & 63];
+  }
+  if (in.size() - i == 1) {
+    const uint32_t v = (uint8_t)in[i] << 16;
+    o += A[v >> 18 & 63], o += A[v >> 12 & 63], o += "==";
+  } else if (in.size() - i == 2) {
+    const uint32_t v = (uint8_t)in[i] << 16 | (uint8_t)in[i + 1] << 8;
+    o += A[v >> 18 & 63], o += A[v >> 12 & 63], o += A[v >> 6 & 63], o += '=';
+  }
+  return o;
+}
+
+// Decodes `text` fed in pieces of `step` bytes.
+static bool decodeIn(const std::string &text, size_t step, std::string *out) {
+  out->clear();
+  webutil::Base64Decoder d(appendBytes, out);
+  for (size_t i = 0; i < text.size(); i += step) d.feed(text.data() + i, std::min(step, text.size() - i));
+  return d.finish();
+}
+
+void test_base64_decoder() {
+  std::string data;
+  for (int i = 0; i < 1000; i++) data += (char)(i * 37 + 11);
+  for (size_t len : {0u, 1u, 2u, 3u, 4u, 5u, 998u, 999u, 1000u}) {
+    const std::string part = data.substr(0, len), enc = b64(part);
+    for (size_t step : {1u, 2u, 3u, 5u, 7u, 64u, 4096u}) {
+      std::string out;
+      TEST_ASSERT_TRUE(decodeIn(enc, step, &out));
+      TEST_ASSERT_TRUE(out == part);
+    }
+  }
+  std::string out;
+  TEST_ASSERT_TRUE(decodeIn("SGVs\r\nbG8=", 3, &out));  // line breaks are skipped
+  TEST_ASSERT_EQUAL_STRING("Hello", out.c_str());
+  TEST_ASSERT_FALSE(decodeIn("SGVs*G8=", 4, &out));      // invalid character
+  TEST_ASSERT_FALSE(decodeIn("SGVsbG8=QQ==", 4, &out));  // data after the padding
+  TEST_ASSERT_FALSE(decodeIn("SGVsbG8", 4, &out));       // a quantum cut short
+  TEST_ASSERT_FALSE(decodeIn("SGVsbA=", 2, &out));       // one '=' where two belong
+  TEST_ASSERT_FALSE(decodeIn("S===", 1, &out));
+}
+
+static std::string scan(const char *key, const std::string &json, size_t step, bool *complete = nullptr) {
+  std::string out;
+  webutil::JsonStringStream s(key, appendChars, &out);
+  for (size_t i = 0; i < json.size(); i += step) s.feed(json.data() + i, std::min(step, json.size() - i));
+  if (complete) *complete = s.complete();
+  return out;
+}
+
+void test_json_string_stream() {
+  const std::string big(5000, 'Q');
+  const std::string json = "{\"created\":1,\"note\":\"a \\\"b64_json\\\": \\\"no\\\"\",\"data\":[{\"b64_json\" : \"" + big +
+                           "\\/x\\n\",\"other\":\"y\"}],\"b64_json\":\"second\"}";
+  for (size_t step : {1u, 2u, 3u, 7u, 100u, 10000u}) {
+    bool done = false;
+    const std::string got = scan("b64_json", json, step, &done);
+    TEST_ASSERT_TRUE(done);
+    TEST_ASSERT_TRUE(got == big + "/x\n");
+  }
+  bool done = true;
+  TEST_ASSERT_EQUAL_STRING("", scan("b64_json", "{\"x\":\"b64_json\",\"b64_json\":null}", 1, &done).c_str());
+  TEST_ASSERT_FALSE(done);
+  TEST_ASSERT_EQUAL_STRING("v", scan("result", "{\"output\":[{\"type\":\"image_generation_call\",\"result\":\"v\"}]}", 2).c_str());
+  TEST_ASSERT_EQUAL_STRING("a?b", scan("k", "{\"k\":\"a\\u00e9b\"}", 1).c_str());
+  scan("k", "{\"k\":\"unterminated", 3, &done);
+  TEST_ASSERT_FALSE(done);
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_base64_decoder);
+  RUN_TEST(test_json_string_stream);
   RUN_TEST(test_url_decode);
   RUN_TEST(test_query);
   RUN_TEST(test_route_match);

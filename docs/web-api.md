@@ -127,7 +127,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `log` | `lines` (as `/api/log`), `gap: true` if lines were skipped | Every 100 ms while there are new lines (frames under 8 KB). New lines only: fetch history with `GET /api/log`. |
 | `cmdout` | `id`, `ok`, `text`; `busy: true` if no worker was free | Reply to `cmd` |
 | `toast` | `level` (`info`, `error`), `text` | Events for the user: "Joined …"; "Lemmings (disk 1) inserted from its tag." and the errors of a tag that can't put its collection in; a disk going in ("Disk 2 of 4 of dpaint is in.", or an error when its file can't be read); "Disk ejected." (only when no other disk follows); "Changes saved." (only when saving took more than 1 s); an error when a save fails. Drive toasts are raised from the drive's event log in the main loop, never in the USB task. |
-| `job` | `id`, `kind`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `pct`, `msg`; moves (`kind` `move`) add `diskId`, `name`, `from`, `to` (`internal`/`sd`), `path` (the new file, when done), `done`, `total` (bytes), `batch`, `k`, `n` (k of n in a batch) | Long jobs: moving disk images (§9); `kind` `upload` (`name`; `running` while an uploaded or blank disk is written, then `done` or `failed`) and `rescan` (`done`, `total` files, `name` the file being read; `GET /api/storage/rescan` has the report) (§8); later OTA. Sent on every state change and at most every 250 ms while running. |
+| `job` | `id`, `kind`, `state` (`queued`, `running`, `done`, `failed`, `cancelled`), `pct`, `msg`; moves (`kind` `move`) add `what` (`disk`, or `label`: `diskId` is then the collection's id), `diskId`, `name`, `from`, `to` (`internal`/`sd`), `path` (the new file, when done), `done`, `total` (bytes), `batch`, `k`, `n` (k of n in a batch) | Long jobs: moving disk images (§9); `kind` `upload` (`name`; `running` while an uploaded or blank disk is written, then `done` or `failed`) and `rescan` (`done`, `total` files, `name` the file being read; `GET /api/storage/rescan` has the report) (§8); `label` (a label made with OpenAI, §12: `coll`, `name`, `stage` `contacting`/`drawing`/`downloading`/`saving` then the final state, `msg` "Drawing your label… 35 s", `elapsed` s; when `done`, `candidate` (its URL) and `notice` if the references were dropped); later OTA. Sent on every state change and at most every 250 ms while running. |
 | `rfid` | `event` (`arrived`, `left`), `uid`; a linked tag adds `coll`, `collName`, `disk`; an unknown tag that arrived adds `unknown` (its UID) | A tag arrived on or left the reader (§11). The web UI offers to link an unknown one. |
 | `pong` | | Reply to `ping` |
 
@@ -233,12 +233,12 @@ The user's disks and collections (DESIGN §3), in `main/api_library.cpp`. Reads 
 
 **A collection** (`GET /api/collections/{id}` adds `diskList`):
 ```json
-{"id": "c1", "name": "dpaint", "title": "", "notes": "", "disks": ["d1", "d2", "d3", "d4"], "count": 4, "cover": "",
- "order": 0, "catalogueId": "deluxe-paint-v-v5-2", "added": "…", "updated": "…", "lastInserted": "…", "blocked": "", "inserted": true, "missing": 0,
+{"id": "c1", "name": "dpaint", "title": "", "notes": "", "disks": ["d1", "d2", "d3", "d4"], "count": 4,
+ "label": true, "labelEtag": "badf01ec-3a65882a-1", "order": 0, "catalogueId": "deluxe-paint-v-v5-2", "added": "…", "updated": "…", "lastInserted": "…", "blocked": "", "inserted": true, "missing": 0,
  "diskList": [{"id": "d1", "name": "dp5.2_1", "path": "/images/dp5.2_1.adf", "volume": "DPaintV_Install",
                "readOnly": false, "missing": false, "trashed": false}]}
 ```
-`catalogueId`: the catalogue title the collection holds, or `null`; `GET /api/collections/{id}` adds `"catalogue": {"id", "name", "type", "year", "publisher"}` while the catalogue is installed and knows it. `blocked`: why it can't go into the drive now (a disk in the Trashcan), `""` if it can. `missing`: how many of its disks have no file. `order`: its place in the list; the first is the default at power-up (`drive.startup`).
+`label`: the collection has a label picture (§12), `labelEtag` changes with it (`""` without one): lists show `GET /api/labels/{id}?thumb=1&v=<labelEtag>` only for collections that have one. `catalogueId`: the catalogue title the collection holds, or `null`; `GET /api/collections/{id}` adds `"catalogue": {"id", "name", "type", "year", "publisher"}` while the catalogue is installed and knows it. `blocked`: why it can't go into the drive now (a disk in the Trashcan), `""` if it can. `missing`: how many of its disks have no file. `order`: its place in the list; the first is the default at power-up (`drive.startup`).
 
 **Validation** (`400 invalid` with a plain message unless noted): names 1–64 characters, no commas or control characters; collection names unique, case-insensitively (`409 conflict`: "There's already a collection called 'X'."); 1–10 disks, each known, none newly added from the Trashcan; one disk per file (`409 conflict`); titles ≤ 128 characters, notes ≤ 2000, ≤ 20 keywords of ≤ 32 characters, year 1970–2100 or null. Unknown fields in a PATCH are refused.
 
@@ -305,7 +305,7 @@ Writes a file of at most 2 MB onto a volume (folders made as needed), e.g. an im
 → `201` with the collection (with `diskList`), plus `copied`. It goes at the end of the list. **A disk's file belongs to one collection** (its folder, DESIGN §3): a file disk another collection already holds is copied for this one (a new disk with the same details; seconds on the SD card, ~11 s in the drive's memory each), the copy goes in instead, and `copied` counts them. Built-in disks are never copied.
 
 ### `GET /api/collections/{id}`, `PATCH /api/collections/{id}` (async), `DELETE /api/collections/{id}` (async)
-PATCH (and POST) any of `name`, `title`, `notes`, `disks` (the new list, in order), `cover`, `order`, `catalogueId` (a catalogue title's ID, or `null`; checked as a disk's) → the collection. If it is in the drive: renamed or reordered, the disk stays in (renumbered, no disk change); removing the disk in the drive ejects it. DELETE moves it to the Trashcan (only the record: its disks stay); `?permanent=1` deletes it and its RFID tags for good. → `{"ok": true, "id": "c7", "ejected": false, "message": "..."}`; a collection in the drive is ejected (`ejected: true`). PATCH answers with `copied` too: disks newly put into it that another collection holds are copied, as for POST.
+PATCH (and POST) any of `name`, `title`, `notes`, `disks` (the new list, in order), `cover` (accepted, no longer used), `order`, `catalogueId` (a catalogue title's ID, or `null`; checked as a disk's) → the collection. If it is in the drive: renamed or reordered, the disk stays in (renumbered, no disk change); removing the disk in the drive ejects it. DELETE moves it to the Trashcan (only the record: its disks stay); `?permanent=1` deletes it and its RFID tags for good. → `{"ok": true, "id": "c7", "ejected": false, "message": "..."}`; a collection in the drive is ejected (`ejected: true`). PATCH answers with `copied` too: disks newly put into it that another collection holds are copied, as for POST.
 
 ### `POST /api/collections/{id}/insert` `{"disk": 2}`
 Inserts disk `disk` (1-based; 0, absent or no body = disk 1). → `{"ok": true, "message": "Changing disks."}`; `409 blocked` with the reason; `404 not_found` (also for one in the Trashcan).
@@ -386,10 +386,10 @@ Writes 4 MB to `<root>/.speedtest`, reads it back comparing each block, deletes 
 Queues the move of the disk's file to the other volume (DESIGN §6: copied, read back and compared with its CRC32, the record pointed at the copy, then the original deleted). → `202 {"ok": true, "job": 4, "message": "Moving the disk."}`; follow it with `job` messages (§5) or `GET /api/jobs`. Refused at once: a system disk (`409 system`), one in the Trashcan or already there (`409 conflict`), in the drive or in the collection in the drive (`409 in_drive`, "… Eject it first."), the card out (`409 storage`), the file missing (`404 not_found`), a bad `to` (`400`).
 
 ### `POST /api/storage/move-all` `{"from": "internal", "to": "sd", "kind": "images"}` (async)
-Queues one move per disk on `from`, as one batch (`k` of `n` in the `job` messages). Disks that can't move are listed and stay. `kind: "labels"` moves nothing yet. → `202 {"ok": true, "batch": 2, "queued": 6, "jobs": [5, 6, …], "skipped": [{"id": "d1", "name": "dp5.2_1", "why": "… Eject it first."}], "message": "…"}` (`200` when nothing was queued).
+Queues one move per disk on `from`, as one batch (`k` of `n` in the `job` messages). Disks that can't move are listed and stay. `kind: "labels"` moves every collection's label picture (and thumbnail) on `from` instead: copied, read back, the record pointed at the copy, the original deleted; its jobs say `what: "label"` and carry the collection's id in `diskId`. → `202 {"ok": true, "batch": 2, "queued": 6, "jobs": [5, 6, …], "skipped": [{"id": "d1", "name": "dp5.2_1", "why": "… Eject it first."}], "message": "…"}` (`200` when nothing was queued).
 
 ### `GET /api/jobs`
-The queued and running jobs, then the 16 most recent finished ones: `{"jobs": [{"id", "kind", "state", "diskId", "name", "from", "to", "path", "done", "total", "pct", "batch", "k", "n", "msg"}]}`.
+The queued and running jobs, then the 16 most recent finished ones: `{"jobs": [{"id", "kind", "what", "state", "diskId", "name", "from", "to", "path", "done", "total", "pct", "batch", "k", "n", "msg"}]}`.
 
 ### `POST /api/jobs/{id}/cancel`
 Stops a running move (the original stays, the part file is deleted) or drops a queued one. → `{"ok": true, "message": "Stopping."}`; `404` when it has already finished.
@@ -462,3 +462,44 @@ Advanced, for tests and for working without a reader: a simulated tag is on the 
 **Settings** (group `rfid`): `rfid.enabled`, `rfid.onArrive` (`insert`, `nothing`), `rfid.onLeave` (`eject`, `keep`), `rfid.removeMs` (500–5000), `rfid.gain` (`18`, `23`, `33`, `38`, `43`, `48` dB).
 
 **Console:** `rfid`, `rfid tags`, `rfid assign <uid> <collection> [disk]`, `rfid forget <uid>`, `rfid sim <uid>|off`.
+
+## 12. Labels
+
+One label picture per collection (DESIGN §17), in `main/api_labels.cpp`. Collections carry `label` and `labelEtag` (§8). Pictures are read and written in web workers (async).
+
+### `GET /api/labels/{collectionId}[?thumb=1 | ?candidate=1]` (async)
+The label (`image/jpeg`, or `image/png`/`image/webp` for one copied in on a PC), its thumbnail (`?thumb=1`), or the candidate a generation left (`?candidate=1`, `Cache-Control: no-store`). The label and thumbnail carry an `ETag` (`If-None-Match` → `304`) and `Cache-Control: no-cache`; lists add `?v=<labelEtag>`. `404 no_label`, `404 no_thumb` (the page draws one and `PUT`s it), `404 no_candidate`, `404 missing` (the file is gone), `409 no_card` (it's on the SD card and the card is out).
+
+### `PUT /api/labels/{collectionId}[?thumb=1]` (async, raw body)
+The body is the picture, with `Content-Type` `image/jpeg`, `image/png` or `image/webp` (a thumbnail: JPEG only). Its first bytes must agree (`415 bad_type`). At most 6 MB (a thumbnail 512 KB; `413 too_large`). Replaces the label (saved as `<folder>-label.<ext>` on the label's volume, or where `storage.labels` says for a first one; the old thumbnail is deleted) or the thumbnail (`409 conflict` without a label). → `{"ok": true, "path": "sd:/amiga/labels/dpaint/dpaint-label.jpg", "etag": "…", "message": "…"}`; `500 storage` (no room, a write failed), `409 conflict` (the collection is in the Trashcan).
+
+### `DELETE /api/labels/{collectionId}` (async)
+Deletes the label, its thumbnail and any candidate. → `{"ok": true, "message": "The label is deleted."}`; `404 not_found` without one.
+
+### `GET /api/labels/{collectionId}/prompt` (async)
+The label's description, built from the collection, its disks and its catalogue title:
+```json
+{"id": "c1", "name": "dpaint", "prompt": "Create the artwork for a printed adhesive label …",
+ "contentSection": "Title: Deluxe Paint V v5.2\nThe original came on 4 disks.\n…",
+ "generateSection": "Title: …", "before": "Create the artwork … LABEL CONTENT AND STYLE\n", "after": "\n",
+ "fields": {"title": "Deluxe Paint V v5.2", "name": "dpaint", "publisher": "Electronic Arts", "year": 1995, "of": 4, "style": "…"},
+ "catalogueId": "deluxe-paint-v-v5-2", "refsOn": true, "candidate": false,
+ "references": [{"kind": "Logo", "region": "EU", "url": "https://images.launchbox-app.com/….png"}]}
+```
+`prompt` = `before` + `contentSection` (its trailing newlines dropped) + `after` (with a final newline): the page rebuilds it live as the user edits the details. `contentSection` lists the reference URLs (copy-the-prompt); `generateSection` says they're attached (with `labels.refs` on). `candidate`: a generated label waits. `404 not_found` (also for a collection in the Trashcan).
+
+### `POST /api/labels/{collectionId}/generate` `{"content": "…", "skipRefs": ["https://…"]}` (async)
+Starts making the label with OpenAI (one job at a time). `content`: the edited details (default `generateSection`; at most 8000 characters); `skipRefs`: reference URLs to leave out. → `202 {"ok": true, "jobId": 7, "message": "…"}`; progress and the result come as WebSocket `job` messages (`kind` `label`, §5) and in `GET /api/labels/status`. Refused at once: `409 no_key` ("Add your OpenAI API key in Settings → Labels first."), `409 no_internet` (not joined to a Wi-Fi network), `409 busy` (a job runs), `404 not_found`. The job's own failures are plain messages in its `msg` (DESIGN §17).
+
+### `POST /api/labels/{collectionId}/accept`, `POST /api/labels/{collectionId}/discard` (async)
+The candidate becomes the label (`<folder>-label.jpg`; the old label and thumbnail go) → `{"ok", "etag", "message"}`; or is deleted. `404 not_found` without one.
+
+### `POST /api/labels/cancel`
+Stops the running job (the request to OpenAI is closed; nothing is kept). → `{"ok": true, "message": "Stopping."}`; `409 idle`.
+
+### `GET /api/labels/status`
+`{"keySet": false, "model": "gpt-image-2.5-flare", "quality": "high", "internetOk": true, "why": "", "busy": false, "refsOn": true, "job": {"id", "coll", "state", "stage", "msg", "elapsed"} | null, "unmatched": ["sd:/amiga/labels/Old Game"]}`. `job`: the running or last job. `unmatched`: folders of pictures (from the last scan) that belong to no collection.
+
+**Settings** (group `labels`): `labels.key` (secret), `labels.model`, `labels.quality` (`low`, `medium`, `high`, `auto`), `labels.refs`, `labels.style`, `labels.endpoint` (advanced), `labels.brief`, `labels.content` (advanced, text).
+
+**Console:** `labels`, `labels make <coll>`, `labels cancel`, `labels prompt <coll>` (the fields and references; not the prompt itself).

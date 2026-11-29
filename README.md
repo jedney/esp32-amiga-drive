@@ -40,7 +40,7 @@ A 3D-printed, A1011-style external floppy drive for Amiga emulators. Each printe
 
 Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are stored as AmigaDOS sectors.
 
-**SD card.** A microSD card in the drive's card module holds disk images (and, later, label pictures); the library and settings always stay in the drive's own memory.
+**SD card.** A microSD card in the drive's card module holds disk images and label pictures; the library and settings always stay in the drive's own memory.
 - **Format:** FAT32 (most cards up to 32 GB come that way). exFAT cards (most over 32 GB) and NTFS aren't readable: the Storage page says so and can **Format card** (it erases it; you type FORMAT to confirm), or format it as FAT32 on a PC.
 - The drive uses the folder `/amiga` on the card (`images/`, `labels/`, `trash/`, `backups/`; setting `sd.root`), and finds the card by itself within 3 s of putting it in. Images on the card load in about 0.43 s (0.26 s from the drive's memory), and the Amiga's changes save in milliseconds.
 - **Where new disk images go:** Storage settings, *Automatic* (the card while it's in, otherwise the drive's memory), *Drive memory* or *SD card*. **Move all to the SD card / to drive memory** on the Storage page moves the images there (each one checked before its original is deleted).
@@ -59,6 +59,13 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 - From the console: `rfid` (the reader and the tag on it), `rfid tags`, `rfid assign <tag id> <collection> [disk]`, `rfid forget <tag id>`.
 - **Hardware:** an RC522 reader module (13.56 MHz), **3.3 V only**, on SPI: SDA/SS 4, SCK 5, MOSI 6, MISO 7, RST 16 (IRQ 15 isn't needed). Without one everything else works; the RFID Tags page shows the wiring.
 
+**Collection labels.** Each collection gets **one label**, for the printed floppy that carries its RFID tag: an Avery **L7164** label (63.5 × 72 mm), stuck on the front below the shutter and wrapped over the floppy's bottom edge onto its back (the spine shows from above in a disk box). The admin page's **Labels** page shows every collection with its label; click one to preview it (with the fold lines and safe areas, folded, and on a floppy) and to get a label in one of three ways:
+- **Make with OpenAI:** the drive asks OpenAI's image API to draw it from the collection's details (title, publisher, year, number of disks, from the collection and the catalogue) and, for a title the catalogue has artwork for, the original logo, box art, disk label and screenshot as example pictures (OpenAI fetches them from the LaunchBox image server). It takes up to 2 minutes. **Use this one**, **Try again** or **Discard**. First put your **OpenAI API key** in Settings > Labels: it stays on the drive, can't be read back, and is never logged. **Each picture is charged to your OpenAI account**, and OpenAI may ask you to verify your organisation first. The drive needs internet access (your Wi-Fi). Several collections at once: select them and **Make labels with OpenAI…**.
+- **Copy the prompt:** the same description, ready to paste into any AI (with links to the original artwork); **Copy** or **Download as .txt**, then upload the picture it makes.
+- **Upload a picture:** any picture, cropped to the label (drag, zoom, **Fit**, **Fill**), saved as a 1500 × 1700 JPEG (600 dpi). Or copy a picture onto the SD card on a PC, into `amiga/labels/<collection>/`: the drive takes it when the card goes back in.
+- Labels are JPEG files in `labels/<collection>/` (on the card, or in the drive's memory: Storage settings), and follow their collection when it's renamed.
+- **Printing:** **Print…** on the Labels page: choose the labels and how many of each, click the first free label on a part-used sheet, and print with **Actual size / 100 %** (not "Fit to page"). **Print test sheet** prints the outlines and fold lines: hold it against a label sheet to the light, and set the printer adjustment (kept in the browser) if they're off.
+
 You can also change disks from the admin page's **DF0:** page (below): Next disk, choose any disk of the collection, Eject, or Insert another collection.
 
 **Admin page.** The drive serves its own admin page, in the colours of Amiga Workbench 1.3 with the Topaz font (or Workbench 3.1 or high contrast: Settings > Appearance). It works offline and on a phone.
@@ -71,6 +78,7 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 - **Settings:** every setting of the drive, in tabs (Drive, Sound, Wi-Fi, Network access, Time, USB, Log, Admin page). Changes save as you make them; "Show advanced settings" shows the rest. **Wi-Fi** scans for networks and joins one; **Network access** edits who may open the page and warns before a change would lock you out.
 - **Storage:** how full the drive's memory and the SD card are, the card's details, **Safely remove card**, **Format card**, a speed test, where new disk images go, **Move all** images to the card or back (with a progress bar), changes waiting for a card that was taken out, and a file browser for both (download any file; delete files that aren't disks in the library).
 - **RFID Tags:** the tag reader live (ready, the tag on it and what it puts in), **Link a new tag…** (a short wizard), and the tags linked so far (change or forget them). The Collections page shows each collection's tags, with **Link a tag…**.
+- **Labels:** each collection's label for its printed floppy: make it with OpenAI, copy the prompt into any AI, or upload a picture; preview it folded and on a floppy; print Avery L7164 sheets (above).
 - **Trashcan:** the disks and collections you deleted, with when and how much space they take; **Put back** the ones you select, or **Empty Trashcan** to delete them for good.
 - **About:** the firmware version, the drive's health, the licences, **Restart** and **Run setup again**.
 - **First setup:** a phone or computer on the drive's setup network is walked through joining your Wi-Fi, and told the drive's new address.
@@ -118,6 +126,7 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | `newdisk <path>`, `seed [force]` | Create an empty image file (`/images/x.adf` or `sd:/amiga/images/x.adf`) / restore the writable TEST_A and TEST_B |
 | `sd`, `sd test [MB]`, `sd speed`, `sd eject`, `sd mount`, `sd format FORMAT` | The SD card: its state; a read/write check (256 MB by default, result in the log); a 4 MB speed test; safely remove; use again; erase and format |
 | `storage`, `storage move <disk id> sd\|internal`, `ls sd:/…` | Space on both, where new images go; move a disk's file; list the card |
+| `labels`, `labels make <collection id>`, `labels cancel`, `labels prompt <collection id>` | The label settings and job; make a label with OpenAI; stop it; what the label's description says |
 | `wifi`, `wifi scan`, `wifi join <ssid> [password]`, `wifi forget`, `wifi ap on\|off` | Wi-Fi status and setup (above) |
 | `net allow …`, `ip` | Who may open the admin page; the drive's addresses |
 | `web` | The admin page server: requests, refused connections, WebSocket clients |

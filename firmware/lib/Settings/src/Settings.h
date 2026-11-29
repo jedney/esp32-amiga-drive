@@ -63,6 +63,29 @@ public:
 
 constexpr size_t MAX_KEY = 15;  // NVS key limit
 
+// The registry's map nodes (a definition and its value: ~450 bytes each) come from the JSON
+// allocator (lib/JsonAlloc), which main/ points at PSRAM: in malloc's internal RAM they took
+// ~17 KB. Defined in Settings.cpp.
+void *nodeAllocate(size_t n);
+void nodeFree(void *p);
+template <class T>
+struct NodeAlloc {
+  using value_type = T;
+  NodeAlloc() = default;
+  template <class U>
+  NodeAlloc(const NodeAlloc<U> &) {}
+  T *allocate(size_t n) { return static_cast<T *>(nodeAllocate(n * sizeof(T))); }
+  void deallocate(T *p, size_t) { nodeFree(p); }
+  template <class U>
+  bool operator==(const NodeAlloc<U> &) const { return true; }
+  template <class U>
+  bool operator!=(const NodeAlloc<U> &) const { return false; }
+};
+// Text values (and defaults) are kept in buffers of at least this many bytes: on the drive, an
+// allocation above 4 KB goes to PSRAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), so a 3.5 KB label
+// brief doesn't take internal RAM, twice.
+constexpr size_t BIG_TEXT = 4097;
+
 // Result of fromJson().
 struct Report {
   std::vector<std::string> applied;  // keys set
@@ -96,6 +119,8 @@ public:
   std::vector<Group> groups() const;              // sorted by order
 
   std::string get(const std::string &key) const;  // canonical text ("on"/"off", "1500", ...)
+  // The same into *out (keeping its buffer: give it one above BIG_TEXT for a long Text value).
+  void get(const std::string &key, std::string *out) const;
   int64_t getInt(const std::string &key) const;
   bool getBool(const std::string &key) const;
   bool isSet(const std::string &key) const;      // a non-empty value (for secrets)
@@ -139,8 +164,10 @@ private:
 
   mutable std::mutex mtx_;
   Store *store_ = nullptr;
-  std::map<std::string, Entry> entries_;
-  std::map<std::string, Group> groups_;
+  template <class V>
+  using Map = std::map<std::string, V, std::less<std::string>, NodeAlloc<std::pair<const std::string, V>>>;
+  Map<Entry> entries_;
+  Map<Group> groups_;
   std::vector<std::string> rejected_;
   std::vector<std::pair<std::string, Callback>> callbacks_;
   bool restartNeeded_ = false;

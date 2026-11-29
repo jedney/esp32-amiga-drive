@@ -1,7 +1,7 @@
 // Collections: groups of disks that go into the drive together (the console's disk sets). The
 // list in order (drag, or the arrow buttons, to change it: the first goes in at power-up), and an
 // editor per collection: name, title (with catalogue autocomplete), notes, the disks in order,
-// the cover, insert, duplicate, delete. docs/web-api.md §8.
+// its label (made on the Labels page), insert, duplicate, delete. docs/web-api.md §8.
 import Page from './page.js';
 import { navigate } from '../core/router.js';
 import { esc, icon, requester, timeAgo, toast } from '../core/ui.js';
@@ -9,6 +9,7 @@ import { fold } from '../core/fold.js';
 import { artwork, catalogueOn, describe, diskOf, entry } from '../core/catalogue.js';
 import { cleanCollName, uniqueName } from '../core/uploads.js';
 import { pickDisks } from './library-shared.js';
+import { thumbImg, wireThumbs } from '../core/labelart.js';
 import { copiedText } from './library.js';
 import '../components/ard-autocomplete.js';
 
@@ -98,13 +99,14 @@ export default class CollectionsPage extends Page {
       return `<li class="coll-item" data-id="${esc(c.id)}" tabindex="0" ${filtering ? '' : 'draggable="true"'} aria-current="${this.ed?.id === c.id}"
           data-tip="${esc(c.blocked ? c.blocked : `Open ${c.name} to change it.`)}">
         <span class="drag" aria-hidden="true">≡</span>
-        ${icon(inDrive ? 'floppy' : 'drawer')}
+        ${c.label ? `<span class="lbl-thumb ci-thumb">${thumbImg(c.id, c.labelEtag)}</span>` : icon(inDrive ? 'floppy' : 'drawer')}
         <span class="ci-text"><strong>${esc(c.name)}</strong>${c.title && c.title !== c.name ? ` <span class="muted">${esc(c.title)}</span>` : ''}
           <span class="ci-meta muted">${esc(meta)}${inDrive ? ' · <strong>in the drive</strong>' : ''}${c.missing ? ` · ${c.missing} missing` : ''}${c.blocked ? ' · can\'t go in now' : ''}</span></span>
         ${i === 0 && !filtering ? '<span class="badge" data-tip="This collection goes into the drive at power-up when Settings, Drive, At power-up is First collection.">first</span>' : ''}
         <span class="ci-btns">${filtering ? '' : `<button type="button" class="btn up" data-tip="Move this collection up the list." aria-label="Move up" ${i === 0 ? 'disabled' : ''}>▲</button>
           <button type="button" class="btn down" data-tip="Move this collection down the list." aria-label="Move down" ${i === rows.length - 1 ? 'disabled' : ''}>▼</button>`}</span></li>`;
     }).join('');
+    wireThumbs(list);
     const n = this.colls.length;
     this.$('.coll-summary').textContent = !n ? '' : filtering ? `${rows.length} of ${n} collections match. Clear the search to change the order.`
       : `${n} ${n === 1 ? 'collection' : 'collections'}. Drag one, or use its arrows, to change the order.`;
@@ -185,7 +187,7 @@ export default class CollectionsPage extends Page {
         return this.closeEditor();
       }
     } else {
-      c = { id: '', name: '', title: '', notes: '', disks: [], cover: '', catalogueId: null, catalogue: null };
+      c = { id: '', name: '', title: '', notes: '', disks: [], label: false, catalogueId: null, catalogue: null };
     }
     this.ed = { id: c.id, c, disks: [...c.disks], dirty: false, autoName: !id };
     this.drawEditor();
@@ -220,8 +222,11 @@ export default class CollectionsPage extends Page {
         <p class="e-fill muted" hidden></p>
         <div class="btn-row"><ard-button class="e-add" icon="disk" tip="Choose disks from the library to add to the end of this collection.">Add disks…</ard-button>
           <ard-button class="e-fillbtn" hidden tip="Add the library's disks of this title, in disk order.">Fill from the library</ard-button></div>
-        <label class="inline-field">Cover <span class="select-wrap"><select class="e-cover" data-tip="The disk whose label stands for the collection (in lists and on the label sheet)."></select></span></label>
       </section>
+      ${isNew ? '' : `<section class="coll-label"><h3>Label</h3>
+        <div class="cl-row">${c.label ? `<span class="lbl-thumb cl-thumb">${thumbImg(c.id, c.labelEtag, `${c.name}'s label`)}</span>`
+          : '<span class="muted">No label yet.</span>'}
+          <ard-button class="e-label" icon="label" tip="Make, replace or preview the label for this collection's printed floppy.">${c.label ? 'Edit label…' : 'Make a label…'}</ard-button></div></section>`}
       ${isNew ? (this.linkUid ? `<p class="note">Once it's made, the RFID page links tag ${esc(this.linkUid)} to it.</p>` : '') : `<section class="coll-tags"><h3>Tags</h3>
         <ul class="e-tags"><li class="muted">…</li></ul>
         <div class="btn-row"><ard-button class="e-linktag" icon="tag" tip="Link the tag in a printed floppy to this collection.">Link a tag…</ard-button></div></section>`}
@@ -231,6 +236,7 @@ export default class CollectionsPage extends Page {
           <ard-button class="e-dup" tip="Make a copy of this collection under a new name, with copies of its disks in the same order (a disk belongs to one collection).">Duplicate</ard-button>
           <ard-button class="e-del" icon="trashcan" danger tip="Move this collection to the Trashcan. Its disks stay in the library.">Delete</ard-button>`}
       </div>`;
+    wireThumbs(box);
     this.dragList(box.querySelector('.ed-disks'), 'li[data-id]', ids => { ed.disks = ids; this.changed(); this.drawDisks(); });
     this.drawDisks();
     this.validate();
@@ -272,9 +278,6 @@ export default class CollectionsPage extends Page {
     const add = box.querySelector('.e-add');
     add.disabled = ed.disks.length >= MAX_DISKS;
     add.setAttribute('why', `A collection holds at most ${MAX_DISKS} disks.`);
-    const cover = box.querySelector('.e-cover');
-    const cur = ed.cover ?? ed.c.cover;
-    cover.innerHTML = `<option value="">The first disk</option>${ed.disks.map(id => `<option value="${esc(id)}" ${id === cur ? 'selected' : ''}>${esc(this.diskName(id))}</option>`).join('')}`;
   }
 
   async drawFill() {
@@ -343,7 +346,6 @@ export default class CollectionsPage extends Page {
     if (!this.ed) return;
     if (e.target.closest('.e-name')) this.ed.autoName = false;
     if (e.target.closest('.e-name, .e-title, .e-notes')) this.changed();
-    if (e.target.closest('.e-cover')) { this.ed.cover = e.target.value; this.changed(); }
   }
 
   pickTitle(t) {
@@ -418,6 +420,8 @@ export default class CollectionsPage extends Page {
       await this.remove();
     } else if (b.classList.contains('e-linktag')) {
       navigate(`/rfid/link?coll=${encodeURIComponent(ed.id)}`);
+    } else if (b.classList.contains('e-label')) {
+      navigate(`/labels/${encodeURIComponent(ed.id)}`);
     }
   }
 
@@ -426,7 +430,6 @@ export default class CollectionsPage extends Page {
     const body = {
       name: cleanCollName(box.querySelector('.e-name').value), title: box.querySelector('.e-title').value.trim(),
       notes: box.querySelector('.e-notes').value, disks: ed.disks,
-      cover: ed.disks.includes(ed.cover ?? ed.c.cover) ? (ed.cover ?? ed.c.cover) : '',
       catalogueId: ed.c.catalogueId || null,
     };
     return body;

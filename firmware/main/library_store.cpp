@@ -33,6 +33,7 @@
 #include "app.h"
 #include "catalogue.h"
 #include "console.h"
+#include "label_store.h"
 #include "media.h"
 #include "net.h"
 #include "sdcard.h"
@@ -651,7 +652,7 @@ void idleWork() {
     compactNow(nullptr);
     return;
   }
-  if (importStep() || placeOne() || unshareOne()) return;
+  if (importStep() || placeOne() || unshareOne() || labels::idleStep()) return;
   if (!checkOne()) recogniseSome();
 }
 
@@ -1010,6 +1011,13 @@ Result putTag(const library::Tag &t) {
   return r;
 }
 
+Result setLabel(const string &collId, const string &path) {
+  Lock l;
+  Result r = lib->setCollectionLabel(collId, path);
+  if (r.ok()) changed();
+  return r;
+}
+
 Result touchTag(const string &uid) {
   Lock l;
   Result r = lib->touchTag(uid);
@@ -1094,7 +1102,11 @@ Result restore(Kind k, const string &id) {
 
 Result purge(Kind k, const string &id) {
   Lock l;
-  string file;
+  string file, label;
+  if (k == Kind::Collection)
+    if (const Collection *c = lib->collection(id)) label = S(c->label);
+  if (onSd(label) && !sdcard::mounted())
+    return Result::fail(Err::Storage, string(sdcard::notIn()) + " The collection's label is on it, so it can't be deleted yet.");
   if (k == Kind::Disk) {
     const Disk *d = lib->disk(id);
     if (d && !d->system) {
@@ -1112,6 +1124,7 @@ Result purge(Kind k, const string &id) {
   Result r = lib->purge(k, id);
   if (!r.ok()) return r;
   logNotes(r);
+  labels::deleteFiles(label);  // the label, its thumbnail and candidate, and the empty folder
   if (isFile(file) && exists(file)) {
     FileLock fl;
     if (!deleteFile(file)) CONSOLE.printf("  ! library: %s couldn't be deleted\n", file.c_str());
@@ -1949,6 +1962,7 @@ void applyImport(ScanReport &rep) {
 }
 
 void startScan() {
+  labels::requestScan();  // and pictures copied into labels/<folder>/ (label_store, after this)
   pend_.clear();
   pendNext_ = 0;
   found_.clear();

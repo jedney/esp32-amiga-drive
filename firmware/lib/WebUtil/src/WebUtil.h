@@ -87,4 +87,62 @@ void sanitizeUtf8(std::string *s);
 // invalid UTF-8 replaced with U+FFFD.
 void jsonEscape(std::string *out, const char *s, size_t n);
 
+// ------------------------------------------------------------------ streaming base64
+// Decodes standard base64 (RFC 4648 alphabet, '=' padding) fed in pieces of any size: a piece
+// may end anywhere, even inside a quantum. Whitespace (space, tab, CR, LF) is skipped. Bytes go
+// to the sink as they are decoded. After an invalid character, or data after the padding, it
+// stops and error() is true.
+class Base64Decoder {
+public:
+  using Sink = void (*)(void *ctx, const uint8_t *data, size_t n);
+  Base64Decoder(Sink sink, void *ctx) : sink_(sink), ctx_(ctx) {}
+  // False once an error was found.
+  bool feed(const char *s, size_t n);
+  // The input ended: true if it ended on a whole quantum (or was padded), with no error.
+  bool finish();
+  bool error() const { return err_; }
+  uint64_t bytes() const { return out_; }  // decoded so far
+
+private:
+  void flush(size_t n);
+  Sink sink_;
+  void *ctx_;
+  uint32_t acc_ = 0;
+  int have_ = 0;  // sextets in acc_
+  int pad_ = 0;   // '=' seen
+  bool err_ = false;
+  uint64_t out_ = 0;
+  uint8_t buf_[192];
+  size_t bn_ = 0;
+};
+
+// Finds the string value of a key in JSON text fed in pieces of any size and streams it out,
+// unescaped (\" \\ \/ \n \r \t \b \f; \uXXXX gives '?'), without holding it: for a response
+// whose value is megabytes long (an image in base64). Only keys outside strings count, at any
+// depth; the first match wins. Everything else is skipped, so a malformed document just never
+// matches.
+class JsonStringStream {
+public:
+  using Sink = void (*)(void *ctx, const char *data, size_t n);
+  JsonStringStream(const char *key, Sink sink, void *ctx) : key_(key), sink_(sink), ctx_(ctx) {}
+  void feed(const char *s, size_t n);
+  bool found() const { return state_ >= Value; }  // the value began
+  bool complete() const { return state_ == Done; }  // its closing quote was seen
+
+private:
+  enum State { Outside, InString, AfterKey, BeforeValue, Value, Done };
+  void emit(char c);
+  void flushOut();
+  std::string key_;
+  Sink sink_;
+  void *ctx_;
+  State state_ = Outside;
+  bool esc_ = false;
+  int uni_ = 0;           // \uXXXX hex digits still to skip
+  std::string cur_;       // the string being read (outside the value), up to key length + 1
+  bool curOverflow_ = false;
+  char out_[256];
+  size_t on_ = 0;
+};
+
 }  // namespace webutil

@@ -16,6 +16,7 @@
 #include "app.h"
 #include "console.h"
 #include "esp_littlefs.h"
+#include "label_store.h"
 #include "library_store.h"
 #include "media.h"
 #include "sdcard.h"
@@ -69,6 +70,7 @@ bool makeDirs(const string &dir) {
 }
 
 string imagesDir(Volume v) { return v == Volume::Sd ? sdcard::folder("images") : "/images"; }
+string labelsDir(Volume v) { return v == Volume::Sd ? sdcard::folder("labels") : "/labels"; }
 
 Volume targetFor(Kind k, string *err) {
   const string mode = settings::registry().get(k == Kind::Images ? "storage.images" : "storage.labels");
@@ -106,8 +108,9 @@ bool running = false;      // the jobs task exists
 
 struct Pending {
   uint32_t id;
-  string diskId;
+  string diskId;  // or the collection id of a label
   Volume to;
+  bool label;
 };
 std::deque<Pending> work;  // what the task does, in order (same order as queue)
 
@@ -120,6 +123,7 @@ void send(const Job &j) {
   d["pct"] = j.total ? (int)(j.done * 100 / j.total) : (j.state == "done" ? 100 : 0);
   d["msg"] = j.message;
   d["diskId"] = j.diskId;
+  d["what"] = j.what;
   d["name"] = j.name;
   d["from"] = j.from;
   d["to"] = j.to;
@@ -159,7 +163,7 @@ void jobsTask(void *) {
     uint32_t lastSend = 0;
     string newPath;
     bool stopped = false;
-    const library::Result r = libstore::moveDisk(
+    const library::Result r = p.label ? labels::move(p.diskId, p.to, &newPath) : libstore::moveDisk(
         p.diskId, p.to,
         [&](uint64_t done, uint64_t total) {
           Job copy;
@@ -184,7 +188,9 @@ void jobsTask(void *) {
       std::lock_guard<std::mutex> l(jm);
       Job *j = findQueued(p.id);
       j->state = r.ok() ? "done" : stopped ? "cancelled" : "failed";
-      if (r.ok()) j->path = newPath, j->message = j->name + (p.to == Volume::Sd ? " is now on the SD card." : " is now in the drive's memory.");
+      if (r.ok())
+        j->path = newPath, j->done = j->total = 1,
+        j->message = j->name + (p.label ? "'s label" : "") + (p.to == Volume::Sd ? " is now on the SD card." : " is now in the drive's memory.");
       else j->message = j->state == "cancelled" ? "Stopped: " + j->name + " stays where it was." : r.message;
       if (cancelId == p.id) cancelId = 0;
       fin = *j;
@@ -208,22 +214,33 @@ uint32_t newBatch() {
   return nextBatch++;
 }
 
+static uint32_t enqueue(const string &diskId, Volume to, bool label, string *err, uint32_t batch, int k, int n);
+
+uint32_t queueLabelMove(const string &collId, Volume to, string *err, uint32_t batch, int k, int n) {
+  return enqueue(collId, to, true, err, batch, k, n);
+}
+
 uint32_t queueMove(const string &diskId, Volume to, string *err, uint32_t batch, int k, int n) {
+  return enqueue(diskId, to, false, err, batch, k, n);
+}
+
+static uint32_t enqueue(const string &diskId, Volume to, bool label, string *err, uint32_t batch, int k, int n) {
   string name, from;
-  const library::Result c = libstore::checkMove(diskId, to, &name, &from);
+  const library::Result c = label ? labels::checkMove(diskId, to, &name, &from) : libstore::checkMove(diskId, to, &name, &from);
   if (!c.ok()) {
     if (err) *err = c.message;
     return 0;
   }
   std::lock_guard<std::mutex> l(jm);
   for (const Pending &p : work)
-    if (p.diskId == diskId) {
-      if (err) *err = name + " is already being moved.";
+    if (p.diskId == diskId && p.label == label) {
+      if (err) *err = name + (label ? "'s label is already being moved." : " is already being moved.");
       return 0;
     }
   Job j;
   j.id = nextId++;
   j.kind = "move";
+  j.what = label ? "label" : "disk";
   j.state = "queued";
   j.diskId = diskId;
   j.name = name;
@@ -233,7 +250,7 @@ uint32_t queueMove(const string &diskId, Volume to, string *err, uint32_t batch,
   j.k = k;
   j.n = n;
   queue.push_back(j);
-  work.push_back({j.id, diskId, to});
+  work.push_back({j.id, diskId, to, label});
   if (!running) {
     running = true;
     // Internal stack: the copy writes to flash (LittleFS).

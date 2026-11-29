@@ -16,6 +16,7 @@
 #include "api.h"
 #include "app.h"
 #include "catalogue.h"
+#include "label_store.h"
 #include "library_store.h"
 #include "media.h"
 #include "web.h"
@@ -101,6 +102,8 @@ void diskJson(JsonObject o, const Disk &d, const Library &lib, const Now &now, b
       JsonObject x = cs.add<JsonObject>();
       x["id"] = S(c->id);
       x["name"] = S(c->name);
+      x["label"] = !c->label.empty();
+      x["labelEtag"] = labels::etagOf(*c);
     }
   }
 }
@@ -113,7 +116,8 @@ void collJson(JsonObject o, const Collection &c, const Library &lib, const Now &
   JsonArray ds = o["disks"].to<JsonArray>();
   for (const library::Str &id : c.disks) ds.add(S(id));
   o["count"] = (int)c.disks.size();
-  o["cover"] = S(c.cover);
+  o["label"] = !c.label.empty();
+  o["labelEtag"] = labels::etagOf(c);
   o["order"] = c.order;
   if (!c.catalogueId.empty()) o["catalogueId"] = S(c.catalogueId);
   else o["catalogueId"] = nullptr;

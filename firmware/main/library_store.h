@@ -47,6 +47,9 @@ library::Result putDisk(const library::Disk &d);
 // drive's memory: call it from a task that may take that long (a web worker, the console).
 library::Result putCollection(const library::Collection &c, int *copied = nullptr);
 library::Result putTag(const library::Tag &t);
+// A collection's label picture path ("" for none): one journal line. main/label_store.* calls it
+// after moving the files.
+library::Result setLabel(const std::string &collId, const std::string &path);
 // lastSeen = now (one journal line; nothing while the clock isn't set). rfid.cpp calls it at most
 // once an hour per tag.
 library::Result touchTag(const std::string &uid);

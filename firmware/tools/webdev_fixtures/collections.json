@@ -14,14 +14,15 @@
     "d4"
    ],
    "count": 4,
-   "cover": "",
    "order": 0,
    "added": "",
    "updated": "",
    "lastInserted": "2026-11-27T10:06:12Z",
    "blocked": "",
    "inserted": false,
-   "missing": 0
+   "missing": 0,
+   "label": true,
+   "labelEtag": "5a1e1abe-1-0"
   },
   {
    "id": "c2",
@@ -32,14 +33,15 @@
     "d5"
    ],
    "count": 1,
-   "cover": "",
    "order": 1,
    "added": "",
    "updated": "",
    "lastInserted": "2026-11-27T10:13:48Z",
    "blocked": "",
    "inserted": false,
-   "missing": 0
+   "missing": 0,
+   "label": false,
+   "labelEtag": ""
   },
   {
    "id": "c3",
@@ -50,14 +52,15 @@
     "d6"
    ],
    "count": 1,
-   "cover": "",
    "order": 2,
    "added": "",
    "updated": "",
    "lastInserted": "2026-11-27T10:06:24Z",
    "blocked": "",
    "inserted": false,
-   "missing": 0
+   "missing": 0,
+   "label": false,
+   "labelEtag": ""
   },
   {
    "id": "c4",
@@ -69,14 +72,15 @@
     "d8"
    ],
    "count": 2,
-   "cover": "",
    "order": 3,
    "added": "",
    "updated": "",
    "lastInserted": "",
    "blocked": "",
    "inserted": false,
-   "missing": 0
+   "missing": 0,
+   "label": false,
+   "labelEtag": ""
   },
   {
    "id": "c5",
@@ -90,14 +94,15 @@
     "d8"
    ],
    "count": 4,
-   "cover": "",
    "order": 4,
    "added": "",
    "updated": "",
    "lastInserted": "",
    "blocked": "",
    "inserted": false,
-   "missing": 0
+   "missing": 0,
+   "label": false,
+   "labelEtag": ""
   },
   {
    "id": "c6",
@@ -108,14 +113,15 @@
     "d9"
    ],
    "count": 1,
-   "cover": "",
    "order": 5,
    "added": "",
    "updated": "",
    "lastInserted": "2026-11-27T10:05:59Z",
    "blocked": "",
    "inserted": false,
-   "missing": 0
+   "missing": 0,
+   "label": false,
+   "labelEtag": ""
   },
   {
    "id": "c7",
@@ -126,14 +132,15 @@
     "d10"
    ],
    "count": 1,
-   "cover": "",
    "order": 6,
    "added": "",
    "updated": "",
    "lastInserted": "2026-11-27T10:11:54Z",
    "blocked": "",
    "inserted": false,
-   "missing": 0
+   "missing": 0,
+   "label": false,
+   "labelEtag": ""
   }
  ]
 }

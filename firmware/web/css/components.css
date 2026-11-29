@@ -550,4 +550,95 @@
   .rfid-link .field-error, .coll-tags .field-error { background: var(--danger); color: var(--danger-text); padding: 2px 6px; justify-self: start; }
   .coll-tags ul { list-style: none; padding: 0; margin: 4px 0; display: grid; gap: 4px; }
   .coll-tags li { overflow-wrap: anywhere; }
+
+  /* ---------------------------------------------------------------- Labels */
+  .lbl-tools { align-items: center; }
+  .ci-thumb { flex: none; width: 28px; }
+  .cl-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .cl-thumb, .d-label .lbl-thumb { width: 6rem; }
+  .d-label { display: inline-block; margin-top: 6px; }
+  .lbl-bulkbox, .lbl-printbox { margin-bottom: 12px; }
+  .lbl-grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr)); }
+  .lbl-card { position: relative; display: grid; }
+  .lbl-card .lbl-pick { position: absolute; top: 6px; left: 6px; z-index: 1; padding: 2px; background: var(--window); box-shadow: var(--bevel-out); }
+  .lbl-open { display: grid; gap: 4px; padding: 6px; text-align: center; box-shadow: var(--bevel-out); }
+  .lbl-open:hover, .lbl-open:focus-visible { background: color-mix(in srgb, var(--pen-fill) 25%, transparent); }
+  .lbl-card:has(.pick:checked) .lbl-open { background: var(--pen-fill); color: var(--fill-text); }
+  .lbl-thumb { display: grid; aspect-ratio: 63.5 / 72; box-shadow: var(--bevel-in); overflow: hidden; }
+  .lbl-thumb img { width: 100%; height: 100%; object-fit: fill; }
+  .lbl-none { display: grid; place-content: center; justify-items: center; gap: 6px; padding: 8px; color: var(--muted); text-align: center; }
+  .lbl-none .icon { width: 32px; height: 32px; }
+  .lbl-name { overflow-wrap: anywhere; }
+  .lbl-ed { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+  @container shell (width >= 900px) { .lbl-ed { grid-template-columns: minmax(16rem, 24rem) minmax(0, 1fr); } }
+  .lbl-left, .lbl-right { display: grid; gap: 10px; align-content: start; min-width: 0; }
+  .lbl-frame { position: relative; display: grid; aspect-ratio: 63.5 / 72; width: 100%; max-width: 24rem; box-shadow: var(--bevel-in); overflow: hidden; }
+  .lbl-frame.small { max-width: 14rem; }
+  .lbl-frame > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: fill; }
+  .lbl-guides { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .lbl-guides * { fill: none; vector-effect: non-scaling-stroke; }
+  .lbl-guides .g-fold { stroke: var(--pen-fill); stroke-width: 2; stroke-dasharray: 6 4; }
+  .lbl-guides .g-safe { stroke: var(--pen-shine); stroke-width: 1; stroke-dasharray: 3 3; }
+  .lbl-guides .g-spine { fill: color-mix(in srgb, var(--pen-fill) 35%, transparent); }
+  .lbl-guides .g-corner { stroke: var(--danger); stroke-width: 2; }
+  .lbl-toggles { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+  .lbl-tog { display: inline-flex; align-items: center; gap: 4px; }
+  .lbl-folded { display: grid; gap: 8px; max-width: 24rem; }
+  .lbl-folded figure { margin: 0; display: grid; gap: 2px; }
+  .lbl-folded figcaption { color: var(--muted); }
+  /* One part of the label: the rows y .. y+h of the 850-row picture. */
+  .lbl-folded .strip, .fl-label {
+    aspect-ratio: 750 / var(--h); background-image: var(--src); background-repeat: no-repeat;
+    background-size: 100% calc(850 / var(--h) * 100%);
+    background-position: 0 calc(var(--y, 0) / (850 - var(--h)) * 100%);
+  }
+  .lbl-folded .strip { width: 100%; box-shadow: var(--bevel-in); }
+  .lbl-folded .strip.front { background-position: 0 0; }
+  .flip { rotate: 180deg; }
+  .lbl-cand { display: grid; gap: 6px; }
+  .lbl-cand h3 { margin: 0; }
+  .lbl-content { display: grid; gap: 4px; }
+  .lbl-content textarea { max-height: 24rem; overflow: auto; }
+  .lbl-content textarea[readonly] { color: var(--muted); }
+  .lbl-refs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .lbl-ref { margin: 0; display: grid; gap: 2px; width: 7rem; }
+  .lbl-ref img { width: 7rem; height: 5rem; object-fit: contain; box-shadow: var(--bevel-in); background: var(--field); }
+  .lbl-ref figcaption { overflow-wrap: anywhere; }
+  .lbl-progress { display: flex; align-items: center; gap: 8px; }
+  .lbl-job { display: grid; gap: 6px; justify-items: start; }
+  .lbl-crop { display: grid; gap: 8px; }
+  .crop-frame { position: relative; aspect-ratio: 63.5 / 72; width: 100%; max-width: 24rem; overflow: hidden; box-shadow: var(--bevel-in);
+    touch-action: none; cursor: grab; background: var(--field); }
+  .crop-frame:active { cursor: grabbing; }
+  .crop-frame:focus-visible { outline: 2px solid var(--pen-fill); outline-offset: 2px; }
+  .crop-frame > img { position: absolute; top: 0; left: 0; max-width: none; user-select: none; -webkit-user-drag: none; }
+  .lbl-print { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
+  .p-qty { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; max-height: 14rem; overflow: auto; }
+  .p-qty li { display: flex; align-items: center; gap: 8px; }
+  .p-qty li span { flex: 1 1 auto; overflow-wrap: anywhere; }
+  .p-qty input { width: 4.5rem; }
+  .p-sheet { display: grid; grid-template-columns: repeat(3, 2.6rem); gap: 0 4px; padding: 4px; box-shadow: var(--bevel-in); justify-content: start; }
+  .p-pos { aspect-ratio: 63.5 / 72; box-shadow: var(--bevel-out); font-size: 14px; }
+  .p-pos[aria-pressed="true"] { background: var(--pen-fill); color: var(--fill-text); }
+  .p-pos[data-used] { box-shadow: none; outline: 1px dashed var(--muted); outline-offset: -3px; color: var(--muted); }
+  /* A floppy disk (90 × 94 × 3.3 mm) in CSS 3D; --u is one millimetre. */
+  .fl-scene { --u: 3px; perspective: 900px; width: calc(90 * var(--u)); height: calc(94 * var(--u)); margin: 24px auto; }
+  .fl-box { position: relative; width: 100%; height: 100%; transform-style: preserve-3d;
+    transform: rotateX(var(--rx)) rotateY(var(--ry)); transition: transform 150ms; }
+  .fl-face { position: absolute; background: var(--pen-shadow); }
+  .fl-front, .fl-back { inset: 0; border-radius: calc(1.5 * var(--u)); }
+  .fl-front { transform: translateZ(calc(1.65 * var(--u))); }
+  .fl-back { transform: rotateY(180deg) translateZ(calc(1.65 * var(--u))); }
+  .fl-bottom, .fl-top { left: 0; width: 100%; height: calc(3.3 * var(--u)); top: calc(45.35 * var(--u)); }
+  .fl-bottom { transform: rotateX(-90deg) translateZ(calc(47 * var(--u))); }
+  .fl-top { transform: rotateX(90deg) translateZ(calc(47 * var(--u))); }
+  .fl-shutter { position: absolute; left: calc(26 * var(--u)); top: 0; width: calc(48 * var(--u)); height: calc(32 * var(--u)); background: var(--muted); }
+  .fl-hub { position: absolute; left: calc(37 * var(--u)); top: calc(39 * var(--u)); width: calc(16 * var(--u)); height: calc(16 * var(--u));
+    border-radius: 50%; background: var(--window); opacity: 0.6; }
+  .fl-label { position: absolute; left: calc(13.25 * var(--u)); width: calc(63.5 * var(--u)); aspect-ratio: auto; }
+  .fl-front .fl-label { bottom: 0; height: calc(53.9 * var(--u)); }
+  .fl-back .fl-label { bottom: 0; height: calc(14.7 * var(--u)); }
+  .fl-bottom .fl-label { top: 0; height: 100%; }
+  .fl-ctl { display: grid; gap: 4px; }
+  @media (prefers-reduced-motion: reduce) { .fl-box { transition: none; } }
 }

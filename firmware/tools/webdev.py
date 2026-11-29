@@ -182,8 +182,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "added": "", "updated": "", "missing": False, "inserted": False, "inSets": 0, "keywords": [], "notes": "",
                 "label": "", "collections": [], "candidates": [], **extra}
 
+    def label_picture(self, path):
+        """GET /api/labels/<id>[?thumb=1]: the pretend server's drawn label (collections with label: true)."""
+        parts = path.strip("/").split("/")
+        if len(parts) != 3 or parts[1] != "labels" or parts[2] in ("status", "cancel"):
+            return False
+        c = next((x for x in self.load("collections")["collections"] if x["id"] == parts[2]), None)
+        if not c or not c.get("label"):
+            self.error(404, "no_label", "This collection has no label yet.")
+            return True
+        if not hasattr(Handler, "_jpeg"):
+            sys.path.insert(0, HERE)
+            import fake_openai
+            Handler._jpeg = fake_openai.make_jpeg(0)
+        self.reply(200, Handler._jpeg, "image/jpeg", {"ETag": f'"{c.get("labelEtag", "x")}"'})
+        return True
+
     def fixture(self, path):
         name = path[len("/api/"):].strip("/").replace("/", "_") or "index"
+        if self.command in ("GET", "HEAD") and self.label_picture(path):
+            return
         if self.command in ("GET", "HEAD"):
             f = os.path.join(FIXTURES, name + ".json")
             if not os.path.isfile(f):

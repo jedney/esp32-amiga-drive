@@ -498,8 +498,38 @@ static void test_min_length_and_check() {
   TEST_ASSERT_EQUAL_STRING("10.0.0.0/8\n1.2.0.0/16", r.get("net.allow").c_str());
 }
 
+// Long Text values: kept in big buffers (PSRAM on the drive), read into a caller's buffer, in the JSON.
+void test_big_text() {
+  MapStore st;
+  Registry r(&st);
+  Def d;
+  d.key = "labels.brief";
+  d.label = "Brief";
+  d.tip = "The brief.";
+  d.type = Type::Text;
+  d.def = std::string(3500, 'b');
+  d.maxLen = 8000;
+  TEST_ASSERT_TRUE(r.add(d));
+  std::string out;
+  out.reserve(BIG_TEXT);
+  r.get("labels.brief", &out);
+  TEST_ASSERT_EQUAL(3500, (int)out.size());
+  TEST_ASSERT_TRUE(out.capacity() >= BIG_TEXT);
+  TEST_ASSERT_TRUE(r.def("labels.brief")->def.capacity() >= BIG_TEXT);
+  TEST_ASSERT_TRUE(r.set("labels.brief", "short"));
+  r.get("labels.brief", &out);
+  TEST_ASSERT_EQUAL_STRING("short", out.c_str());
+  r.get("no.such", &out);
+  TEST_ASSERT_TRUE(out.empty());
+  JsonDoc j;
+  TEST_ASSERT_FALSE(deserializeJson(j, r.toJson()));
+  TEST_ASSERT_EQUAL_STRING("short", j["settings"][0]["value"] | "");
+  TEST_ASSERT_EQUAL(3500, (int)strlen(j["settings"][0]["default"] | ""));
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_big_text);
   RUN_TEST(test_defaults);
   RUN_TEST(test_validation_messages);
   RUN_TEST(test_session_not_saved);

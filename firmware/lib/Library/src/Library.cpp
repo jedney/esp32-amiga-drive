@@ -198,6 +198,7 @@ bool readCollection(JsonObjectConst o, Collection &c) {
   getS(o, "notes", c.notes);
   getList(o, "disks", c.disks);
   getS(o, "cover", c.cover);
+  getS(o, "label", c.label);
   c.order = o["order"] | 0;
   getS(o, "catalogueId", c.catalogueId);
   getS(o, "added", c.added);
@@ -273,8 +274,8 @@ Disk::Disk(const allocator_type &a)
       publisher(a), catalogue(a), added(a), updated(a), trashed(a) {}
 
 Collection::Collection(const allocator_type &a)
-    : id(a), name(a), title(a), notes(a), disks(a), cover(a), catalogueId(a), added(a), updated(a), lastInserted(a),
-      trashed(a) {}
+    : id(a), name(a), title(a), notes(a), disks(a), cover(a), label(a), catalogueId(a), added(a), updated(a),
+      lastInserted(a), trashed(a) {}
 
 Tag::Tag(const allocator_type &a) : uid(a), coll(a), nickname(a), lastSeen(a) {}
 
@@ -318,6 +319,7 @@ string collectionLine(const Collection &c) {
   l.s("notes", c.notes);
   l.list("disks", c.disks, true);
   l.s("cover", c.cover);
+  l.s("label", c.label);
   l.n("order", c.order);
   l.s("catalogueId", c.catalogueId);
   l.s("added", c.added);
@@ -524,6 +526,7 @@ Result Library::checkCollection(const Collection &c, const Collection *old) cons
     e = checkCatalogueId(c.catalogueId);
     if (!e.empty()) return bad(e);
   }
+  if (c.label.size() > MAX_PATH || hasControl(c.label)) return bad("That label path isn't valid.");
   if (c.disks.empty() || (int)c.disks.size() > diskset::MAX_DISKS) return bad("A collection holds 1 to 10 disks.");
   for (const Str &id : c.disks) {
     const Disk *d = disk(id);
@@ -601,6 +604,7 @@ Result Library::putCollection(const Collection &in) {
   if (old) {
     c.added = old->added;
     c.lastInserted = old->lastInserted;
+    c.label = old->label;  // only setCollectionLabel() changes it
   } else {
     set(c.id, newId('c'));
     set(c.added, t);
@@ -664,6 +668,22 @@ Result Library::touchInserted(const string &collId) {
   storeCollection(n);
   Result r;
   r.id = collId;
+  return r;
+}
+
+Result Library::setCollectionLabel(const string &id, const string &path) {
+  if (!locked_.empty()) return Result::fail(Err::Locked, locked_);
+  const Collection *c = collection(id);
+  if (!c) return Result::fail(Err::NotFound, "There's no collection " + id + ".");
+  if (path.size() > MAX_PATH || hasControl(path)) return Result::fail(Err::Invalid, "That label path isn't valid.");
+  Collection n(*c);
+  set(n.label, path);
+  const string t = now();
+  if (!t.empty()) set(n.updated, t);
+  if (!write(collectionLine(n))) return writeFail();
+  storeCollection(n);
+  Result r;
+  r.id = id;
   return r;
 }
 
@@ -953,6 +973,13 @@ string Library::placeFor(const Disk &d, const string &imagesDir, const std::map<
   if (!home) return storepath::join(imagesDir, file);
   const auto it = folders.find(S(home->id));
   return it == folders.end() ? storepath::join(imagesDir, file) : storepath::join(storepath::join(imagesDir, it->second), file);
+}
+
+string Library::labelPlaceFor(const Collection &c, const string &labelsDir, const std::map<string, string> &folders) const {
+  if (c.label.empty()) return "";
+  const auto it = folders.find(S(c.id));
+  if (it == folders.end()) return "";
+  return storepath::labelFile(labelsDir, it->second, storepath::pictureExt(storepath::fileName(c.label)));
 }
 
 std::vector<std::pair<string, string>> Library::sharedFileDisks() const {

@@ -19,6 +19,7 @@
 #include "api.h"
 #include "app.h"
 #include "esp_heap_caps.h"
+#include "label_store.h"
 #include "library_store.h"
 #include "media.h"
 #include "sdcard.h"
@@ -354,6 +355,7 @@ void jobJson(JsonObject o, const storage::Job &j) {
   o["kind"] = j.kind;
   o["state"] = j.state;
   o["diskId"] = j.diskId;
+  o["what"] = j.what;
   o["name"] = j.name;
   o["from"] = j.from;
   o["to"] = j.to;
@@ -396,20 +398,21 @@ esp_err_t postMoveAll(web::Req &q) {
   d["ok"] = true;
   JsonArray jobs = d["jobs"].to<JsonArray>();
   JsonArray skipped = d["skipped"].to<JsonArray>();
-  if (kind == "labels") {  // no label pictures exist yet
-    d["queued"] = 0;
-    d["message"] = "There are no label pictures to move.";
-    return q.json(200, d);
-  }
+  const bool forLabels = kind == "labels";
   if (to == Volume::Sd && !sdcard::mounted()) return q.error(409, "no_card", sdcard::notIn());
-  std::vector<std::pair<string, string>> disks;  // id, name
+  std::vector<std::pair<string, string>> disks;  // id, name (collections for labels)
   libstore::read([&](const library::Library &lib) {
+    if (forLabels) {
+      for (const library::Collection *c : lib.collections())
+        if (!c->label.empty() && storepath::volumeOf(c->label) == from) disks.emplace_back(S(c->id), S(c->name));
+      return;
+    }
     for (const library::Disk *x : lib.disks())
       if (!x->system && storepath::volumeOf(x->path) == from) disks.emplace_back(S(x->id), S(x->name));
   });
   std::vector<string> go;
   for (const auto &x : disks) {
-    const library::Result c = libstore::checkMove(x.first, to);
+    const library::Result c = forLabels ? labels::checkMove(x.first, to) : libstore::checkMove(x.first, to);
     if (c.ok()) {
       go.push_back(x.first);
     } else {
@@ -423,13 +426,15 @@ esp_err_t postMoveAll(web::Req &q) {
   int k = 0;
   for (const string &id : go) {
     string err;
-    const uint32_t j = storage::queueMove(id, to, &err, batch, ++k, (int)go.size());
+    const uint32_t j = forLabels ? storage::queueLabelMove(id, to, &err, batch, ++k, (int)go.size())
+                              : storage::queueMove(id, to, &err, batch, ++k, (int)go.size());
     if (j) jobs.add(j);
   }
   d["batch"] = batch;
   d["queued"] = jobs.size();
   char b[160];
-  snprintf(b, sizeof b, "Moving %u disk image%s%s.", (unsigned)jobs.size(), jobs.size() == 1 ? "" : "s",
+  snprintf(b, sizeof b, forLabels ? "Moving %u label picture%s%s." : "Moving %u disk image%s%s.", (unsigned)jobs.size(),
+           jobs.size() == 1 ? "" : "s",
            skipped.size() ? "; some stay where they are (see the list)" : "");
   d["message"] = jobs.size() ? b : "There's nothing to move.";
   return q.json(jobs.size() ? 202 : 200, d);

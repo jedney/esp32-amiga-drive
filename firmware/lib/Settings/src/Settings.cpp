@@ -10,6 +10,13 @@
 
 namespace settings {
 
+void *nodeAllocate(size_t n) {
+  void *p = jsonalloc::get()->allocate(n);
+  if (!p) abort();  // as operator new: out of memory is fatal
+  return p;
+}
+void nodeFree(void *p) { jsonalloc::get()->deallocate(p); }
+
 const char *typeName(Type t) {
   switch (t) {
     case Type::Bool: return "bool";
@@ -247,6 +254,10 @@ bool Registry::add(const Def &in, std::string *err) {
   e.value = canon;
   std::string stored;
   if (!d.session && store_ && store_->load(d.key, stored) && validateLocked(e, stored, nullptr, &canon)) e.value = canon;
+  if (d.type == Type::Text) {  // see BIG_TEXT
+    d.def.reserve(BIG_TEXT);
+    e.value.reserve(BIG_TEXT);
+  }
   entries_.emplace(d.key, std::move(e));
   return true;
 }
@@ -291,6 +302,13 @@ std::string Registry::get(const std::string &key) const {
   std::lock_guard<std::mutex> l(mtx_);
   auto it = entries_.find(key);
   return it == entries_.end() ? std::string() : it->second.value;
+}
+
+void Registry::get(const std::string &key, std::string *out) const {
+  std::lock_guard<std::mutex> l(mtx_);
+  auto it = entries_.find(key);
+  if (it == entries_.end()) out->clear();
+  else out->assign(it->second.value);
 }
 
 int64_t Registry::getInt(const std::string &key) const { return strtoll(get(key).c_str(), nullptr, 10); }
@@ -380,21 +398,39 @@ bool Registry::restartNeeded() const {
 }
 
 std::string Registry::toJson(bool includeSecrets) const {
-  const std::vector<Group> gs = groups();
-  const std::vector<Def> ds = defs();
+  // Built under the lock from the entries themselves: copies of every definition and value (the
+  // long Text ones too) would each take memory.
   JsonDoc doc;
+  std::lock_guard<std::mutex> l(mtx_);
+  std::vector<const Group *> gs;
+  for (const auto &g : groups_) gs.push_back(&g.second);
+  std::stable_sort(gs.begin(), gs.end(), [](const Group *a, const Group *b) { return a->order < b->order; });
   JsonArray ga = doc["groups"].to<JsonArray>();
-  for (const Group &g : gs) {
+  for (const Group *g : gs) {
     JsonObject o = ga.add<JsonObject>();
-    o["id"] = g.id;
-    o["title"] = g.title;
-    o["tip"] = g.tip;
-    o["icon"] = g.icon;
-    o["order"] = g.order;
+    o["id"] = g->id;
+    o["title"] = g->title;
+    o["tip"] = g->tip;
+    o["icon"] = g->icon;
+    o["order"] = g->order;
   }
+  std::vector<const Entry *> es;
+  for (const auto &e : entries_) es.push_back(&e.second);
+  auto groupOrder = [&](const std::string &g) {
+    auto it = groups_.find(g);
+    return it == groups_.end() ? 1 << 30 : it->second.order;
+  };
+  std::stable_sort(es.begin(), es.end(), [&](const Entry *x, const Entry *y) {
+    const Def &a = x->def, &b = y->def;
+    const int ga = groupOrder(a.group), gb = groupOrder(b.group);
+    if (ga != gb) return ga < gb;
+    if (a.group != b.group) return a.group < b.group;
+    return a.order < b.order;
+  });
   JsonArray sa = doc["settings"].to<JsonArray>();
-  for (const Def &d : ds) {
-    const std::string value = get(d.key);
+  for (const Entry *e : es) {
+    const Def &d = e->def;
+    const std::string &value = e->value;
     JsonObject o = sa.add<JsonObject>();
     o["key"] = d.key;
     o["group"] = d.group;
@@ -431,7 +467,7 @@ std::string Registry::toJson(bool includeSecrets) const {
     if (d.advanced) o["advanced"] = true;
     o["order"] = d.order;
   }
-  doc["restartNeeded"] = restartNeeded();
+  doc["restartNeeded"] = restartNeeded_;
   std::string out;
   serializeJson(doc, out);
   return out;

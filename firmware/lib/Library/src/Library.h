@@ -70,7 +70,7 @@ struct Disk {
   Str dos;         // "OFS", "FFS-INTL", ... ; "" for a non-DOS disk or not yet read
   bool readOnly = false;
   bool system = false;  // a builtin:/embedded: image: always read-only, never deleted
-  Str label;       // label art path (labels feature), "" for none
+  Str label;       // no longer used (labels are per collection); kept so older journals load
   Str publisher;
   int year = 0;    // 0 = unknown
   // The catalogue title and disk this file is: the title's ID ("" for none), disk 1-24 of 0-20
@@ -96,7 +96,10 @@ struct Collection {
   Str name;        // unique (case-insensitive) among collections not in the Trashcan
   Str title, notes;
   Vec<Str> disks;  // disk ids, disk 1..N (1-10)
-  Str cover;       // one of its disk ids, or ""
+  Str cover;       // no longer used (labels replaced it); kept so older journals load
+  // The label picture's path ("sd:/amiga/labels/<folder>/<folder>-label.jpg"), "" for none.
+  // Changed only by setCollectionLabel(): putCollection() keeps it.
+  Str label;
   int order = 0;   // position in the list; the first is the default at power-up
   Str catalogueId; // the catalogue title the collection holds, "" for none
   Str added, updated, lastInserted, trashed;
@@ -185,6 +188,9 @@ public:
   // nickname at most 40 characters. When a collection loses disks (putCollection, or a disk
   // purged), its tags pointing past the end are moved to its last disk, with a note.
   Result putTag(const Tag &t);
+  // Sets (or with "" clears) a collection's label picture path, also for one in the Trashcan
+  // (one journal line). The path: at most MAX_PATH bytes, no control characters.
+  Result setCollectionLabel(const std::string &id, const std::string &path);
   // Trashcan. trash() refuses system disks. restore() of a collection whose name is now taken
   // renames it "<name> (restored)". restore() of a disk takes the (possibly new) file path.
   Result trash(Kind k, const std::string &id);
@@ -263,6 +269,11 @@ public:
   // File disks that collections other than their home also hold (not in the Trashcan):
   // (collection id, disk id) per such membership. Each needs a copy of the file of its own.
   std::vector<std::pair<std::string, std::string>> sharedFileDisks() const;
+  // Where a collection's label belongs: <labelsDir>/<folder>/<folder>-label<ext>, keeping the
+  // label's extension (".jpg", ".png", ...). "" without a label. labelsDir: the labels folder of
+  // the label's volume ("/labels", "sd:/amiga/labels").
+  std::string labelPlaceFor(const Collection &c, const std::string &labelsDir,
+                            const std::map<std::string, std::string> &folders) const;
 
   // Validation used by the writes, for callers that build names (e.g. from file names).
   static std::string checkName(std::string_view name, const char *what);  // "" if fine

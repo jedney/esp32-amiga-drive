@@ -34,6 +34,8 @@ enum class Kind { Images, Labels };
 Volume targetFor(Kind k, std::string *err);
 // The folder for new disk images on a volume: "/images" or "sd:/amiga/images".
 std::string imagesDir(Volume v);
+// The folder for label pictures on a volume: "/labels" or "sd:/amiga/labels".
+std::string labelsDir(Volume v);
 
 // Space on the drive's own storage.
 struct Space {
@@ -45,6 +47,7 @@ Space internalSpace();
 struct Job {
   uint32_t id = 0;
   std::string kind;      // "move"
+  std::string what = "disk";  // "disk" (diskId) or "label" (diskId is the collection's id)
   std::string state;     // "queued", "running", "done", "failed", "cancelled"
   std::string diskId, name, from, to;  // from/to: "internal" or "sd"
   std::string path;      // when done: the disk's new file
@@ -56,6 +59,8 @@ struct Job {
 // Queues the move of one disk's file to the other volume (the library record follows). Returns
 // the job id. The checks that need no file I/O are made first: an error comes back at once.
 uint32_t queueMove(const std::string &diskId, Volume to, std::string *err, uint32_t batch = 0, int k = 1, int n = 1);
+// The same for a collection's label picture and its thumbnail (main/label_store.*).
+uint32_t queueLabelMove(const std::string &collId, Volume to, std::string *err, uint32_t batch = 0, int k = 1, int n = 1);
 uint32_t newBatch();
 std::vector<Job> jobs();  // the running and queued ones, then the 16 most recent finished
 bool cancel(uint32_t id);

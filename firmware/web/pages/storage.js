@@ -55,6 +55,10 @@ export default class StoragePage extends Page {
           <ard-button class="to-sd" icon="sd" tip="Move every disk image from the drive's memory to the SD card, to free the drive's memory.">Move all to the SD card</ard-button>
           <ard-button class="to-int" icon="drive" tip="Move every disk image from the SD card into the drive's own memory.">Move all to drive memory</ard-button>
         </div>
+        <div class="btn-row">
+          <ard-button class="lbl-to-sd" icon="label" tip="Move every label picture from the drive's memory to the SD card.">Move labels to the SD card</ard-button>
+          <ard-button class="lbl-to-int" icon="label" tip="Move every label picture from the SD card into the drive's own memory.">Move labels to drive memory</ard-button>
+        </div>
         <div class="moves" aria-live="polite"></div>
       </section>
       <section class="files-sec">
@@ -91,6 +95,8 @@ export default class StoragePage extends Page {
     $('.speed').addEventListener('click', () => this.speed());
     $('.to-sd').addEventListener('click', () => this.moveAll('internal', 'sd'));
     $('.to-int').addEventListener('click', () => this.moveAll('sd', 'internal'));
+    $('.lbl-to-sd').addEventListener('click', () => this.moveAll('internal', 'sd', 'labels'));
+    $('.lbl-to-int').addEventListener('click', () => this.moveAll('sd', 'internal', 'labels'));
     $('.download').addEventListener('click', () => this.download());
     $('.delete').addEventListener('click', () => this.remove());
     $('.orphans').addEventListener('click', e => this.orphanAction(e));
@@ -149,11 +155,10 @@ export default class StoragePage extends Page {
     $('.trash-link').innerHTML = s.trashBytes
       ? `The <a href="${href('/trash')}" data-tip="Open the Trashcan: deleted disks wait there until you empty it.">Trashcan</a> holds ${esc(formatBytes(s.trashBytes))}. Empty it to free that space.`
       : `The <a href="${href('/trash')}" data-tip="Open the Trashcan: deleted disks wait there until you empty it.">Trashcan</a> is empty.`;
-    const toSd = $('.to-sd'), toInt = $('.to-int');
-    toSd.disabled = !s.sd.mounted;
-    toSd.setAttribute('why', 'Put an SD card in first.');
-    toInt.disabled = !s.sd.mounted;
-    toInt.setAttribute('why', 'Put the SD card in first.');
+    for (const b of [$('.to-sd'), $('.to-int'), $('.lbl-to-sd'), $('.lbl-to-int')]) {
+      b.disabled = !s.sd.mounted;
+      b.setAttribute('why', 'Put an SD card in first.');
+    }
   }
 
   drawSd(sd) {
@@ -292,13 +297,15 @@ export default class StoragePage extends Page {
   }
 
   // ---------------------------------------------------------------- moves
-  async moveAll(from, to) {
-    const b = this.$(to === 'sd' ? '.to-sd' : '.to-int');
-    if (!await requester({ title: 'Move disk images', ok: 'Move', okTip: `Move them to ${volName(to)}.`,
-      text: `Move every disk image from ${volName(from)} to ${volName(to)}? Each one is checked before its original is deleted. It takes about a second per disk.` })) return;
+  async moveAll(from, to, kind = 'images') {
+    const labels = kind === 'labels';
+    const b = this.$(`.${labels ? 'lbl-' : ''}${to === 'sd' ? 'to-sd' : 'to-int'}`);
+    if (!await requester({ title: labels ? 'Move label pictures' : 'Move disk images', ok: 'Move', okTip: `Move them to ${volName(to)}.`,
+      text: labels ? `Move every label picture from ${volName(from)} to ${volName(to)}? Each one is checked before its original is deleted.`
+        : `Move every disk image from ${volName(from)} to ${volName(to)}? Each one is checked before its original is deleted. It takes about a second per disk.` })) return;
     b.busy = true;
     try {
-      const r = await this.api.post('/api/storage/move-all', { from, to, kind: 'images' }, { timeout: 30000 });
+      const r = await this.api.post('/api/storage/move-all', { from, to, kind }, { timeout: 30000 });
       toast(r.message);
       for (const s of r.skipped || []) toast(`${s.name}: ${s.why}`, { level: 'error' });
       this.loadJobs();
@@ -341,7 +348,7 @@ export default class StoragePage extends Page {
       box.querySelector('.stop').addEventListener('click', () => this.stopJobs());
     }
     const j = run || list[0];
-    this.bar.label = `Moving ${j.name} to ${volName(j.to)}${j.n > 1 ? ` (${j.k} of ${j.n})` : ''}…`;
+    this.bar.label = `Moving ${j.name}${j.what === "label" ? "'s label" : ""} to ${volName(j.to)}${j.n > 1 ? ` (${j.k} of ${j.n})` : ''}…`;
     if (run) this.bar.update(run.done, run.total || 1);
   }
 

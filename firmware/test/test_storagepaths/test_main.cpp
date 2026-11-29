@@ -166,8 +166,30 @@ void test_safe_folder_name() {
   TEST_ASSERT_EQUAL_INT(100, (int)safeFolderName(std::string(150, 'x')).size());
 }
 
+void test_label_paths() {
+  TEST_ASSERT_EQUAL_STRING(".jpg", pictureExt("a.JPEG").c_str());
+  TEST_ASSERT_EQUAL_STRING(".png", pictureExt("x.Png").c_str());
+  TEST_ASSERT_EQUAL_STRING(".webp", pictureExt("x.webp").c_str());
+  TEST_ASSERT_EQUAL_STRING("", pictureExt("x.gif").c_str());
+  TEST_ASSERT_EQUAL_STRING("", pictureExt("noext").c_str());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/labels/Lemmings/Lemmings-label.jpg",
+                           labelFile("sd:/amiga/labels", "Lemmings", "").c_str());
+  TEST_ASSERT_EQUAL_STRING("/labels/A b/A b-label.png", labelFile("/labels", "A b", ".png").c_str());
+  TEST_ASSERT_EQUAL_STRING("/labels/A/A-thumb.jpg", labelSibling("/labels/A/A-label.png", "thumb").c_str());
+  TEST_ASSERT_EQUAL_STRING("/labels/A/A-label.new.jpg", labelSibling("/labels/A/A-label.jpg", "new").c_str());
+  TEST_ASSERT_EQUAL_STRING("sd:/l/x/scan-thumb.jpg", labelSibling("sd:/l/x/scan.jpg", "thumb").c_str());
+  TEST_ASSERT_TRUE(labelCandidateName("Cover.JPG"));
+  TEST_ASSERT_TRUE(labelCandidateName("art.webp"));
+  TEST_ASSERT_FALSE(labelCandidateName("A-thumb.jpg"));
+  TEST_ASSERT_FALSE(labelCandidateName("A-label.new.jpg"));
+  TEST_ASSERT_FALSE(labelCandidateName("._Cover.jpg"));
+  TEST_ASSERT_FALSE(labelCandidateName("notes.txt"));
+  TEST_ASSERT_FALSE(labelCandidateName("x.jpg.part"));
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_label_paths);
   RUN_TEST(test_safe_folder_name);
   RUN_TEST(test_safe_image_name);
   RUN_TEST(test_volumes);

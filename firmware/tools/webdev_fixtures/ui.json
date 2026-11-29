@@ -33,6 +33,14 @@
    "order": 40
   },
   {
+   "id": "labels",
+   "title": "Labels",
+   "tip": "Make, preview and print the labels for your printed floppies: one per collection.",
+   "icon": "label",
+   "module": "pages/labels.js",
+   "order": 50
+  },
+  {
    "id": "storage",
    "title": "Storage",
    "tip": "Space on the drive and the SD card, and where new files go.",

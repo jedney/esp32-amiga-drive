@@ -1,0 +1,11 @@
+{
+ "keySet": true,
+ "model": "gpt-image-2.5-flare",
+ "quality": "high",
+ "internetOk": true,
+ "why": "",
+ "busy": false,
+ "refsOn": true,
+ "job": null,
+ "unmatched": []
+}

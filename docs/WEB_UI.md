@@ -27,12 +27,13 @@ core/uploads.js       UploadQueue (files, folders, .adz, .zip in; size, CRC32, v
                         proposeCollections(), missingText(), volumeName()
 core/catalogue.js     lookup(crc), search(text), entry(id) (cached), artwork(entry), describe(title), diskOf(n, of); empty without the catalogue
 core/zip.js           readZip(file) (stored and deflated entries), gunzip(blob)
+core/labelart.js      the label geometry, guide overlay, label/thumbnail URLs, thumbnails and the crop drawn on a canvas, ensureThumb(), the L7164 sheet
 core/crc32.js, core/fold.js, core/diskname.js   CRC32; the catalogue's search key; what a file name says (title, disk n of N):
                         copies of the drive's rules, checked by tools/check_web_logic.mjs against the shared vectors
 components/           custom elements, one per file (§4)
 pages/                one module per page; page.js is the base class:
                         drive.js (DF0:), library.js (Library), collections.js (Collections), library-shared.js (their requesters:
-                        chooseTitle, pickCollection, pickDisks, offerCollections), rfid.js (RFID Tags: the reader, the link
+                        chooseTitle, pickCollection, pickDisks, offerCollections), labels.js (Labels: the gallery, the label editor and its three ways, bulk making, printing), rfid.js (RFID Tags: the reader, the link
                         wizard, the tag list), storage.js (Storage), console.js (Console),
                         settings.js + settings-panels.js (Settings), trash.js (Trashcan), about.js (About)
 css/                  layers.css (the order), reset, tokens, base, components, themes, print

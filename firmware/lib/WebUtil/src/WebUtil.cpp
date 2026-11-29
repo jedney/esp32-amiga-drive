@@ -336,4 +336,159 @@ void jsonEscape(std::string *out, const char *s, size_t n) {
   }
 }
 
+// ------------------------------------------------------------------ streaming base64
+
+namespace {
+int b64Val(char c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+}  // namespace
+
+void Base64Decoder::flush(size_t n) {
+  if (n && sink_) sink_(ctx_, buf_, n);
+  bn_ = 0;
+}
+
+bool Base64Decoder::feed(const char *s, size_t n) {
+  for (size_t i = 0; i < n && !err_; i++) {
+    const char c = s[i];
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+    if (c == '=') {
+      // Padding ends a quantum of 2 sextets ("xx==") or 3 ("xxx=").
+      if (have_ < 2 || pad_ + have_ >= 4) {
+        err_ = true;
+        break;
+      }
+      pad_++;
+      if (have_ + pad_ == 4) {
+        if (have_ == 2) buf_[bn_++] = (uint8_t)(acc_ >> 4);
+        else {
+          buf_[bn_++] = (uint8_t)(acc_ >> 10);
+          buf_[bn_++] = (uint8_t)(acc_ >> 2);
+        }
+        out_ += (uint64_t)(have_ - 1);
+        have_ = 0;
+        acc_ = 0;
+        pad_ = 4;  // done: nothing may follow
+      }
+      continue;
+    }
+    const int v = b64Val(c);
+    if (v < 0 || pad_) {
+      err_ = true;
+      break;
+    }
+    acc_ = acc_ << 6 | (uint32_t)v;
+    if (++have_ == 4) {
+      buf_[bn_++] = (uint8_t)(acc_ >> 16);
+      buf_[bn_++] = (uint8_t)(acc_ >> 8);
+      buf_[bn_++] = (uint8_t)acc_;
+      out_ += 3;
+      have_ = 0;
+      acc_ = 0;
+      if (bn_ + 3 > sizeof buf_) flush(bn_);
+    }
+  }
+  flush(bn_);
+  return !err_;
+}
+
+bool Base64Decoder::finish() {
+  flush(bn_);
+  if (pad_ && pad_ != 4) err_ = true;  // "xx=" without its second '='
+  return !err_ && have_ == 0;
+}
+
+// ------------------------------------------------------------------ JSON string streaming
+
+void JsonStringStream::flushOut() {
+  if (on_ && sink_) sink_(ctx_, out_, on_);
+  on_ = 0;
+}
+
+void JsonStringStream::emit(char c) {
+  out_[on_++] = c;
+  if (on_ == sizeof out_) flushOut();
+}
+
+void JsonStringStream::feed(const char *s, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    const char c = s[i];
+    switch (state_) {
+      case Done: flushOut(); return;
+      case Outside:
+        if (c == '"') {
+          state_ = InString;
+          cur_.clear();
+          curOverflow_ = false;
+          esc_ = false;
+          uni_ = 0;
+        }
+        break;
+      case InString:
+      case Value: {
+        char ch = 0;
+        bool have = false;
+        if (uni_) {
+          uni_--;
+          break;
+        }
+        if (esc_) {
+          esc_ = false;
+          have = true;
+          switch (c) {
+            case 'n': ch = '\n'; break;
+            case 'r': ch = '\r'; break;
+            case 't': ch = '\t'; break;
+            case 'b': ch = '\b'; break;
+            case 'f': ch = '\f'; break;
+            case 'u': ch = '?'; uni_ = 4; break;
+            default: ch = c;  // \" \\ \/ and anything else as itself
+          }
+        } else if (c == '\\') {
+          esc_ = true;
+        } else if (c == '"') {
+          if (state_ == Value) {
+            state_ = Done;
+            flushOut();
+            return;
+          }
+          state_ = !curOverflow_ && cur_ == key_ ? AfterKey : Outside;
+        } else {
+          ch = c;
+          have = true;
+        }
+        if (!have) break;
+        if (state_ == Value) emit(ch);
+        else if (cur_.size() <= key_.size()) cur_ += ch;
+        else curOverflow_ = true;
+        break;
+      }
+      case AfterKey:
+      case BeforeValue:
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') break;
+        if (state_ == AfterKey && c == ':') {
+          state_ = BeforeValue;
+          break;
+        }
+        if (state_ == BeforeValue && c == '"') {
+          state_ = Value;
+          esc_ = false;
+          uni_ = 0;
+          break;
+        }
+        // Not "key": "string": look at this character again from outside.
+        state_ = Outside;
+        i--;
+        break;
+    }
+  }
+  flushOut();
+}
+
 }  // namespace webutil

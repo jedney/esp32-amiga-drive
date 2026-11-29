@@ -12,6 +12,7 @@ import { UploadQueue, CONVERT_TIP } from '../core/uploads.js';
 import { artwork, catalogueOn, describe, diskOf, entry } from '../core/catalogue.js';
 import { filesFromDrop } from '../components/ard-dropzone.js';
 import { chooseTitle, offerCollections, pickCollection } from './library-shared.js';
+import { thumbImg, wireThumbs } from '../core/labelart.js';
 
 const WHERE = [
   { value: 'all', label: 'Everywhere', tip: 'Disks wherever they are kept.' },
@@ -695,13 +696,16 @@ export default class LibraryPage extends Page {
         ${d.system ? '' : `<div class="btn-row">${d.location !== 'sd' ? '<ard-button data-d="tosd" icon="sd" tip="Move the file to the SD card. It is checked before the original is deleted.">Move to SD card</ard-button>' : ''}
           ${d.location !== 'internal' ? '<ard-button data-d="toint" icon="drive" tip="Move the file into the drive\'s own memory.">Move to drive memory</ard-button>' : ''}</div>`}</section>
       <section><h3>Collections</h3>${d.collections.length ? `<ul class="d-colls">${d.collections.map(x => `<li><a href="${href(`/collections/${encodeURIComponent(x.id)}`)}" data-tip="Open the collection ${esc(x.name)}.">${esc(x.name)}</a></li>`).join('')}</ul>`
-        : '<p class="muted">Not in a collection yet.</p>'}</section>
+        : '<p class="muted">Not in a collection yet.</p>'}
+        ${d.collections[0]?.label ? `<a class="d-label" href="${href(`/labels/${encodeURIComponent(d.collections[0].id)}`)}" data-tip="Open the label of ${esc(d.collections[0].name)}, the collection this disk belongs to.">
+          <span class="lbl-thumb">${thumbImg(d.collections[0].id, d.collections[0].labelEtag, `${d.collections[0].name}'s label`)}</span></a>` : ''}</section>
       <details class="d-dir"><summary data-tip="Show the files on the disk, as the Amiga sees them.">Files on the disk</summary><div class="dir-body muted">Opening…</div></details>
       <div class="btn-row d-actions">
         <ard-button data-d="insert" icon="floppy" tip="Put this disk in the drive now${d.collections.length ? ', with a collection it\'s in, or on its own' : ', on its own'}.">Insert now</ard-button>
         <ard-button data-d="download" icon="file" tip="Download the disk image to this computer${d.inserted ? ', with the Amiga\'s latest changes' : ''}.">Download</ard-button>
         <ard-button data-d="delete" icon="trashcan" danger ${d.system ? 'disabled why="Built-in disks can\'t be deleted."' : ''} tip="Move the disk to the Trashcan.">Delete</ard-button>
       </div>`;
+    wireThumbs(box);
     const dir = box.querySelector('.d-dir');
     dir.addEventListener('toggle', () => { if (dir.open) this.loadDir(id); });
     if (dirOpen) dir.open = true;

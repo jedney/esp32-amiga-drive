@@ -58,6 +58,21 @@ std::string safeImageName(std::string_view given);
 // with or without an extension) gets a '_' added. "" when nothing usable is left.
 std::string safeFolderName(std::string_view name);
 
+// ---- Label pictures: <labels dir>/<folder>/<folder>-label.<ext>, beside <folder>-thumb.jpg and,
+// while a generated one waits to be accepted, <folder>-label.new.jpg.
+// A picture file's extension, lower case with the dot (".jpg", ".png", ".webp"; ".jpeg" -> ".jpg"),
+// or "" for anything else.
+std::string pictureExt(std::string_view fileName);
+// "<labelsDir>/<folder>/<folder>-label<ext>" (ext "" -> ".jpg").
+std::string labelFile(std::string_view labelsDir, std::string_view folder, std::string_view ext);
+// The thumbnail ("thumb": "<dir>/x-thumb.jpg") or the generated candidate ("new":
+// "<dir>/x-label.new.jpg") beside a label "<dir>/x-label.<ext>". A label named otherwise gets
+// "<dir>/<its stem>-thumb.jpg" / "<dir>/<its stem>.new.jpg".
+std::string labelSibling(std::string_view labelPath, std::string_view kind);
+// A file a scan may take as a label: a picture, not a thumbnail, candidate, part file or a Mac's
+// "._" shadow.
+bool labelCandidateName(std::string_view fileName);
+
 // Rounds the byte span [lo, hi) out to whole tracks of trackBytes, within an image of `size`
 // bytes. An empty span stays empty.
 void trackSpan(uint32_t &lo, uint32_t &hi, uint32_t trackBytes, uint32_t size);

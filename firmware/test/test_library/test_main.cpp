@@ -762,6 +762,39 @@ void test_file_placement() {
   TEST_ASSERT_EQUAL(0, (int)f.lib.sharedFileDisks().size());
 }
 
+// A collection's label: set only by setCollectionLabel, kept by edits, saved in the journal, and
+// placed in <labels dir>/<folder>/<folder>-label.<ext> after a rename.
+void test_collection_labels() {
+  Fixture f;
+  const std::string a = f.addDisk("a", "sd:/amiga/images/a.adf");
+  const std::string c = f.addColl("Lemmings", {a});
+  TEST_ASSERT_TRUE(f.lib.setCollectionLabel(c, "sd:/amiga/labels/Lemmings/Lemmings-label.jpg").ok());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/labels/Lemmings/Lemmings-label.jpg", f.lib.collection(c)->label.c_str());
+  TEST_ASSERT_FALSE(f.lib.setCollectionLabel("c99", "/x.jpg").ok());
+  TEST_ASSERT_FALSE(f.lib.setCollectionLabel(c, std::string("/bad\npath.jpg")).ok());
+  // An edit (the Collections page sends no label) keeps it; so does one that sends another.
+  Collection e(*f.lib.collection(c));
+  e.name = "Lemmings 2";
+  e.label = "";
+  TEST_ASSERT_TRUE(f.lib.putCollection(e).ok());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/labels/Lemmings/Lemmings-label.jpg", f.lib.collection(c)->label.c_str());
+  // Replayed from the journal.
+  Library back;
+  TEST_ASSERT_TRUE(back.replay(reader(f.sink.text())).ok);
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/labels/Lemmings/Lemmings-label.jpg", back.collection(c)->label.c_str());
+  // Where it belongs now: the renamed collection's folder, keeping the extension.
+  auto folders = f.lib.folders();
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/labels/Lemmings 2/Lemmings 2-label.jpg",
+                           f.lib.labelPlaceFor(*f.lib.collection(c), "sd:/amiga/labels", folders).c_str());
+  TEST_ASSERT_TRUE(f.lib.setCollectionLabel(c, "/labels/Lemmings 2/scan.PNG").ok());
+  TEST_ASSERT_EQUAL_STRING("/labels/Lemmings 2/Lemmings 2-label.png",
+                           f.lib.labelPlaceFor(*f.lib.collection(c), "/labels", folders).c_str());
+  // In the Trashcan it can still be cleared; without a label there is nowhere to place.
+  TEST_ASSERT_TRUE(f.lib.trash(Kind::Collection, c).ok());
+  TEST_ASSERT_TRUE(f.lib.setCollectionLabel(c, "").ok());
+  TEST_ASSERT_EQUAL_STRING("", f.lib.labelPlaceFor(*f.lib.collection(c), "/labels", f.lib.folders()).c_str());
+}
+
 // The file-name parser against the shared vectors (web/core/diskname.js passes the same ones:
 // tools/check_web_logic.mjs).
 void test_parse_disk_names() {
@@ -811,5 +844,6 @@ int main(int, char **) {
   RUN_TEST(test_catalogue_links);
   RUN_TEST(test_parse_disk_names);
   RUN_TEST(test_file_placement);
+  RUN_TEST(test_collection_labels);
   return UNITY_END();
 }
