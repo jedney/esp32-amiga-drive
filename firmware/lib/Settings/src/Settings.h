@@ -16,52 +16,9 @@ namespace settings {
 enum class Type { Bool, Int, Enum, String, Text, Secret, StringList };
 const char *typeName(Type t);  // "bool", "int", "enum", "string", "text", "secret", "list"
 
-struct Option {
-  std::string value, label, tip;
-};
-
-struct Def {
-  std::string key;    // "drive.gapMs": group.name. At most MAX_KEY characters (an NVS key).
-  std::string group;  // "drive"
-  std::string label;  // "Eject gap"
-  std::string tip;    // plain language, for the web UI
-  Type type = Type::String;
-  std::string def;    // default, as text
-  int64_t min = 0, max = 0, step = 1;  // Int
-  std::string unit;                    // Int: "ms", "%"
-  std::vector<Option> options;         // Enum
-  size_t maxLen = 64;  // String, Secret, StringList item; Text (the whole text)
-  size_t minLen = 0;   // String, Secret: a shorter non-empty value is refused (0 = no minimum).
-                       // An empty value is refused too when minLen > 0, except for a Secret
-                       // (empty = not set).
-  // String, Secret and StringList items: the characters allowed, as the body of a regex
-  // character class ("a-z0-9.-"). Empty = any. The web UI uses "[<pattern>]*".
-  std::string pattern;
-  // String, Secret: the whole value; StringList: each item. Runs after the built-in checks and
-  // may rewrite the value into its canonical form (e.g. "192.168.1.7/24" -> "192.168.1.0/24").
-  // Returns false with *err (plain language) to refuse it. Must not touch the registry.
-  std::function<bool(std::string &value, std::string *err)> check;
-  bool restart = false;   // takes effect after a restart
-  bool session = false;   // not saved: back to the default after a restart (test aids)
-  bool advanced = false;  // hidden behind "Show advanced" in the UI
-  int order = 0;          // position within its group
-};
-
-struct Group {
-  std::string id, title, tip, icon;
-  int order = 0;
-};
-
-// Persistent key/value storage. Values are text.
-class Store {
-public:
-  virtual bool load(const std::string &key, std::string &value) = 0;  // false if not stored
-  virtual bool save(const std::string &key, const std::string &value) = 0;
-  virtual bool erase(const std::string &key) = 0;  // true if gone (also when it wasn't there)
-  virtual ~Store() = default;
-};
-
-constexpr size_t MAX_KEY = 15;  // NVS key limit
+// Labels, titles and tips are `const char *`: the registry keeps the pointer and never copies
+// the text, so give it string literals (or other text that lives as long as the registry). The
+// firmware runs its constants from PSRAM; copies in std::string took ~8 KB of internal RAM.
 
 // The registry's map nodes (a definition and its value: ~450 bytes each) come from the JSON
 // allocator (lib/JsonAlloc), which main/ points at PSRAM: in malloc's internal RAM they took
@@ -81,6 +38,59 @@ struct NodeAlloc {
   template <class U>
   bool operator!=(const NodeAlloc<U> &) const { return false; }
 };
+
+struct Option {
+  std::string value;
+  const char *label = "", *tip = "";
+};
+// An enum's options: the array from the same allocator as the nodes.
+using Options = std::vector<Option, NodeAlloc<Option>>;
+
+struct Def {
+  std::string key;    // "drive.gapMs": group.name. At most MAX_KEY characters (an NVS key).
+  std::string group;  // "drive"
+  const char *label = "";  // "Eject gap" (not copied: see above)
+  const char *tip = "";    // plain language, for the web UI (not copied)
+  Type type = Type::String;
+  std::string def;    // default, as text
+  int64_t min = 0, max = 0, step = 1;  // Int
+  std::string unit;                    // Int: "ms", "%"
+  Options options;                     // Enum
+  size_t maxLen = 64;  // String, Secret, StringList item; Text (the whole text)
+  size_t minLen = 0;   // String, Secret: a shorter non-empty value is refused (0 = no minimum).
+                       // An empty value is refused too when minLen > 0, except for a Secret
+                       // (empty = not set).
+  // String, Secret and StringList items: the characters allowed, as the body of a regex
+  // character class ("a-z0-9.-"). Empty = any. The web UI uses "[<pattern>]*".
+  std::string pattern;
+  // String, Secret: the whole value; StringList: each item. Runs after the built-in checks and
+  // may rewrite the value into its canonical form (e.g. "192.168.1.7/24" -> "192.168.1.0/24").
+  // Returns false with *err (plain language) to refuse it. Must not touch the registry.
+  std::function<bool(std::string &value, std::string *err)> check;
+  bool restart = false;   // takes effect after a restart
+  bool session = false;   // not saved: back to the default after a restart (test aids)
+  bool advanced = false;  // hidden behind "Show advanced" in the UI
+  int order = 0;          // position within its group
+};
+
+struct Group {
+  std::string id;
+  const char *title = "", *tip = "";  // not copied: see above
+  std::string icon;
+  int order = 0;
+};
+
+// Persistent key/value storage. Values are text.
+class Store {
+public:
+  virtual bool load(const std::string &key, std::string &value) = 0;  // false if not stored
+  virtual bool save(const std::string &key, const std::string &value) = 0;
+  virtual bool erase(const std::string &key) = 0;  // true if gone (also when it wasn't there)
+  virtual ~Store() = default;
+};
+
+constexpr size_t MAX_KEY = 15;  // NVS key limit
+
 // Text values (and defaults) are kept in buffers of at least this many bytes: on the drive, an
 // allocation above 4 KB goes to PSRAM (CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL), so a 3.5 KB label
 // brief doesn't take internal RAM, twice.

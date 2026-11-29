@@ -336,7 +336,7 @@ bool cmdStorage(const console::Args &a, console::Out &out) {
 
 void registerSettings() {
   settings::Registry &r = settings::registry();
-  const std::vector<settings::Option> where = {
+  const settings::Options where = {
       {"auto", "Automatic", "The SD card when it's in, otherwise the drive's own memory."},
       {"internal", "Drive memory", "Always the drive's own memory."},
       {"sd", "SD card", "Always the SD card. Saving fails while it's out."}};

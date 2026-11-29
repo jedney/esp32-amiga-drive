@@ -2,7 +2,7 @@
 
 A 3D-printed, A1011-style external floppy drive for Amiga emulators. Each printed floppy carries an RFID tag: put it on the drive and its disks go in, take it away and they come out. Drive sounds come later; this firmware is the starting point for the product.
 
-**Firmware version: see `firmware/version.txt`** (0.1 is the first). An ESP32-S3 presents itself as a **Greaseweazle** USB floppy controller. WinUAE and Amiberry reach it through their built-in **FloppyBridge** plugin, so the Amiga sees an ordinary floppy drive, with real disk changes. Deluxe Paint V installs from the drive's four disks, changing disks with the BOOT button.
+**Firmware version: see `firmware/version.txt`** (0.1 is the first). An ESP32-S3 presents itself as a **Greaseweazle** USB floppy controller. WinUAE and Amiberry reach it through their built-in **FloppyBridge** plugin, so the Amiga sees an ordinary floppy drive, with real disk changes. Deluxe Paint V installs from the drive's four disks, changing disks with the BOOT button (or, on the finished drive, by touching its logo).
 
 - Design: [docs/DESIGN.md](docs/DESIGN.md)
 - Protocol findings and emulation decisions: [docs/greaseweazle-protocol.md](docs/greaseweazle-protocol.md)
@@ -53,6 +53,16 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 - Hold for 10 s: turn on the setup network (below). Your saved Wi-Fi is kept and used again after a restart.
 - Holding BOOT while the board resets starts the chip's own bootloader instead (for flashing).
 
+**Touch logo.** Touch the Commodore logo on the front of the drive to change disks, like a press of the BOOT button.
+- **Calibrate it first** (it does nothing until you have): the admin page's **Settings > Touch logo > Calibrate…**. Measure once with your hands away, once with a finger held on the logo, then **Save**. It should say *Good*.
+- **Try the logo** there shows each tap without changing disks; **Sensitivity** adjusts it; the live meter shows what it feels.
+- Holding the logo for 1.5 s does nothing by default; it can eject instead (*When you hold it*).
+- It is ignored for 2 s when a floppy's tag arrives or leaves, while your hand is at the slot.
+- From the console: `touch`, `touch watch`, `touch cal idle|touch|save`, `touch test on|off`.
+- **Hardware:** copper foil tape behind the logo, wired to GPIO 1 ([hardware/drive/touch_logo/](hardware/drive/touch_logo/README.md)).
+
+**Drive light.** A red light on the front is on while the computer reads or writes the disk, like a real A1011. It stays off while the drive only saves changes to its storage (the status LED shows that, dim red). Its brightness is in Settings > Lights (0 turns it off), with **Flash the drive light** to check it (console `led`, `led test`). **Hardware:** a red LED (Jaycar ZD0230) from GPIO 21 to GND, no resistor.
+
 **RFID floppies.** Each printed floppy carries an RFID tag (an NTAG sticker or a MIFARE card or fob: the drive only reads its ID and never writes to it).
 - **Link a tag** on the admin page's **RFID Tags** page: *Link a new tag…*, put the floppy on the drive, choose the collection and which disk it stands for, Save. A tag the drive doesn't know also pops up a message on any page, with *Link it…*. For a game of 3 disks, give each printed floppy its own tag, linked to disk 1, 2 and 3; the BOOT button still changes disks.
 - **Put the floppy on the drive:** its collection goes in at its disk after a moment (if that disk isn't in already). **Take it away:** after 1.5 s the disk comes out, but only the one that tag put in: a disk you inserted another way stays. Settings > RFID tags can change both (insert or nothing; eject or keep), the removal delay and the reader's sensitivity.
@@ -75,7 +85,7 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 - The **screen bar** shows what's in DF0: next to a floppy that lights up like the drive's LED, the USB link to the computer (a USB plug while a computer is connected, a computer while WinUAE or Amiberry is using the drive), the Wi-Fi signal, and a crossed-out power symbol while the drive is still saving a disk the Amiga wrote to: don't switch it off then.
 - **DF0:** the disk in the drive (collection, disk k of N, volume name, write protection) and buttons to change it: **Next disk**, **Choose disk**, **Eject**, **Insert…** a collection from the library (searchable), and **Save now** while the Amiga's changes aren't saved yet. Below: whether an emulator is using the drive, the head and motor, a map of the disk's 160 tracks that lights green for reads and red for writes, the files on the disk with its free space, and the drive's counters. Messages pop up when a disk goes in or out.
 - **Console:** the drive's log as it happens (filter by source, level or text; pause, clear, download; choose whether every drive operation is logged), and a command line like the AmigaShell's (`1>`; ↑/↓ for earlier commands, Tab to complete), with buttons for common actions and a searchable list of every command.
-- **Settings:** every setting of the drive, in tabs (Drive, Sound, Wi-Fi, Network access, Time, USB, Log, Admin page). Changes save as you make them; "Show advanced settings" shows the rest. **Wi-Fi** scans for networks and joins one; **Network access** edits who may open the page and warns before a change would lock you out.
+- **Settings:** every setting of the drive, in tabs (Drive, Touch logo, Lights, Sound, RFID tags, Labels, Wi-Fi, Network access, Time, USB, Log, Admin page and more). Changes save as you make them; "Show advanced settings" shows the rest. **Wi-Fi** scans for networks and joins one; **Network access** edits who may open the page and warns before a change would lock you out.
 - **Storage:** how full the drive's memory and the SD card are, the card's details, **Safely remove card**, **Format card**, a speed test, where new disk images go, **Move all** images to the card or back (with a progress bar), changes waiting for a card that was taken out, and a file browser for both (download any file; delete files that aren't disks in the library).
 - **RFID Tags:** the tag reader live (ready, the tag on it and what it puts in), **Link a new tag…** (a short wizard), and the tags linked so far (change or forget them). The Collections page shows each collection's tags, with **Link a tag…**.
 - **Labels:** each collection's label for its printed floppy: make it with OpenAI, copy the prompt into any AI, or upload a picture; preview it folded and on a floppy; print Avery L7164 sheets (above).
@@ -112,6 +122,7 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 |---|---|
 | `insert <set> [disk]` | Eject any disk and insert disk 1 (or the disk given) of the set |
 | `next` / `remove` | Same as pressing / holding BOOT |
+| `touch`, `led` | The touch logo and the drive light (above) |
 | `status` | Firmware version, set, disk k/N, volume name, cylinder, head, motor, disk change, write protect, unsaved sectors |
 | `disks` / `adf` | List the collections (name, id, disks) / show the inserted disk's volume name and root directory |
 | `coll [name]`, `disk [id\|search]` | List the collections or show one; show a disk from the library, or search it |
@@ -168,7 +179,8 @@ You can also change disks from the admin page's **DF0:** page (below): Next disk
 | `docs/web-api.md` | The web API: guards, errors, endpoints, WebSocket messages |
 | `docs/WEB_UI.md` | The web UI: adding a setting, command, live data or page; themes; components; tips |
 | `docs/usb-packet-loss.md` | Issue #1: current diagnosis, default firmware workaround, saved compatibility override, validation and limitations |
-| `hardware/drive/`, `hardware/floppy/` | A1011 reference model at 1:1 (its README: what the case still needs, where the RFID reader goes), and the printed floppy disk parts (STL, via Git LFS) |
+| `hardware/drive/` | A1011 reference model at 1:1, the load/eject mechanism module (`drive_module_v2/`) and the touch-logo electrode (`touch_logo/`). Its README indexes them and lists what the case still needs. |
+| `hardware/floppy/` | The printed floppy disk parts (STL, via Git LFS) |
 | `docs/` | Design, protocol findings, test plan |
 ## Notes
 - **Versions:** plain ESP-IDF 6.1.0 (no Arduino), with the `joltwallet/littlefs`, `espressif/led_strip`, `bblanchon/arduinojson` (ArduinoJson 7: header-only, MIT, no Arduino dependency) and `espressif/mdns` registry components.

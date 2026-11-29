@@ -1,6 +1,6 @@
 // pins.h - the drive's GPIO allocation (ESP32-S3 N16R8). Every module takes its pins from here.
 //
-// Free: GPIO 1, 2, 8, 9, 14, 17, 18, 21, 38, 47.
+// Free: GPIO 2, 8, 9, 14, 17, 18, 38, 47.
 // Not available: GPIO 19/20 (native USB D-/D+), 26-32 (flash), 33-37 (octal PSRAM),
 // 43/44 (console UART0 TX/RX, via the CH343). Strapping pins: 0 (the BOOT button), 3, 45, 46.
 #pragma once
@@ -12,6 +12,10 @@ namespace pins {
 // User interface
 constexpr gpio_num_t BUTTON = GPIO_NUM_0;       // BOOT button, input with pull-up, active low
 constexpr gpio_num_t STATUS_LED = GPIO_NUM_48;  // WS2812, 1 pixel
+
+// Front panel
+constexpr gpio_num_t TOUCH_LOGO = GPIO_NUM_1;     // copper foil behind the case's logo: touch channel 1
+constexpr gpio_num_t ACTIVITY_LED = GPIO_NUM_21;  // red drive light, anode here, cathode to GND, no resistor
 
 // I2S amplifier (MAX98357A): drive sounds
 constexpr gpio_num_t I2S_LRC = GPIO_NUM_42;
@@ -36,12 +40,15 @@ constexpr gpio_num_t SD_SCK = GPIO_NUM_12;
 constexpr gpio_num_t SD_MISO = GPIO_NUM_13;
 
 // Puts the peripherals that have no driver yet into a defined, quiet state: amplifier shut down,
-// RC522 powered down, both SPI chip selects high (deselected). Called first thing at boot, and
-// by the bring-up tests when they finish; a driver takes its pins over when it starts.
+// RC522 powered down, both SPI chip selects high (deselected), the drive light off. Called first
+// thing at boot, and by the bring-up tests when they finish; a driver takes its pins over when it
+// starts. TOUCH_LOGO is left alone: the touch driver sets it up, with no pull-up or pull-down.
 void idle();
 // The SD card driver owns SD_CS from now on: idle() leaves it alone.
 void claimSd();
 // The RFID driver (rfid.*) owns RFID_RST and RFID_SS from now on: idle() leaves them alone.
 void claimRfid();
+// The drive light (activity_led.*) owns ACTIVITY_LED from now on: idle() leaves it alone.
+void claimActivityLed();
 
 }  // namespace pins

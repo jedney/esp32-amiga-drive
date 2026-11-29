@@ -43,7 +43,9 @@ std::string lower(std::string s) {
   return s;
 }
 
-const std::string &labelOf(const Def &d) { return d.label.empty() ? d.key : d.label; }
+bool blank(const char *s) { return !s || !*s; }
+
+std::string labelOf(const Def &d) { return blank(d.label) ? d.key : std::string(d.label); }
 
 std::string withUnit(int64_t v, const Def &d) {
   std::string s = std::to_string(v);
@@ -141,7 +143,7 @@ void Registry::setStore(Store *s) {
 
 bool Registry::addGroup(const Group &g) {
   std::lock_guard<std::mutex> l(mtx_);
-  if (g.id.empty() || g.title.empty() || g.tip.empty()) {
+  if (g.id.empty() || !g.title || !*g.title || !g.tip || !*g.tip) {
     rejected_.push_back("group " + g.id + ": needs an id, a title and a plain-language tip");
     return false;
   }
@@ -244,7 +246,7 @@ bool Registry::add(const Def &in, std::string *err) {
   if (d.group.empty()) d.group = d.key.substr(0, dot);
   if (d.type == Type::Int && (d.min > d.max || d.step < 1)) return fail("bad range");
   if (d.type == Type::Enum && d.options.empty()) return fail("no options");
-  if (d.label.empty() || d.tip.empty()) return fail("needs a label and a plain-language tip");
+  if (blank(d.label) || blank(d.tip)) return fail("needs a label and a plain-language tip");
 
   std::lock_guard<std::mutex> l(mtx_);
   if (entries_.count(d.key)) return failLocked("already registered");
@@ -454,8 +456,9 @@ std::string Registry::toJson(bool includeSecrets) const {
       for (const Option &op : d.options) {
         JsonObject x = oa.add<JsonObject>();
         x["value"] = op.value;
-        x["label"] = op.label.empty() ? op.value : op.label;
-        if (!op.tip.empty()) x["tip"] = op.tip;
+        if (blank(op.label)) x["label"] = op.value;
+        else x["label"] = op.label;
+        if (!blank(op.tip)) x["tip"] = op.tip;
       }
     }
     if (d.type == Type::String || d.type == Type::Text || d.type == Type::Secret || d.type == Type::StringList)

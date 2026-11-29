@@ -9,6 +9,7 @@
     insert <set>   eject any disk, insert disk 1 of the set
     BOOT button    eject, wait the gap, insert the next disk (wraps); hold 1.5 s = remove;
                    hold 10 s = setup network on (holding it during reset enters the ROM bootloader)
+    touch logo     the logo on the front: a tap is the next disk; a hold does what touch.hold says
     RFID tag       a printed floppy's tag on the reader puts its collection in; taking it away ejects
 
   Console commands live in the modules that own them (console::add); `help` lists them.
@@ -24,6 +25,7 @@
 
 #include <string>
 
+#include "activity_led.h"
 #include "api.h"
 #include "app.h"
 #include "button.h"
@@ -45,6 +47,7 @@
 #include "sound.h"
 #include "status_led.h"
 #include "storage.h"
+#include "touch_logo.h"
 #include "web.h"
 
 // ------------------------------------------------------------------ setup / loop
@@ -82,6 +85,8 @@ static void setup() {
   button::begin();
   gwdev::begin();
   statusled::begin();
+  activityled::begin();  // the front panel's red drive light
+  touchlogo::begin();    // the front panel's touch logo
   hwtest::begin();
   rfid::begin();  // the tag reader: its own task on core 1
   net::begin();  // Wi-Fi last: the drive works without it
@@ -131,13 +136,15 @@ static void loop() {
   media::poll();
   libstore::service();
   rfid::service();
+  touchlogo::service();  // after rfid: a tag's lockout applies to this pass's reading
   gwdev::logHostChanges();
   eventlog::service();
   statusled::service();
+  activityled::service();
   delay(2);
 }
 
-// The console, the button, the disk changer and the LED run in this task on core 1 (core 0
+// The console, the button, the touch logo, the disk changer and the LEDs run in this task on core 1 (core 0
 // belongs to the Greaseweazle protocol task, which owns USB).
 static void mainTask(void *) {
   setup();

@@ -31,20 +31,23 @@ struct Entry {
   uint32_t periodMs;
   uint32_t lastRun = 0;
   bool ran = false;
+  uint32_t watchedMs = 0, lastFast = 0;
 };
 std::mutex provMtx;
 std::vector<Entry> providers;
 }  // namespace
 
-void provide(const char *name, Provider fn, uint32_t periodMs) {
+void provide(const char *name, Provider fn, uint32_t periodMs, uint32_t watchedMs) {
+  if (watchedMs && watchedMs < 50) watchedMs = 50;
   std::lock_guard<std::mutex> l(provMtx);
   for (Entry &e : providers)
     if (e.name == name) {
       e.fn = std::move(fn);
       e.periodMs = periodMs < 250 ? 250 : periodMs;
+      e.watchedMs = watchedMs;
       return;
     }
-  providers.push_back({name, std::move(fn), periodMs < 250 ? 250 : periodMs});
+  providers.push_back({name, std::move(fn), periodMs < 250 ? 250 : periodMs, 0, false, watchedMs, 0});
 }
 
 void snapshot(JsonObject out) {
@@ -94,6 +97,7 @@ struct Client {
   uint32_t lastRx = 0, lastPing = 0;
   bool logGap = false;     // log lines were skipped: tell it before the next ones
   bool wantState = false;  // send every provider's state next tick
+  uint32_t watch = 0;      // providers watched (bit = index in state::providers)
   bool closing = false;
   std::deque<Msg> out;
   size_t pending = 0;  // bytes waiting in `out`
@@ -103,6 +107,7 @@ httpd_handle_t hd = nullptr;
 std::mutex mtx;
 Client cl[MAX_CLIENTS];
 std::atomic<bool> flushQueued{false};
+std::atomic<uint32_t> freshWatch{0};  // providers someone has just begun to watch: send them once
 uint32_t logCursor = 0;  // hub task only
 
 Client *findLocked(int fd) {
@@ -215,6 +220,19 @@ void handleText(int fd, const std::string &text) {
     if (Client *c = findLocked(fd)) {
       if ((mask & STATE) && !(c->topics & STATE)) c->wantState = true;
       c->topics = mask;
+    }
+  } else if (!strcmp(t, "watch")) {
+    uint32_t mask = 0;
+    {
+      std::lock_guard<std::mutex> l(state::provMtx);
+      for (JsonVariantConst v : d["names"].as<JsonArrayConst>())
+        for (size_t i = 0; i < state::providers.size() && i < 32; i++)
+          if (state::providers[i].watchedMs && state::providers[i].name == (v | "")) mask |= 1u << i;
+    }
+    std::lock_guard<std::mutex> l(mtx);
+    if (Client *c = findLocked(fd)) {
+      freshWatch |= mask & ~c->watch;
+      c->watch = mask;
     }
   } else if (!strcmp(t, "cmd")) {
     const long id = d["id"] | 0L;
@@ -414,6 +432,56 @@ void pumpState() {
   if (any) scheduleFlush();
 }
 
+// The watched providers, at their fast rate, to the clients that watch them.
+void pumpWatched() {
+  static std::map<std::string, std::string> last;  // hub task only
+  uint32_t watched = 0;
+  {
+    std::lock_guard<std::mutex> l(mtx);
+    for (const Client &c : cl)
+      if (c.fd >= 0 && (c.topics & STATE)) watched |= c.watch;
+  }
+  if (!watched) return;
+  const uint32_t now = millis();
+  const uint32_t fresh = freshWatch.exchange(0);
+  struct Due {
+    uint32_t bit;
+    std::string name;
+    state::Provider fn;
+  };
+  std::vector<Due> due;
+  {
+    std::lock_guard<std::mutex> l(state::provMtx);
+    for (size_t i = 0; i < state::providers.size() && i < 32; i++) {
+      state::Entry &e = state::providers[i];
+      const uint32_t bit = 1u << i;
+      if (!(watched & bit) || !e.watchedMs) continue;
+      // Half a tick early beats a whole tick late.
+      if (!(fresh & bit) && now - e.lastFast + TICK_MS / 2 < e.watchedMs) continue;
+      e.lastFast = now;
+      due.push_back({bit, e.name, e.fn});
+    }
+  }
+  bool any = false;
+  for (const Due &p : due) {
+    JsonDoc d;
+    p.fn(d.to<JsonObject>());
+    std::string s;
+    serializeJson(d, s);
+    std::string &old = last[p.name];
+    if (s == old && !(fresh & p.bit)) continue;
+    old = s;
+    const std::string frame = "{\"t\":\"state\",\"d\":{\"" + p.name + "\":" + s + "}}";
+    std::lock_guard<std::mutex> l(mtx);
+    for (Client &c : cl) {
+      if (c.fd < 0 || !(c.topics & STATE) || !(c.watch & p.bit) || c.pending > BACKLOG_MAX) continue;
+      enqueueLocked(c, HTTPD_WS_TYPE_TEXT, frame);
+      any = true;
+    }
+  }
+  if (any) scheduleFlush();
+}
+
 void keepalive() {
   const uint32_t now = millis();
   std::vector<int> drop;
@@ -446,6 +514,7 @@ void hubTask(void *) {
       lastState = now;
       pumpState();
     }
+    pumpWatched();
     if (now - lastKeep >= 1000) {
       lastKeep = now;
       keepalive();

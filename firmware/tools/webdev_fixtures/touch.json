@@ -1,0 +1,15 @@
+{
+ "ok": true,
+ "enabled": true,
+ "calibrated": true,
+ "delta": 3,
+ "benchmark": 15797,
+ "smooth": 15800,
+ "thresh": 160,
+ "release": 112,
+ "touched": false,
+ "test": false,
+ "sim": false,
+ "last": null,
+ "cal": null
+}

@@ -7,6 +7,7 @@
 //    shell then reloads the whole page: the drive may have new firmware). The drive sends its `sys` state every 2 s, so silence means it's gone: a
 //    restarting drive never closes its sockets, and the browser would wait minutes for TCP to
 //    notice. After 2 s of silence the page pings; after 4.5 s it drops the socket and reconnects.
+//  - live(name) asks for a provider at its fast rate while something shows it (a live meter).
 //  - cmd(line) runs a console line: over the WebSocket when it's open, else POST /api/console.
 import { api, contactAge, dev, noteContact, post } from './api.js';
 import { store } from './store.js';
@@ -16,6 +17,29 @@ const handlers = new Map();  // type -> Set(fn)
 let sock = null, open = false, backoff = 500, pollTimer = 0;
 let nextId = 1, guruShown = false, firstFw = null, pinged = false;
 const pending = new Map();  // cmd id -> {resolve, reject, timer}
+const watched = new Map();  // provider name -> how many want it fast
+
+function sendWatch() {
+  if (!open) return;  // sent again on (re)connecting
+  try { sock.send(JSON.stringify({ t: 'watch', names: [...watched.keys()] })); } catch { /* closing */ }
+}
+
+/**
+ * Asks the drive for a state provider at its fast rate (only providers that have one: touch,
+ * leds). Returns a function that stops asking; call it when the page or dialog is gone.
+ */
+export function live(name) {
+  watched.set(name, (watched.get(name) || 0) + 1);
+  if (watched.get(name) === 1) sendWatch();
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const n = watched.get(name) - 1;
+    if (n > 0) watched.set(name, n);
+    else { watched.delete(name); sendWatch(); }
+  };
+}
 
 /** on('log' | 'job' | 'rfid' | 'toast' | 'hello' | 'reconnect' | 'open' | 'close', fn) -> off(). */
 export function on(type, fn) {
@@ -54,6 +78,7 @@ function connect() {
     noteContact();
     clearTimeout(pollTimer);
     sock.send(JSON.stringify({ t: 'sub', topics: ['state', 'log', 'job', 'toast', 'rfid'] }));
+    if (watched.size) sendWatch();
     emit('open');
   };
   sock.onmessage = ev => {

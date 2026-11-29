@@ -24,6 +24,7 @@
 #include "media.h"
 #include "pins.h"
 #include "settings_nvs.h"
+#include "touch_logo.h"
 #include "web_ws.h"
 #include "webui.h"
 
@@ -684,6 +685,7 @@ void service() {
     webui::setCapability("rfid", found);
   }
   for (const TagEvent &e : ev) {
+    touchlogo::lockout(e.type == rfidtrack::Event::Arrived);  // the user's hand is at the slot
     if (e.type == rfidtrack::Event::Arrived) arrived(e.uid, e.sim);
     else left(e.uid, e.sim);
   }

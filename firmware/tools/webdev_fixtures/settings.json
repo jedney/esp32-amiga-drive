@@ -8,6 +8,20 @@
    "order": 10
   },
   {
+   "id": "touch",
+   "title": "Touch logo",
+   "tip": "Touch the Commodore logo on the front to change disks, like pressing the button.",
+   "icon": "touch",
+   "order": 15
+  },
+  {
+   "id": "leds",
+   "title": "Lights",
+   "tip": "The red drive light on the front panel.",
+   "icon": "led",
+   "order": 16
+  },
+  {
    "id": "sound",
    "title": "Sound",
    "tip": "The drive's mechanical sounds (needs the speaker, coming later).",
@@ -554,6 +568,126 @@
    "default": false,
    "advanced": true,
    "order": 0
+  },
+  {
+   "key": "touch.enabled",
+   "group": "touch",
+   "label": "Change disks by touch",
+   "tip": "Change disks by touching the logo.",
+   "type": "bool",
+   "value": true,
+   "default": true,
+   "order": 1
+  },
+  {
+   "key": "touch.hold",
+   "group": "touch",
+   "label": "When you hold it",
+   "tip": "What happens when you keep your finger on the logo for 1.5 seconds.",
+   "type": "enum",
+   "value": "nothing",
+   "default": "nothing",
+   "options": [
+    {
+     "value": "nothing",
+     "label": "Nothing",
+     "tip": "Only a tap does something: the next disk."
+    },
+    {
+     "value": "eject",
+     "label": "Eject",
+     "tip": "Holding the logo takes the disk out."
+    }
+   ],
+   "order": 2
+  },
+  {
+   "key": "touch.thresh",
+   "group": "touch",
+   "label": "Touch level",
+   "tip": "How big a change counts as a touch. Calibrate sets it; 0 means not calibrated.",
+   "type": "int",
+   "value": 160,
+   "default": 0,
+   "min": 0,
+   "max": 65535,
+   "step": 1,
+   "unit": "counts",
+   "advanced": true,
+   "order": 3
+  },
+  {
+   "key": "touch.calThresh",
+   "group": "touch",
+   "label": "Calibrated level",
+   "tip": "The touch level Calibrate measured: the sensitivity slider moves around it. Calibrate sets it.",
+   "type": "int",
+   "value": 160,
+   "default": 0,
+   "min": 0,
+   "max": 65535,
+   "step": 1,
+   "unit": "counts",
+   "advanced": true,
+   "order": 4
+  },
+  {
+   "key": "touch.quality",
+   "group": "touch",
+   "label": "Calibration quality",
+   "tip": "How clearly the logo felt a finger at the last calibration (8 or more is good). Calibrate sets it.",
+   "type": "int",
+   "value": 40,
+   "default": 0,
+   "min": 0,
+   "max": 999,
+   "step": 1,
+   "advanced": true,
+   "order": 5
+  },
+  {
+   "key": "touch.tapMs",
+   "group": "touch",
+   "label": "Shortest tap",
+   "tip": "How long a touch must last to count, so brushing past it does nothing.",
+   "type": "int",
+   "value": 80,
+   "default": 80,
+   "min": 30,
+   "max": 500,
+   "step": 1,
+   "unit": "ms",
+   "advanced": true,
+   "order": 6
+  },
+  {
+   "key": "touch.lockMs",
+   "group": "touch",
+   "label": "Pause after a tag",
+   "tip": "Ignore the logo for this long after a floppy's tag arrives or leaves, while your hand is at the slot.",
+   "type": "int",
+   "value": 2000,
+   "default": 2000,
+   "min": 0,
+   "max": 5000,
+   "step": 1,
+   "unit": "ms",
+   "advanced": true,
+   "order": 7
+  },
+  {
+   "key": "leds.front",
+   "group": "leds",
+   "label": "Drive light",
+   "tip": "How bright the red drive light is while the disk is read or written. 0 turns it off.",
+   "type": "int",
+   "value": 100,
+   "default": 100,
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "unit": "%",
+   "order": 1
   }
  ],
  "restartNeeded": false

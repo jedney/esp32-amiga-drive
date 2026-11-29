@@ -33,9 +33,10 @@ export const noteContact = () => { lastContact = performance.now(); };
 
 /**
  * api(path, {method, body, timeout}) -> the reply's JSON. Throws ApiError with a message for
- * the user. body: an object (sent as JSON).
+ * the user. body: an object (sent as JSON). keepalive: the request still goes out while the page
+ * is being closed.
  */
-export async function api(path, { method = 'GET', body, timeout = 15000, headers = {} } = {}) {
+export async function api(path, { method = 'GET', body, timeout = 15000, headers = {}, keepalive = false } = {}) {
   const h = { Accept: 'application/json', ...headers };
   if (method !== 'GET' && method !== 'HEAD') h['X-ARD'] = '1';
   if (body !== undefined) h['Content-Type'] = 'application/json';
@@ -43,7 +44,7 @@ export async function api(path, { method = 'GET', body, timeout = 15000, headers
   const timer = setTimeout(() => ctl.abort(), timeout);
   let r;
   try {
-    r = await fetch(path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, cache: 'no-store' });
+    r = await fetch(path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), signal: ctl.signal, cache: 'no-store', keepalive });
   } catch (e) {
     throw e.name === 'AbortError'
       ? new ApiError(0, 'timeout', "The drive didn't answer in time. Check it's switched on and on the network.")

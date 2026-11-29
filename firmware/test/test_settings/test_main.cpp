@@ -405,11 +405,11 @@ static void test_tip_required_and_rejections_listed() {
   std::string err;
   TEST_ASSERT_TRUE(r.rejected().empty());
   Def d = boolDef("sound.beep", "off");
-  d.tip.clear();
+  d.tip = "";
   TEST_ASSERT_FALSE(r.add(d, &err));
   TEST_ASSERT_TRUE(err.find("tip") != std::string::npos);
   d = boolDef("sound.beep", "off");
-  d.label.clear();
+  d.label = nullptr;  // refused like an empty one
   TEST_ASSERT_FALSE(r.add(d));
   TEST_ASSERT_FALSE(r.has("sound.beep"));
   TEST_ASSERT_FALSE(r.addGroup({"sound", "Sound", "", "speaker", 1}));
@@ -527,6 +527,41 @@ void test_big_text() {
   TEST_ASSERT_EQUAL(3500, (int)strlen(j["settings"][0]["default"] | ""));
 }
 
+// Labels and tips are kept as the caller's pointers, never copied (on the drive: literals), and
+// an enum's options live with the registry's nodes, in its allocator.
+static void test_text_not_copied() {
+  static const char *const LABEL = "A label too long to be kept inside a std::string";
+  static const char *const TIP = "A tip too long to be kept inside a std::string.";
+  CountingAllocator a;
+  jsonalloc::set(&a);
+  {
+    Registry r;
+    Def d = traceDef();
+    d.label = LABEL;
+    d.tip = TIP;
+    d.options = {{"off", LABEL, TIP}, {"on"}};
+    r.addGroup({"log", LABEL, TIP, "", 0});
+    TEST_ASSERT_TRUE(r.add(d));
+    TEST_ASSERT_EQUAL_PTR(LABEL, r.def("log.trace")->label);
+    TEST_ASSERT_EQUAL_PTR(TIP, r.def("log.trace")->tip);
+    TEST_ASSERT_EQUAL_PTR(TIP, r.def("log.trace")->options[0].tip);
+    TEST_ASSERT_EQUAL_PTR(LABEL, r.groups()[0].title);
+    const int before = a.live;
+    {
+      const Options copy = r.def("log.trace")->options;
+      TEST_ASSERT_EQUAL(before + 1, a.live);  // the array came from the registry's allocator
+    }
+    JsonDocument j;
+    TEST_ASSERT_FALSE(deserializeJson(j, r.toJson()));
+    TEST_ASSERT_EQUAL_STRING(LABEL, j["settings"][0]["label"]);
+    TEST_ASSERT_EQUAL_STRING(TIP, j["groups"][0]["tip"]);
+    TEST_ASSERT_EQUAL_STRING("on", j["settings"][0]["options"][1]["label"]);  // no label: the value
+    TEST_ASSERT_TRUE(j["settings"][0]["options"][1]["tip"].isNull());
+  }
+  TEST_ASSERT_EQUAL(0, a.live);
+  jsonalloc::set(nullptr);
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_big_text);
@@ -544,5 +579,6 @@ int main() {
   RUN_TEST(test_tip_required_and_rejections_listed);
   RUN_TEST(test_callbacks_after_save);
   RUN_TEST(test_min_length_and_check);
+  RUN_TEST(test_text_not_copied);
   return UNITY_END();
 }

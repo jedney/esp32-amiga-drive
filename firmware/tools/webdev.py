@@ -25,6 +25,7 @@ import json
 import mimetypes
 import os
 import sys
+import time
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,6 +40,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
     mock = False
     origins = ()
     server_version = "webdev"
+    cal = None       # the mock touch calibration: (step, when it began)
+    test = False     # the mock's test mode
+    flash = 0.0      # when the mock's flash test began
 
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.command, fmt % args))
@@ -182,6 +186,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "added": "", "updated": "", "missing": False, "inserted": False, "inSets": 0, "keywords": [], "notes": "",
                 "label": "", "collections": [], "candidates": [], **extra}
 
+    def mock_touch(self):
+        """The touch provider, moving: a finger comes and goes every 4 seconds; calibration steps take 3 s."""
+        t = self.load("touch")
+        now = time.time()
+        step = Handler.cal[0] if Handler.cal else None
+        finger = step == "touch" or (step is None and now % 4 < 1.2)
+        delta = (400 if finger else 0) + int(5 * ((now * 7) % 2 - 1))
+        t.update(delta=delta, smooth=t["benchmark"] + delta, touched=finger and delta >= t["thresh"], test=Handler.test)
+        if Handler.test:
+            t["last"] = {"kind": "tap", "at": int(now // 4) * 4000}
+        if Handler.cal:
+            done = min(100, int((now - Handler.cal[1]) / 3 * 100))
+            result = {"grade": "good", "usable": True, "signal": 400, "noise": 10, "quality": 40, "thresh": 160,
+                      "message": "Good: the logo feels your finger clearly."} if step == "touch" and done >= 100 else None
+            t["cal"] = {"step": step, "progress": done, "result": result}
+        return t
+
+    def mock_leds(self):
+        since = time.time() - Handler.flash
+        on = int(since / 0.3) % 2 == 1 if since < 2.1 else time.time() % 3 < 1
+        return {"front": {"on": on, "duty": 100, "onCount": 12, "onMs": 3400}}
+
     def label_picture(self, path):
         """GET /api/labels/<id>[?thumb=1]: the pretend server's drawn label (collections with label: true)."""
         parts = path.strip("/").split("/")
@@ -202,6 +228,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name = path[len("/api/"):].strip("/").replace("/", "_") or "index"
         if self.command in ("GET", "HEAD") and self.label_picture(path):
             return
+        if self.command in ("GET", "HEAD") and path == "/api/touch":
+            return self.reply(200, self.mock_touch())
+        if self.command in ("GET", "HEAD") and path == "/api/state":
+            return self.reply(200, dict(self.load("state"), touch=self.mock_touch(), leds=self.mock_leds()))
         if self.command in ("GET", "HEAD"):
             f = os.path.join(FIXTURES, name + ".json")
             if not os.path.isfile(f):
@@ -226,6 +256,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.error(400, "bad_json", "The dev server couldn't read that request (it isn't a JSON object).")
         if path == "/api/settings" and self.command == "PATCH":
             return self.reply(200, {"changed": list(req), "restart": False, "restartNeeded": False})
+        if path == "/api/touch/calibrate":
+            Handler.cal = None if req.get("step") == "cancel" else (req.get("step"), time.time())
+        if path == "/api/touch/calibrate/save":
+            Handler.cal = None
+            return self.reply(200, {"ok": True, "message": "Calibration saved: the signal is good."})
+        if path == "/api/touch/test":
+            Handler.test = bool(req.get("on"))
+        if path == "/api/leds/test":
+            Handler.flash = time.time()
         if path == "/api/console":
             return self.reply(200, {"ok": True, "text": f"(mock) {req.get('line', '')}\n", "truncated": False})
         if path == "/api/time":

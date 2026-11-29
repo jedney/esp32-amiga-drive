@@ -522,6 +522,22 @@
   .gap-warn { grid-column: 2; }
   @container shell (width < 640px) { .gap-warn { grid-column: 1; } }
 
+  /* ---------------------------------------------------------------- Touch logo and drive light */
+  .lamp-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .lamp { width: 14px; height: 14px; flex: none; border-radius: 50%; box-shadow: var(--bevel-in); background: var(--window); }
+  .lamp[data-on] { background: var(--read); }
+  .lamp.red[data-on] { background: var(--write); }
+  .tm-bar { position: relative; height: 24px; max-width: 32rem; box-shadow: var(--bevel-in); background: var(--window); }
+  .tm-bar i { position: absolute; top: var(--bw); bottom: var(--bw); }
+  .tm-bar .tm-fill { left: var(--bw); max-width: calc(100% - 2 * var(--bw)); background: var(--pen-fill); }
+  .tm-bar .tm-thresh, .tm-bar .tm-release { width: 3px; margin-left: -2px; background: var(--pen-text); }
+  .tm-bar .tm-release { opacity: 0.45; }
+  .tl-meter { margin: 12px 0; }
+  .tm-raw { overflow-wrap: anywhere; }
+  .tl-ends { display: flex; justify-content: space-between; gap: 8px; max-width: 32rem; }
+  .tl-level { max-width: 32rem; }
+  .tl-events { list-style: none; padding: 0; white-space: pre-wrap; }
+
   /* ---------------------------------------------------------------- the setup wizard */
   dialog.wizard { width: min(36rem, calc(100vw - 2 * var(--gutter))); }
   dialog.wizard .req-body { max-height: 70vh; overflow: auto; }

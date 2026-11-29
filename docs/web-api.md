@@ -123,7 +123,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `t` | Fields | When |
 |---|---|---|
 | `hello` | `fw`, `rev` (as the `rev` provider) | On connect |
-| `state` | `d: {<provider>: {...}}`; `full: true` on the first one after subscribing | Every 250 ms check, only the providers whose state changed |
+| `state` | `d: {<provider>: {...}}`; `full: true` on the first one after subscribing | Every 250 ms check, only the providers whose state changed; a watched provider also at its fast rate, one provider a frame |
 | `log` | `lines` (as `/api/log`), `gap: true` if lines were skipped | Every 100 ms while there are new lines (frames under 8 KB). New lines only: fetch history with `GET /api/log`. |
 | `cmdout` | `id`, `ok`, `text`; `busy: true` if no worker was free | Reply to `cmd` |
 | `toast` | `level` (`info`, `error`), `text` | Events for the user: "Joined …"; "Lemmings (disk 1) inserted from its tag." and the errors of a tag that can't put its collection in; a disk going in ("Disk 2 of 4 of dpaint is in.", or an error when its file can't be read); "Disk ejected." (only when no other disk follows); "Changes saved." (only when saving took more than 1 s); an error when a save fails. Drive toasts are raised from the drive's event log in the main loop, never in the USB task. |
@@ -137,13 +137,14 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 |---|---|---|
 | `sub` | `topics`: any of `state`, `log`, `job`, `toast`, `rfid` | Replaces the subscription. Nothing but `hello` and replies is sent before it. |
 | `cmd` | `id` (number), `line` | Runs a console line in a web worker (as `POST /api/console`) |
+| `watch` | `names`: provider names | Sends those providers at their fast rate (`touch`, `leds`: every 100 ms while they change), to this client only; replaces the previous list, `[]` stops. Needs the `state` subscription. Other names are ignored. |
 | `ping` | | |
 
 **Flow control.** A client more than 64 KB behind skips log lines and then gets `{"t":"log","gap":true}`. A client that takes nothing for 2 s, or sends nothing (not even a pong) for 60 s, is closed; the server pings every 20 s (browsers answer automatically). Frames larger than 2 KB from a client close it.
 
 **Liveness (the web UI).** `sys` changes every 2 s, so a subscribed client always hears from the drive within 2 s. The web UI sends `ping` after 2 s of silence, shows the Guru Meditation band after 3 s, and drops the socket and reconnects after 4.5 s: a restarting drive never closes its sockets, and TCP alone takes minutes to notice. When contact returns after the band, the page reloads itself: the drive may have new firmware with a new web UI.
 
-**State providers** (`state::provide(name, fn, periodMs)` in the owning module; a new feature gets live data this way with no hub changes):
+**State providers** (`state::provide(name, fn, periodMs, watchedMs)` in the owning module; a new feature gets live data this way with no hub changes):
 
 | Provider | Fields | Checked |
 |---|---|---|
@@ -156,6 +157,8 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `sd` | `present`, `mounted`, `ejected` (safely removed, still in), `type` (`SDSC`, `SDHC`, `SDXC`), `name`, `fs` (`FAT32`…), `sizeMB`, `freeMB`, `cardMB`, `mhz`, `forced` (the clock is above what the card agreed to), `error` (why a card that's there can't be used, plain language) | 500 ms |
 | `storage` | `orphans` (changes waiting for an SD card that was taken out), `orphanSectors`, `jobs` (a move is queued or running) | 500 ms |
 | `catalogue` | `present`, `version`, `records`, `crcOk` (`null` until the boot-time check has run) | 1 s |
+| `touch` | The touch logo (§13, `GET /api/touch`) | 1 s; 100 ms watched |
+| `leds` | `front: {on, duty` (`leds.front`, %), `onCount` (times it came on since boot), `onMs` (time lit)`}` | 1 s; 100 ms watched |
 | `rfid` | `enabled`, `reader: {found` (a reader answered since power-up), `ok`, `state` (`starting`, `ready`, `not_responding`, `off`), `version` (`"0x92"`), `chip`, `errors`, `collisions}`, `present` (`null`, or the tag on the reader: `{uid, bytes, atqa, sak, kind, sim, mapped}`; `mapped` is `null` for a tag that isn't linked, else `{coll, collName, disk, of, nickname, trashed}`), `sim` (a simulated tag is set) | 250 ms |
 
 ## 6. Drive (DF0)
@@ -503,3 +506,29 @@ Stops the running job (the request to OpenAI is closed; nothing is kept). → `{
 **Settings** (group `labels`): `labels.key` (secret), `labels.model`, `labels.quality` (`low`, `medium`, `high`, `auto`), `labels.refs`, `labels.style`, `labels.endpoint` (advanced), `labels.brief`, `labels.content` (advanced, text).
 
 **Console:** `labels`, `labels make <coll>`, `labels cancel`, `labels prompt <coll>` (the fields and references; not the prompt itself).
+
+## 13. Front panel: touch logo and drive light
+
+DESIGN §18. Settings: group `touch` (`touch.enabled`, `touch.hold` `nothing`/`eject`, and advanced `touch.thresh`, `touch.calThresh`, `touch.quality`, `touch.tapMs`, `touch.lockMs`) and `leds.front` (0–100 %). Console: `touch`, `led`.
+
+### `GET /api/touch`
+The `touch` provider:
+`{"ok": true, "enabled": true, "calibrated": true, "delta": 3, "benchmark": 15797, "smooth": 15800, "thresh": 160, "release": 112, "touched": false, "test": false, "sim": false, "last": {"kind": "tap", "at": 123456} | null, "cal": {"step": "touch", "progress": 100, "result": {…} | null} | null}`
+- `ok`: the touch sensor started. `delta` = `smooth` − `benchmark`, raw counts, a touch positive.
+- `last`: the last event (`tap`, `hold`, `stuck`, `ignored` for one during a tag's lockout) and when, in ms since boot. Not updated during a calibration, or with `touch.enabled` off outside test mode.
+- `cal`: `null` unless a calibration is open or has a result. `step` `idle` or `touch`, `progress` 0–100. `result` (after the touch step): `{"grade": "good" | "weak" | "too_weak" | "unsteady", "usable": true, "signal": 400, "noise": 10, "quality": 40, "thresh": 160, "message": "<plain language>"}`.
+
+### `POST /api/touch/calibrate` `{"step": "idle" | "touch" | "cancel"}`
+Starts 3 s of sampling for the step and returns at once; follow `cal` in the provider. `400 invalid`: another step name, `touch` before `idle`, or no sensor (and no simulation).
+
+### `POST /api/touch/calibrate/save`
+Saves `touch.thresh`, `touch.calThresh` and `touch.quality` from the last result → `{"ok", "message"}`. `400 invalid` without a result, or for a `too_weak` or `unsteady` one (the message says what to do).
+
+### `POST /api/touch/test` `{"on": true}`
+Test mode: touches are reported (provider, toast "Logo: tap" / "Logo: hold") and do nothing else. Ends after 5 minutes.
+
+### `POST /api/touch/sim` `{"delta": 500, "noise": 10, "ms": 200}` / `{"delta": null}`
+For tests: replaces the sensor's reading with `delta` plus `noise` counts peak to peak (default 0). `ms` (up to 60000): it ends by itself after that long, timed on the drive. `delta: null` ends it. Never saved.
+
+### `POST /api/leds/test`
+Flashes the drive light 3 times → `{"ok", "message"}`; `409 off` when `leds.front` is 0.

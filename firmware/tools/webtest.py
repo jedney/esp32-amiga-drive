@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W51).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W51, W56-W59).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -17,6 +17,8 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import traceback
 import zlib
@@ -1699,13 +1701,288 @@ class T:
         finally:
             self.drop_label_coll(disk, coll)
 
+    # ------------------------------------------------------------ front panel
+    TOUCH_KEYS = ("touch.thresh", "touch.calThresh", "touch.quality", "touch.hold", "touch.enabled", "touch.lockMs",
+                  "touch.tapMs")
+
+    def touch_save(self):
+        return {k: self.setting(k)["value"] for k in self.TOUCH_KEYS}
+
+    def patch(self, values):
+        r = self.send("PATCH", "/api/settings", values)
+        check(r.status_code == 200, f"PATCH {values}: {r.status_code} {r.text[:200]}")
+
+    def touch(self):
+        r = self.get("/api/touch")
+        check(r.status_code == 200, f"GET /api/touch {r.status_code}")
+        return r.json()
+
+    def touch_sim(self, delta, noise=0, ms=0):
+        body = {"delta": delta, "noise": noise}
+        if ms:
+            body["ms"] = ms
+        r = self.send("POST", "/api/touch/sim", body)
+        check(r.status_code == 200, f"touch sim {body}: {r.status_code} {r.text[:200]}")
+
+    def tap(self, ms=200, delta=500):
+        """A simulated touch of exactly ms (the drive times it), and long enough after for it to end."""
+        self.touch_sim(delta, ms=ms)
+        time.sleep(ms / 1000 + 0.4)
+
+    def touch_done(self, before):
+        self.send("POST", "/api/touch/sim", {"delta": None})
+        self.send("POST", "/api/touch/calibrate", {"step": "cancel"})
+        self.send("POST", "/api/touch/test", {"on": False})
+        self.patch(before)
+        time.sleep(2)  # a disk change under way
+        self.restore_drive()
+
+    def two_disks(self):
+        self.insert("twodisk", 1)
+        self.wait_drive(lambda d: d["set"] == "twodisk" and d["disk"] == 1 and d["present"])
+
+    def disk_stays(self, disk, why, wait=2.5):
+        time.sleep(wait)
+        d = self.drive_state()
+        check(d["present"] and d["set"] == "twodisk" and d["disk"] == disk, f"{why}: {d['set']} disk {d['disk']}, present {d['present']}")
+
+    def W56(self):
+        """touch logo: nothing uncalibrated; a tap is the next disk; a brush is nothing; a hold does what touch.hold says"""
+        before = self.touch_save()
+        try:
+            self.patch({"touch.thresh": 0, "touch.hold": "nothing", "touch.enabled": True, "touch.tapMs": 80})
+            self.two_disks()
+            check(not self.touch()["calibrated"], "calibrated with touch.thresh 0")
+            self.tap()
+            self.disk_stays(1, "uncalibrated, a tap changed the disk")
+            self.patch({"touch.thresh": 200})
+            time.sleep(0.5)
+            t = self.touch()
+            check(t["calibrated"] and t["thresh"] == 200 and t["release"] == 140, f"state {t}")
+            self.tap()
+            self.wait_drive(lambda d: d["disk"] == 2 and d["present"])
+            check(self.touch()["last"]["kind"] == "tap", "last isn't a tap")
+            self.tap(50)
+            self.disk_stays(2, "a 50 ms brush changed the disk")
+            self.tap(1700)
+            check(self.touch()["last"]["kind"] == "hold", "last isn't a hold")
+            self.disk_stays(2, "a hold changed something with touch.hold=nothing")
+            self.patch({"touch.enabled": False})
+            self.tap()
+            self.disk_stays(2, "turned off, a tap changed the disk")
+            self.patch({"touch.enabled": True, "touch.hold": "eject"})
+            self.tap(1700)
+            self.wait_drive(lambda d: not d["present"] and not d["set"])
+            return "uncalibrated ignored; 200 ms: next disk; 50 ms: nothing; 1.7 s: nothing, then eject with touch.hold=eject; off: nothing"
+        finally:
+            self.touch_done(before)
+
+    def W57(self):
+        """touch logo: ignored while a tag arrives (until touch.lockMs); test mode reports and does nothing; the fast watch"""
+        before = self.touch_save()
+        uid = "0F0F0F0F"
+        w = None
+        try:
+            self.patch({"touch.thresh": 200, "touch.hold": "nothing", "touch.enabled": True, "touch.lockMs": 3000})
+            self.two_disks()
+            w = self.rfid_ws()
+            self.sim(uid)  # an unknown tag: it locks the logo out and changes nothing
+            check(self.ws_until(w, lambda m: m["t"] == "rfid" and m.get("event") == "arrived", 4), "the tag didn't arrive")
+            self.tap()
+            check(self.touch()["last"]["kind"] == "ignored", f"within lockMs: {self.touch()['last']}")
+            self.disk_stays(1, "a touch just after a tag changed the disk", 1.5)
+            time.sleep(1.5)
+            self.tap()
+            self.wait_drive(lambda d: d["disk"] == 2 and d["present"])
+            self.sim(None)
+            time.sleep(5)  # the tag leaves (1.5 s), and its lockout passes
+            w.close()
+            w = self.ws(timeout=1)
+            json.loads(w.recv())
+            w.send(json.dumps({"t": "sub", "topics": ["state", "toast"]}))
+            r = self.send("POST", "/api/touch/test", {"on": True})
+            check(r.status_code == 200 and self.touch()["test"], f"test mode {r.status_code}")
+            at = self.touch()["last"]["at"]
+            self.touch_sim(500, ms=200)
+            m = self.ws_until(w, lambda m: m["t"] == "toast" and m["text"] == "Logo: tap", 4)
+            check(m, "no toast 'Logo: tap'")
+            last = self.touch()["last"]
+            check(last["kind"] == "tap" and last["at"] != at, f"test mode didn't report the tap: {last}")
+            self.disk_stays(2, "test mode changed the disk")
+
+            def count(watch, seconds=2.0):
+                self.touch_sim(50, noise=40)  # below the touch level, and always changing
+                w.send(json.dumps({"t": "watch", "names": watch}))
+                time.sleep(0.3)
+                end = time.time() + 0.2
+                while time.time() < end:
+                    w.recv()
+                n, end = 0, time.time() + seconds
+                while time.time() < end:
+                    try:
+                        m = json.loads(w.recv())
+                    except websocket.WebSocketTimeoutException:
+                        continue
+                    n += m["t"] == "state" and "touch" in m["d"]
+                return n / seconds
+
+            fast = count(["touch"])
+            slow = count([])
+            check(fast >= 6, f"watched, only {fast:.1f} touch updates a second")
+            check(slow <= 1.5, f"not watched, {slow:.1f} touch updates a second")
+            r = self.send("POST", "/api/touch/test", {"on": False})
+            check(r.status_code == 200 and not self.touch()["test"], "test mode stays on")
+            return (f"ignored for lockMs after a tag, then works; test mode: toast and state, disk unchanged; "
+                    f"{fast:.1f} updates/s watched, {slow:.1f}/s not")
+        finally:
+            if w:
+                w.close()
+            self.sim(None)
+            self.touch_done(before)
+
+    def calibrate(self, step, timeout=8):
+        r = self.send("POST", "/api/touch/calibrate", {"step": step})
+        check(r.status_code == 200, f"calibrate {step}: {r.status_code} {r.text[:200]}")
+        end = time.time() + timeout
+        while time.time() < end:
+            c = self.touch()["cal"]
+            if c and c["step"] == step and c["progress"] >= 100 and (step == "idle" or c["result"]):
+                return c["result"]
+            time.sleep(0.25)
+        raise Fail(f"calibration step {step} never finished: {self.touch()['cal']}")
+
+    def W58(self):
+        """touch logo calibration: a good signal saves its level; a weak one is refused in plain language"""
+        before = self.touch_save()
+        try:
+            self.patch({"touch.thresh": 0, "touch.calThresh": 0, "touch.quality": 0})
+            self.send("POST", "/api/touch/calibrate", {"step": "cancel"})
+            j = self.error_shape(self.send("POST", "/api/touch/calibrate/save"), 400, "invalid")
+            check("Calibrate first" in j["message"], j["message"])
+            j = self.error_shape(self.send("POST", "/api/touch/calibrate", {"step": "touch"}), 400, "invalid")
+            check("nothing touching" in j["message"], j["message"])
+            self.touch_sim(0, noise=10)
+            self.calibrate("idle")
+            self.touch_sim(400)
+            res = self.calibrate("touch")
+            check(res["grade"] == "good" and 155 <= res["thresh"] <= 165, f"result {res}")
+            r = self.send("POST", "/api/touch/calibrate/save")
+            check(r.status_code == 200, f"save {r.status_code} {r.text[:200]}")
+            th, q = self.setting("touch.thresh")["value"], self.setting("touch.quality")["value"]
+            check(th == res["thresh"] == self.setting("touch.calThresh")["value"] and q >= 8, f"saved thresh {th}, quality {q}")
+            check(self.touch()["cal"] is None, "the calibration stays open after saving")
+            self.touch_sim(0, noise=10)
+            self.calibrate("idle")
+            self.touch_sim(25)
+            res = self.calibrate("touch")
+            check(res["grade"] == "too_weak" and not res["usable"], f"weak signal: {res}")
+            j = self.error_shape(self.send("POST", "/api/touch/calibrate/save"), 400, "invalid")
+            check("hardly notices your finger" in j["message"], j["message"])
+            check(self.setting("touch.thresh")["value"] == th, "a refused save changed the level")
+            return f"good signal: level {th}, quality {q}, saved; a weak one refused: '{j['message'][:50]}...'"
+        finally:
+            self.touch_done(before)
+
+    def leds(self):
+        return self.get("/api/state").json()["leds"]["front"]
+
+    def run_gw(self, args):
+        p = subprocess.run(f"{self.gw} {args}", shell=True, capture_output=True, text=True, timeout=300)
+        check(p.returncode == 0, f"gw {args}: {p.stdout[-300:]} {p.stderr[-300:]}")
+
+    def W59(self):
+        """drive light: lit by gw read and gw write, not by saving the cache; brightness 0; the flash test"""
+        if not self.gw:
+            raise Fail("needs --gw \"<command that runs gw>\" (the Greaseweazle tools) and the emulator closed")
+        before = self.setting("leds.front")["value"]
+        r = self.send("POST", "/api/disks/blank", {"name": "W59 target", "volume": "W59", "location": "internal"})
+        check(r.status_code == 201, f"blank {r.status_code}")
+        disk = r.json()["id"]
+        tmp = tempfile.mkdtemp()
+        out = os.path.join(tmp, "w59.adf")
+        src = os.path.join(tmp, "w59_src.adf")  # random data: every sector written differs, so there is something to save
+        with open(src, "wb") as f:
+            f.write(os.urandom(901120))
+        tracks = '--tracks "c=0-4"'
+        try:
+            self.patch({"leds.front": 100})
+            check(self.send("POST", f"/api/disks/{disk}/insert").status_code == 200, "insert")
+            self.wait_drive(lambda d: d["present"])
+            a = self.leds()
+            self.run_gw(f'read --format amiga.amigados {tracks} "{out}"')
+            time.sleep(0.5)
+            b = self.leds()
+            check(b["onCount"] > a["onCount"] and not b["on"], f"read: {a} -> {b}")
+            # The cache is saved 1.5 s after the last write, which may be before gw has exited: watch
+            # the state while gw runs and until everything is saved.
+            samples = []  # (time, the status LED, the drive light, its onCount)
+            done = threading.Event()
+
+            def watch():
+                end = None
+                while end is None or time.time() < end:
+                    st = self.s.get(self.base + "/api/state", timeout=TIMEOUT).json()
+                    dr, fl = st["drive"], st["leds"]["front"]
+                    samples.append((time.time(), dr["led"], fl["on"], fl["onCount"]))
+                    if done.is_set() and end is None:
+                        end = time.time() + 60
+                    if end is not None and not dr["unsavedSectors"] and dr["led"] != "saving":
+                        break
+                    time.sleep(0.05)
+
+            t = threading.Thread(target=watch)
+            t.start()
+            try:
+                self.run_gw(f'write --format amiga.amigados {tracks} "{src}"')
+            finally:
+                done.set()
+                t.join(90)
+            time.sleep(0.5)
+            e = self.leds()
+            check(e["onCount"] > b["onCount"], f"write: {b} -> {e}")
+            saving = [x for x in samples if x[1] == "saving"]
+            check(saving, f"the cache was never seen being saved ({len(samples)} samples)")
+            check(not any(x[2] for x in saving), "the drive light was on while the status LED showed saving")
+            # After the last read or write, the light stays dark while the cache goes to storage.
+            tail = []
+            for x in reversed(samples):
+                if x[1] in ("red", "green"):
+                    break
+                tail.append(x)
+            check(tail and all(x[3] == e["onCount"] and not x[2] for x in tail),
+                  f"the light came on after the last write: {tail[:3]}")
+            self.patch({"leds.front": 0})
+            self.run_gw(f'read --format amiga.amigados {tracks} "{out}"')
+            f = self.leds()
+            check(f["onCount"] == e["onCount"] and f["duty"] == 0, f"brightness 0: {e} -> {f}")
+            j = self.error_shape(self.send("POST", "/api/leds/test"), 409, "off")
+            self.patch({"leds.front": 100})
+            time.sleep(0.5)
+            g = self.leds()
+            check(self.send("POST", "/api/leds/test").status_code == 200, "flash test")
+            time.sleep(2.8)
+            h = self.leds()
+            check(h["onCount"] - g["onCount"] == 3, f"flash test: {g} -> {h}")
+            check(800 <= h["onMs"] - g["onMs"] <= 1100, f"flash test lit for {h['onMs'] - g['onMs']} ms")
+            return (f"read +{b['onCount'] - a['onCount']}, write +{e['onCount'] - b['onCount']}, dark in all "
+                    f"{len(saving)} samples while saving; 0 %: none ('{j['message'][:30]}...'); flash test +3, "
+                    f"{h['onMs'] - g['onMs']} ms lit")
+        finally:
+            self.patch({"leds.front": before})
+            self.send("POST", "/api/drive/eject")
+            time.sleep(1)
+            self.send("POST", "/api/drive/sync")
+            self.purge(disk)
+            time.sleep(1)
+            self.restore_drive()
+
     @staticmethod
     def png_chunk(kind, data):
         import struct
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-ALL = [f"W{i}" for i in range(1, 52)]
+ALL = [f"W{i}" for i in range(1, 52)] + [f"W{i}" for i in range(56, 60)]  # W52-W55: not yet written
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 
@@ -1733,7 +2010,7 @@ def main():
     ap.add_argument("--uart", default="COM15", help="the UART console port, for W8")
     ap.add_argument("--loop", type=float, help="repeat W1-W7 for this many seconds")
     ap.add_argument("--fake-port", type=int, default=8089, help="the port of the pretend OpenAI server the label checks start (W47-W49)")
-    ap.add_argument("--gw", help='the command that runs the Greaseweazle tools, for W41 (e.g. "python gw.py")')
+    ap.add_argument("--gw", help='the command that runs the Greaseweazle tools, for W41 and W59 (e.g. "python gw.py")')
     a = ap.parse_args()
     host = a.host
     if host.endswith(".local"):  # resolve once: Windows mDNS lookups are slow

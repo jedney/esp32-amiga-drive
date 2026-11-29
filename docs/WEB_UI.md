@@ -16,13 +16,14 @@ The drive's admin page: `firmware/web/`, packed into the firmware at build time 
 index.html            the shell markup; the theme and font are applied before anything is drawn
 app.js                the shell: menu, status chips, page routing, start-up
 core/api.js           api(path, {method, body, timeout}), get/post/patch/put/del, upload(path, file, {onProgress}); ApiError
-core/ws.js            the WebSocket: on(type, fn), cmd(line), start(); polling fallback; the Guru band
+core/ws.js            the WebSocket: on(type, fn), cmd(line), live(provider), start(); polling fallback; the Guru band
 core/store.js         store.watch(path, fn), store.get(path); signal()
 core/router.js        navigate(path), href(path) (keeps ?ws= / ?mock=), start(fn)
 core/registry.js      registerPage({...}), the manifest from GET /api/ui, page modules loaded on first use
 core/tips.js          the shared tooltip, long press, help mode
 core/ui.js            requester(), toast(), busy(), guru(), copyText(), esc(), icon(), formatBytes(), formatDuration(), timeAgo(), debounce()
-core/wizard.js        first-time setup: offerWizard() (on the setup network, no saved Wi-Fi, ui.wizardDone off), showWizard()
+core/wizard.js        step-by-step dialogs: first-time setup (offerWizard(), showWizard()), the touch logo's calibration
+                        (calibrateTouch()) and its live meter (touchMeter())
 core/uploads.js       UploadQueue (files, folders, .adz, .zip in; size, CRC32, volume, duplicate, catalogue; one upload at a time),
                         proposeCollections(), missingText(), volumeName()
 core/catalogue.js     lookup(crc), search(text), entry(id) (cached), artwork(entry), describe(title), diskOf(n, of); empty without the catalogue
@@ -48,14 +49,14 @@ Declare it in the owning module's `begin()`. It appears under its group on the S
 ```cpp
 settings::Def d;
 d.key = "sound.volume";            // group.name, at most 15 characters
-d.label = "Volume";                // required
-d.tip = "How loud the drive sounds are.";   // required: the registry refuses a setting without one
+d.label = "Volume";                // required; a literal (the registry keeps the pointer)
+d.tip = "How loud the drive sounds are.";   // required (a literal): the registry refuses a setting without one
 d.type = settings::Type::Int; d.def = "60"; d.min = 0; d.max = 100; d.unit = "%";
 settings::registry().add(d);
 ```
 A new group: `registry().addGroup({"sound", "Sound", "<tip>", "<icon>", order})`. Gadgets by type: bool → check gadget; int → slider + number; enum → cycle gadget (≤ 4 options) or a select; string → text field; text → text area; secret → password field with a set/not set badge and Clear; list → an editable list. `advanced` hides it behind "Show advanced settings"; `restart` and `session` show badges.
 
-A group can have a **panel** above its generic form (`pages/settings-panels.js`, `PANELS[group] = {skip, build(box, form)}`): Wi-Fi (status, scan and join, forget), Network access (an allowlist editor that shows each range's meaning and warns before this browser would be locked out), Sound (a note), Drive (a warning under eject gaps below 1000 ms), Time (the drive's clock). `skip` lists keys the panel draws itself, left out of the form (`<ard-settings-form skip="net.allow">`). `build()` returns `{show(page)}`, run each time the tab is shown; `form.field(key)` gives a setting's `<ard-field>` once the form fires `rendered`.
+A group can have a **panel** above its generic form (`pages/settings-panels.js`, `PANELS[group] = {skip, build(box, form)}`): Wi-Fi (status, scan and join, forget), Network access (an allowlist editor that shows each range's meaning and warns before this browser would be locked out), Sound (a note), Drive (a warning under eject gaps below 1000 ms), Time (the drive's clock), Touch logo (status, live meter, Calibrate wizard, sensitivity, test mode) and Lights (a lamp that mirrors the drive light, Flash the drive light). `skip` lists keys the panel draws itself, left out of the form (`<ard-settings-form skip="net.allow">`). `build()` returns `{show(page)}`, run each time the tab is shown; `form.field(key)` gives a setting's `<ard-field>` once the form fires `rendered`.
 
 To veto a change in the page (a warning first), register a save check:
 ```js
@@ -74,7 +75,7 @@ It's listed by `GET /api/console/commands` (Console page: Tab completion and the
 ```cpp
 state::provide("sd", [](JsonObject o) { o["mounted"] = sdcard::mounted(); o["freeMB"] = …; }, 500);
 ```
-In the page: `this.watch('sd.freeMB', free => …)`. A page that lists library records refetches them when `library.rev` changes (`this.watch('library.rev', () => this.load())`, as `pages/trash.js` does): the provider carries only counts. The screen bar shows an `sd` chip (`drawSd()` in `app.js`: free space, "none", "unusable", "safe to remove") as soon as its provider exists, and an `rfid` chip (`drawRfid()`) once a reader has answered or a simulated tag is on it. WebSocket messages other than state go to `on(type, fn)` (`core/ws.js`): `app.js` turns an `rfid` message about an unknown tag into a toast with a "Link it…" action. Long jobs report through WebSocket `job` messages: a page listens with `this._offs.push(on('job', fn))` (`core/ws.js`), as `pages/storage.js` does for moves.
+In the page: `this.watch('sd.freeMB', free => …)`. A live meter gives the provider a fast rate too (`state::provide(name, fn, 1000, 100)`), and the page asks for it while it shows: `this._offs.push(live('touch'))` (`core/ws.js`). A page that lists library records refetches them when `library.rev` changes (`this.watch('library.rev', () => this.load())`, as `pages/trash.js` does): the provider carries only counts. The screen bar shows an `sd` chip (`drawSd()` in `app.js`: free space, "none", "unusable", "safe to remove") as soon as its provider exists, and an `rfid` chip (`drawRfid()`) once a reader has answered or a simulated tag is on it. WebSocket messages other than state go to `on(type, fn)` (`core/ws.js`): `app.js` turns an `rfid` message about an unknown tag into a toast with a "Link it…" action. Long jobs report through WebSocket `job` messages: a page listens with `this._offs.push(on('job', fn))` (`core/ws.js`), as `pages/storage.js` does for moves.
 
 ### 2.4 A new page
 1. **Firmware**, in the feature's `begin()`:

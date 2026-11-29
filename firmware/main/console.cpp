@@ -83,7 +83,7 @@ void printSetting(Out &out, const Def &d, const std::string &v) {
   std::string note;
   if (d.session) note = "  (until restart)";
   else if (d.restart) note = "  (needs a restart)";
-  out.printf("  %-16s %-18s %s%s\n", d.key.c_str(), shown(d, v).c_str(), d.label.c_str(), note.c_str());
+  out.printf("  %-16s %-18s %s%s\n", d.key.c_str(), shown(d, v).c_str(), d.label, note.c_str());
 }
 
 bool cmdGet(const Args &a, Out &out) {
@@ -93,7 +93,7 @@ bool cmdGet(const Args &a, Out &out) {
     const std::string v = r.get(what);
     out.printf("%s = %s", d->key.c_str(), shown(*d, v).c_str());
     if (d->type != Type::Secret) out.printf("  (default %s)", shown(*d, d->def).c_str());
-    out.printf("\n  %s: %s\n", d->label.c_str(), d->tip.c_str());
+    out.printf("\n  %s: %s\n", d->label, d->tip);
     if (d->type == Type::Int) {
       out.printf("  %lld to %s", (long long)d->min, shown(*d, std::to_string(d->max)).c_str());
       if (d->step > 1) out.printf(", in steps of %lld", (long long)d->step);
