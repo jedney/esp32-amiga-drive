@@ -1,7 +1,7 @@
 """Assembly interference checks in the key mechanism states."""
 import math, itertools
-from rig import *
-from rig import _rot_pt
+from module import *
+from module import _rot_pt
 
 PIN_R = 1.5
 
@@ -9,9 +9,15 @@ PIN_R = 1.5
 def pins_static():
     """chassis-fixed pins"""
     p = []
-    for bx, bz in BEZEL_PIN:
-        p.append(('bezel_pin', hole_y(bx, bz, PIN_R, 0.0, 12.0, tear=False)))
-    p.append(('lever_pin', hole_x(LV_PIV[0], LV_PIV[1], PIN_R, LV_HUB_X[1] + 7.4 - 12.0, LV_HUB_X[1] + 7.4, tear=False)))
+    for fx, fz in FASCIA_PIN:
+        p.append(('fascia_pin', hole_y(fx, fz, PIN_R, CASE_FRONT_Y, CASE_FRONT_Y + 12.0, tear=False)))
+    p.append(('lever_pin', hole_x(LV_PIV[0], LV_PIV[1], PIN_R, LV_BRACKET_X[1] - 12.0, LV_BRACKET_X[1], tear=False)))
+    p.append(('tray', rc522_tray()))
+    for fx, fy in FRAME_PINS:
+        p.append(('frame_pin', cyl_z(fx, fy, PIN_R, 0.0, 12.0)))
+    p.append(('rc522', rc522_dummy()))
+    p.append(('rc522_leads', rc522_leads()))
+    p.append(('led', led_dummy()))
     ax, ys = ANCHOR_ROWS[0]
     p.append(('anchor_pin', cyl_z(ax, ys[1], PIN_R, 0.6, 12.6)))
     p.append(('sleeve', hook_sleeve().translate([ax, ys[1], ANCHOR_TOP])))
@@ -41,8 +47,10 @@ def lever_theta_for_finger(d):
 
 
 def state(name, s, hz, edge, phi, theta):
-    parts = [('chassis', chassis()), ('bezel', bezel()),
+    parts = [('chassis', chassis()), ('fascia', fascia()), ('frame', front_frame()),
              ('slider', slider().translate([0, s, 0])),
+             ('cap', eject_cap().translate([0, s, 0])),
+             ('cap_screw', cyl_z(CAP_SCREW[0], CAP_SCREW[1] + s, 2.25, 1.4, 3.1) + cyl_z(CAP_SCREW[0], CAP_SCREW[1] + s, 1.25, 3.1, 7.8)),
              ('holder', holder().translate([0, 0, hz])),
              ('bridge', pivot_bridge().translate([0, 0, hz])),
              ('arm', arm_in_holder(phi).translate([0, 0, hz])),
@@ -53,7 +61,7 @@ def state(name, s, hz, edge, phi, theta):
     # slider spring pin moves with the slider
     parts.append(('slider_pin', cyl_z(SPRING_TAB_PIN[0], SPRING_TAB_PIN[1] + s, PIN_R, 2.2, 15.0)))
     expected = {('arm', 'arm_pin'), ('holder', 'arm_pin'), ('holder', 'cam_pin'), ('holder', 'guide_pin'),
-                ('chassis', 'bezel_pin'), ('bezel', 'bezel_pin'), ('chassis', 'lever_pin'), ('lever', 'lever_pin'),
+                ('chassis', 'fascia_pin'), ('fascia', 'fascia_pin'), ('rc522', 'rc522_leads'), ('cap', 'cap_screw'), ('cap_screw', 'slider'), ('chassis', 'fascia'), ('chassis', 'frame'), ('fascia', 'frame'), ('fascia_pin', 'frame'), ('frame', 'frame_pin'), ('chassis', 'frame_pin'), ('chassis', 'lever_pin'), ('lever', 'lever_pin'),
                 ('chassis', 'anchor_pin'), ('anchor_pin', 'sleeve'), ('anchor_pin', 'spring'), ('slider_pin', 'spring'), ('sleeve', 'spring'), ('slider', 'spring'), ('arm_pin', 'bridge'), ('bridge', 'holder'), ('slider', 'slider_pin'), ('bezel', 'chassis')}
     bad = []
     for (na, a), (nb, b) in itertools.combinations(parts, 2):

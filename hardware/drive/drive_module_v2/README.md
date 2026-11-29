@@ -1,0 +1,163 @@
+# Drive mechanism module v2
+
+Built 29 Nov 2026. The load/eject mechanism as a self-contained module. You test it on the bench, then screw the same parts into the A1011 case.
+- **Replaces:** test rig v1 (never printed; removed from the folder, kept in git history). The mechanism and its tuning points are unchanged.
+- **New:** the parts are rearranged to fit the case, and all the parts that do the work are now in the module.
+
+`module_preview.png` shows:
+- the module on the bench
+- the module with a disk pushed fully in
+- the module inside a cut-away A1011 (a rough shell made from the reference model)
+- the underside, with the RC522 MINI and its header leads
+
+`rc522_mini.png` shows the reader on its tray: the plan view under the base, and a section.
+
+**`assembly_guide.pdf`** is the step-by-step bench assembly guide, with a picture for every step, the printed and bought parts, wiring and tuning.
+- Its source is in `guide/`.
+- To regenerate it after a design change, run `python thumbs.py`, `python steps.py`, then `python build_pdf.py` in `guide/`.
+- It needs `reportlab` and `Pillow`, besides this folder's own requirements.
+
+## What is module and what is case
+
+| Lives in the **module** (tested on the bench, kept for the final build) | Lives in the **case** (designed around the module) |
+|---|---|
+| Disk holder, arm, slider, latch, springs | Front wall with the slot and button openings |
+| **Lip wall**: the lowered disk's trailing edge rests on it (front frame part) | Four bosses with M2.5 inserts at the module's mounting holes |
+| A1011-shaped **eject cap** (separate part; restyle it without touching the slider) | LED window (5.17 × 2.18) in the front wall |
+| RC522 MINI reader (MH-ET LIVE, 37.5 × 25) on a tray under the base, its antenna centred under the disk's tag | Touch-logo electrode (`../touch_logo/`) |
+| **Drive light** (Jaycar ZD0230) in a pocket in the base's front edge | — |
+
+- **Bench only:** `bench_fascia.stl` (a 2.7 mm stand-in for the case front, with the A1011 slot and button openings) and four `bench_foot_x4.stl` (stand-ins for the case bosses).
+- **Nothing that works the mechanism depends on the case front.** The case slot is centred on the raised disk and is wider and taller than the disk path.
+
+## Interface to the case
+Module coordinates: x = disk x (disk 0–90), y = into the drive (0 = front-frame face), z = 0 at the underside of the module base. Case coordinates as in `A1011_reference_1to1.stl` (centre origin, −Y front, Z = desk):
+
+**case x = x − 44.5  case y = y − 100.3  case z = z + 17.95**
+
+Datum, measured from the reference model:
+
+| Feature | Reference model | Module |
+|---|---|---|
+| Slot | x −48.25…49.30, z 29.10…37.35 | Raised disk (z 13.6–16.9) centred in it; the disk centre sits on the slot centre |
+| Eject button | x 30.95…49.60, z 19.00…26.25, 4.5 proud | Cap matches it: **1 mm proud with no disk, 8 mm with a disk in** (7 mm stroke) |
+| Front face | y −103.2 | Front wall 2.7 thick; the module's front face is 0.2 behind it (case y −100.3) |
+
+**Module envelope** (case coordinates):
+- **Footprint:** x −64.5…66.5, y −100.3…28.7. The rear 79 mm, y 28.7…107.7, is free for the ESP32, power board, amp and speaker.
+- **Height:** base underside at z 17.95 (desk); the highest point is z 44.4 (pivot bridge, holder raised).
+- **Below the base:** only the RC522 tray, the board and its header leads, down to z 12.75, within x −33.0…4.0, y −43.6…18.4. That is over the base pad, where the floor is lowest.
+  - The jumper leads leave the header towards the rear and run straight for at least 20 mm (22 kept clear, to case y 18.4).
+  - Keep their path to the ESP32 free.
+
+**Clearance to the reference's outer skin** (checked on the meshes):
+
+| Direction | Clearance | Notes |
+|---|---|---|
+| Sides | ≥ 3.6 mm | 1.6 mm left with 2 mm walls |
+| Top | ≥ 6.5 mm | |
+| Bottom | ≥ 4.5 mm | Front overhang and side zones; 2.5 mm boss height with a 2 mm floor |
+| Front | 2.9 mm | |
+
+**Mounting holes:** M2.5 clearance, screws from the top into case bosses with heat-set inserts.
+
+| Hole | Case x | Case y | Floor under it |
+|---|---|---|---|
+| Front left | −61.0 | −86.3 | Front overhang |
+| Front right | 63.0 | −86.3 | Front overhang |
+| Rear left | −61.0 | 19.7 | Side zone |
+| Rear right | 64.0 | 24.7 | Side zone |
+
+- All four boss tops are at **z 17.95**. All four sit over the ~13.5 mm underside zones, so the bosses are about 2.5 mm tall over a 2 mm floor.
+
+**Case rules this module needs:**
+- **Finger scoop** below the slot centre (reference x −16…16, z ~20…30): the reference cuts it **4.6 mm** deep. The wall behind it must stay in front of case y −100.5, so make the scoop **≤ 1.6 mm deep** (1.1 mm wall), or the module would have to move back.
+- **Decorative line** at z 19.3…21.0: 0.73 deep in the reference. It ends in the reference's LED slot, which the reference models 6 mm deep and the drive-light window below replaces. Keep the line ≤ 1 mm deep.
+- **Drive light window** (added 29 Nov 2026): **5.17 × 2.18** at case x −43.12…−37.95, z 18.31…20.49, through the wall.
+  - The ZD0230's lens (4.97 × 1.98) sits 0.2 behind the front face. The module holds the LED.
+  - This replaces the reference's 6.23 × 1.57 slot at z 19.30…20.87. The lens is 0.6 lower: its flange has to stay under the slider, which slides on the base.
+  - Re-centre the decorative line on the lens (z ≈ 19.4), so the line still runs into the light.
+  - Leave **≥ 2.5 mm** under the module at x −45…−36, y −97…−90 for the LED's leads and their solder joints.
+  - Diagram: `activity_led.png`.
+- **Touch logo** (reference recess x −66.4…−52.9, z 28.7…41.1): make the recess **1.40 mm** deep (reference 1.87) and cut a **0.30 mm** copper-tape pocket in the wall's inner face behind it. That leaves 1.0 mm of plastic in front of the copper and keeps the tape 0.40 mm clear of the front frame. Details: `../touch_logo/README.md`.
+- **Case slot bottom** must be ≤ the module lip (case z 31.05); the reference's 29.10 is fine.
+- **When ejected,** the disk stands **14.3 mm** proud of the case front.
+
+## Parts
+
+| File | Qty | Print | Notes |
+|---|---|---|---|
+| `fit_coupon.stl` | 1 | as is | **Print first.** Confirms pin hole/slot/boss sizes (unchanged from v1). |
+| `mod_chassis.stl` | 1 | base down | 131 × 129 × 22. Two M2.5 inserts go into the ridge from below (RC522 tray). Has the drive-light pocket in its front edge, and a 2 mm groove underneath for the RC522 header's solder tails (29 Nov 2026). |
+| `mod_front_frame.stl` | 1 | front face down | Lip wall + uprights. Pinned on after the slider. |
+| `mod_slider.stl` | 1 | floor down | Walls are 4 mm (v1: 5) to save width |
+| `mod_eject_cap.stl` | 1 | front face down | A1011 button, 18.65 × 7.25, R1 corners. Held by one M2.5 × 5 from below. |
+| `mod_holder.stl`, `mod_pivot_bridge.stl`, `mod_arm.stl` | 1 each | flat | Unchanged from v1 |
+| `mod_latch_lever_B_neutral.stl` (+ `A_hold`, `C_easy`) | 1 each | hub face down | Narrower than v1. The pivot is 1.4 mm higher so its pin clears the catch tab. **Marked by dimples** on the top face (Ø1.2 × 0.6): A ●, B ●●, C ●●●. |
+| `mod_hook_sleeve.stl`, `mod_latch_spring_spacer.stl` | 1 each | flat | As v1 |
+| `mod_rc522_tray.stl` | 1 | flat | Holds the **RC522 MINI** antenna side up against the base. Pegs fit its two corner holes and two inner M2 holes at the end away from the header; a pad sits under the inner hole near the header. The header end overhangs the tray, so the header and its leads run out to the rear. **Check the pegs against your board first.** |
+| `bench_fascia.stl` | 1 | front face down | Bench only. Has the drive-light window (29 Nov 2026). |
+| `bench_foot_x4.stl` | 4 | as is | Bench only; an M2.5 insert in each |
+
+About 125 g of PLA, plus the coupon. Default fits: press 3.00, turn 3.30, slot 3.30, boss Ø5.1 (`module.py`, regenerate after the coupon).
+
+## Hardware
+
+| Item | Qty | Where |
+|---|---|---|
+| Pin 3 × 12 | 13 | 4 cam, 2 holder guide, 2 front frame, 2 bench fascia, 1 latch pivot, 1 slider spring, 1 front spring anchor |
+| Pin 3 × 20 (mild steel) | 1 | Arm pivot, **cut to 15 mm** |
+| M2.5 × 5 pan head | 1 | Eject cap (from below; the head runs in the base notch) |
+| M2.5 × 8 + 2 inserts | 2 | RC522 tray into the ridge |
+| M2.5 × 6 + 4 inserts | 4 | Module onto bench feet (later: case bosses) |
+| Springs | — | As v1: extension 6.35 × 50.8 (slider), torsion 7.87 OD (arm), compression 4.19 × 24.1 (latch) |
+| Jaycar **ZD0230** red 5 × 2 mm LED | 1 | Drive light: anode to **GPIO21**, cathode to GND, no resistor (`plan/15-front-panel-touch-led.md`) |
+
+## Assembly
+1. **Chassis:** heat-set the two inserts into the ridge from below. Press the front spring anchor pin into hole y = 51 (inner row, fourth from the front) and fit the hook sleeve.
+2. **Slider:**
+   - Press the spring pin down through the left rear tab, flush underneath.
+   - Push the cap's tongue into the socket under the slider's front edge and screw it with the M2.5 × 5 from below.
+   - **Drive light first** (it can't go in once the slider is on):
+     - Bend the ZD0230's leads down 90° about 2 mm behind its flange. Mark the anode (the longer lead) first.
+     - Drop it into the pocket at the front-left of the base, lens forward and leads down through the slot.
+     - The body rests on the pocket floor, and the flange sits in its slot.
+     - Solder the wires under the base later.
+   - Slide the slider onto the dovetail **from the front**; the cap runs in the notch in the base.
+3. **Front frame:** set it on the front of the base and press two 3 × 12 pins **up from underneath** through the base into the uprights.
+4. **Holder, arm, latch, springs:** as v1.
+   - Holder: guide pins in, arm with its spring, bridge, arm pin (cut to 15) pressed down.
+   - Lower the holder in with the slider forward and slide it back onto the rear posts; cam pins from inside.
+   - Hook up the slider spring.
+   - Latch spring into its pocket, lever in through the windows, 3 × 12 pin from the bracket's outer face.
+5. **RC522 MINI:**
+   - Plug the jumper leads onto the right-angle header first.
+   - The header's solder tails stick up on the antenna side. The base has a 2 mm groove for them: trim any tail longer than 1.8 mm.
+   - Sit the board on the tray, **antenna (printed coil) side up and header end to the rear**. The four pegs go into the two corner holes and two inner holes at the far end.
+   - Screw the tray up into the ridge with 2 × M2.5 × 8.
+   - Run the leads straight back for at least 20 mm before bending them.
+6. **Bench:**
+   - Heat-set an insert into each foot.
+   - Screw the module onto the feet (M2.5 × 6 down through the four mounting holes).
+   - Press 2 × 3 × 12 pins through the fascia into the uprights.
+7. **Into the case later:** unscrew the feet, pull the fascia off and push both fascia pins out of the uprights (they would hit the case wall, and the left one sits behind the touch logo). Then screw the module to the case bosses. Nothing else changes.
+
+## Design values (checked in the model)
+- **No collisions** in 13 positions through a full insert/eject cycle (`source/check.py`).
+- **Arm:** meets the disk 22 mm before full depth.
+- **Latch:** releases at leading edge y 98.5. Hard stop at y 100.0 (1.5 mm margin).
+- **Holder:** drops 3 mm over slider travel 6.7 → 1.7. The latch catches at 6.7 mm.
+- **Disk at rest after eject:** leading edge y 76.7 (14.3 mm proud of the case face).
+- **Estimated forces (unmeasured springs):** insertion 4–5 N (target ≤ 6.86); eject 3.5–5.5 N (target ≤ 13.73).
+- **Drive light:** the LED's flange is 0.15 below the slider's underside, and the lip wall is 0.56 above the LED body. Both are clear in every position. The body rests on a 0.41 floor.
+- **RC522 MINI:**
+  - The antenna's coil (centre ~18.3 mm from the board's far end) sits under the tag's centre, module (26.5, 77.5).
+  - The tag is ~12 mm above the antenna when the disk is loaded.
+  - The nearest steel is the left cam pins, 14 mm outside the board's edge.
+  - The MINI's coil (~30 × 22 mm) is smaller than the classic board's, so check the read on the bench (`rfid` console, TEST_PLAN R2).
+  - **Tray:** the board rests on 2.0 mm pads (1.8 mm for the parts underneath). A PCB thinner than 1.6 mm just sits with a small gap under the base.
+  - **Header:** the body and Dupont housings take 2.9 mm below the board and 22 mm behind it. Nothing else is there in any position.
+  - **Base:** 0.8 mm is left over the tail groove; the slider slides over it.
+
+## Source
+`source/`: `module.py` (geometry), `check.py` (collisions through the cycle), `casefit.py` (clearance to `../A1011_reference_1to1.stl`), `export.py` (STLs in print orientation), `render.py` + `zrender.py` (preview), `render_led.py` (the drive-light diagram), `render_rc522.py` (the RC522 MINI diagram), `cadlib.py` (manifold3d helpers). Needs `manifold3d`, `trimesh`, `rtree`, `matplotlib`.
