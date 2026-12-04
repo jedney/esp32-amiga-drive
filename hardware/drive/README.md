@@ -34,7 +34,8 @@ The reference model is **solid** (1,239 cm³). The case still needs:
   - four M2.5 bosses
   - the slot and eject-button openings
   - the front-wall rules: finger scoop ≤ 1.6 mm, decorative line ≤ 1 mm and re-centred on the drive light, drive-light window, touch-logo recess and tape pocket
-- **Mounts:** the ESP32, power board, amplifier, SD card module and speaker, in the free rear 79 mm.
+- **Mounts:** the ESP32, power board, amplifier, SD card board and speaker, in the free rear 79 mm.
+  - **SD card board** (Adafruit 4682, from 4 Dec 2026): 25.4 × 22.9 mm, two Ø2.5 holes 20.32 mm apart. The card goes in from the mounting-hole edge and sticks out about 4 mm, so that edge faces a slot in the case wall. Its 7-way cable to the ESP32 must stay short (10–15 cm at most at 40 MHz), with its GND wire alongside the signals. On the bench (5 Dec 2026) the second board passed 1 GB at 40 MHz with the firmware's output timing at 180° (`sd.phase`); the first had a bad D2 line, so check a new board with `sd probe`. Its card detect needs the ESP's pull-up (the board's own didn't work). Worth adding: a P-MOSFET on a spare GPIO switching the card's 3.3 V, so the firmware can power-cycle a card that hangs (a wedged card held D0 low until it was pulled out).
 
 ## Decisions
 ### Drive mechanism
@@ -42,7 +43,7 @@ The reference model is **solid** (1,239 cm³). The case still needs:
 
 ### Touch logo
 **Chosen 29 Nov 2026:** touching the Commodore logo changes disks, like the BOOT button.
-- **Electrode:** copper tape behind the logo, on the ESP32-S3's touch channel 1 (**GPIO1**).
+- **Electrode:** copper tape behind the logo, on the ESP32-S3's touch channel 8 (**GPIO8**; GPIO1 until 4 Dec 2026, when the SD card took it).
 - **Case:** the logo recess is 1.40 mm deep, with a 0.30 mm tape pocket behind it.
 - **Firmware:** `plan/15-front-panel-touch-led.md`, which includes calibration and a test mode in Settings.
 - **Details:** `touch_logo/README.md`.

@@ -51,7 +51,7 @@ idf_component_register(
          "net.cpp" "net_dns.cpp"
          "web.cpp" "web_ws.cpp" "webui.cpp" "api_system.cpp" "api_drive.cpp" "api_settings.cpp" "api_console.cpp" "api_net.cpp"
          "library_store.cpp" "api_library.cpp"
-         "sdcard.cpp" "storage.cpp" "api_storage.cpp"
+         "sdcard.cpp" "sd_bench.cpp" "storage.cpp" "api_storage.cpp"
          "catalogue.cpp" "api_catalogue.cpp" "api_upload.cpp"
          "rfid.cpp" "api_rfid.cpp"
          "label_store.cpp" "label_gen.cpp" "api_labels.cpp"
@@ -61,7 +61,7 @@ idf_component_register(
              StoragePaths JsonAlloc AmigaDb Rc522 RfidTracker LabelPrompt TouchKey
              joltwallet__littlefs espressif__led_strip nvs_flash log
              esp_app_format esp_hw_support esp_timer esp_driver_uart esp_driver_gpio esp_rom
-             esp_driver_spi esp_driver_sdspi esp_driver_i2s esp_driver_ledc esp_driver_touch_sens fatfs sdmmc
+             esp_driver_spi esp_driver_sdmmc esp_driver_i2s esp_driver_ledc esp_driver_touch_sens fatfs sdmmc
              esp_wifi esp_netif esp_event lwip espressif__mdns
              esp_http_server esp_http_client mbedtls app_update esp_driver_tsens bblanchon__arduinojson esp_partition spi_flash
     EMBED_FILES ${EMBED_FILES_LIST}
@@ -72,8 +72,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     # The flash chip drivers' waits and the partition reads go through main/flash_wait.cpp.
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_flash_chip_generic_wait_idle"
         "-Wl,--wrap=esp_partition_read")
-    # The SD driver's busy waits go through main/sdcard.cpp (__wrap_spi_device_polling_transmit).
-    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_device_polling_transmit")
+    # `sd simulate busy` (a slow SD card) goes through main/sdcard.cpp.
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=sdmmc_write_sectors"
+        "-Wl,--wrap=sdmmc_wait_for_idle" "-Wl,--wrap=sdmmc_send_cmd_send_status")
 
     # The web UI (web/), packed by tools/pack_web.py into build/web: web_assets.bin (gzip blobs,
     # linked in as _binary_web_assets_bin_start) and web_assets.h (path, type, ETag, offset,

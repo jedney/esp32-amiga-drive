@@ -25,7 +25,7 @@ namespace {
 
 using std::string;
 
-constexpr int CHANNEL = 1;  // touch channel 1 is GPIO1 (pins::TOUCH_LOGO)
+constexpr int CHANNEL = 8;  // touch channel 8 is GPIO8 (pins::TOUCH_LOGO)
 constexpr uint32_t READ_MS = 20;
 constexpr uint32_t CAL_MS = 3000;           // sampling time of one calibration step
 constexpr uint32_t CAL_ABANDONED_MS = 60000;  // a calibration nobody finishes stops blocking the logo

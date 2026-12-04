@@ -115,7 +115,7 @@ void sdJson(JsonObject o) {
   o["usedB"] = i.totalB > i.freeB ? i.totalB - i.freeB : 0;
   o["cardB"] = i.cardB;
   o["mhz"] = i.khz / 1000;
-  o["forced"] = i.forced;
+  o["bits"] = i.bits;
   o["error"] = i.error;
   o["root"] = "sd:" + sdcard::root();
 }

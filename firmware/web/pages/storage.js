@@ -171,7 +171,7 @@ export default class StoragePage extends Page {
         <dl class="facts">
           <dt>Card</dt><dd>${esc(sd.type)} ${esc(sd.name)}, ${esc(formatBytes(sd.cardB))}</dd>
           <dt>File system</dt><dd>${esc(sd.fs)}, ${esc(formatBytes(used))} used of ${esc(formatBytes(sd.totalB))}</dd>
-          <dt>Speed</dt><dd>${esc(sd.mhz)} MHz${sd.forced ? ' <span class="muted">(faster than the card asked for; tested with this card)</span>' : ''}</dd>
+          <dt>Speed</dt><dd>${esc(sd.mhz)} MHz${sd.bits ? `, ${esc(sd.bits)}-bit` : ''}</dd>
           <dt>Drive folder</dt><dd>${esc(sd.root)}</dd>
         </dl>`;
     } else if (sd.ejected) {

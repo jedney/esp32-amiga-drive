@@ -1,4 +1,4 @@
-// touch_logo.h - touching the logo on the front of the drive (pins::TOUCH_LOGO, touch channel 1)
+// touch_logo.h - touching the logo on the front of the drive (pins::TOUCH_LOGO, touch channel 8)
 // changes disks (docs/DESIGN.md, "Front panel").
 //
 // The ESP32-S3's touch sensor scans on its own, with its filter and baseline tracking on. The loop

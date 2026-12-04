@@ -11,15 +11,13 @@ Designed 29 Nov 2026. Touching the logo on the front of the drive does what a pr
 - In ESP-IDF 6.x the driver is `touch_sens` (`driver/touch_sens.h`, component `esp_driver_touch_sens`). The ESP32-S3 is touch hardware version 2.
 - Only channel 14 can be the waterproof **shield** channel.
 - Of GPIO 1–14 on this drive, these are **in use:**
+  - SD card (4-bit SD mode): CLK 1, D0 2
   - RFID: 4–7
-  - SD card: 10–13
+  - I2S amplifier: 10–13
   - Strapping pin: 3
-- **Free touch pins: 1, 2, 8, 9, 14.**
+- **Free touch pins: 9, 14.**
 
-**Pin: GPIO 1 (touch channel 1).** Reasons:
-- It isn't a strapping pin.
-- On the usual N16R8 DevKitC-1 layout it sits on the other header from the SPI pins (beside RX and GPIO 2).
-- It leaves GPIO 14 free in case a shield is ever wanted.
+**Pin: GPIO 8 (touch channel 8)**, the user's choice (4 Dec 2026), when the 4-bit SD card took GPIO 1 and 2. It isn't a strapping pin, and it leaves GPIO 14 free in case a shield is ever wanted.
 
 `firmware/main/pins.h` has it as `TOUCH_LOGO` (DESIGN §10). The drive light takes GPIO21.
 
@@ -75,7 +73,7 @@ All in case coordinates (`../A1011_reference_1to1.stl`). `source/touch_logo.py` 
 `stl/touch_logo_coupon.stl`:
 - **What it is:** the case's front-left corner around the logo, 21.5 × 22 mm of front wall and 17 mm of side wall. It has the 1.40 mm recess, the artwork, the 0.30 mm pocket and the exact wall thicknesses above.
 - **Printing:** it prints **standing up** (as exported), the way a case wall prints. Print it in the case material.
-- **Testing:** stick the electrode in it and wire the tail to GPIO 1 on the bench board. Then use it to set the touch threshold before the case exists. It also shows whether the 1.0 mm floor is stiff and opaque enough in your filament.
+- **Testing:** stick the electrode in it and wire the tail to GPIO 8 on the bench board. Then use it to set the touch threshold before the case exists. It also shows whether the 1.0 mm floor is stiff and opaque enough in your filament.
 
 ## Firmware
 Built (DESIGN §18; firmware 0.107). **Not yet tried with a real electrode:** on the first try, watch `touch watch` and check that a finger raises the reading.
@@ -91,7 +89,7 @@ Built (DESIGN §18; firmware 0.107). **Not yet tried with a real electrode:** on
 3. Hold one finger flat on the logo, press **Measure**, and keep it there until the bar fills (3 s).
 4. The result should say **Good**; press **Save**.
    - **Weak** works but may miss light touches: check that the tape is burnished down.
-   - **Too weak**: check the tape is flat against the plastic and its wire reaches GPIO 1.
+   - **Too weak**: check the tape is flat against the plastic and its wire reaches GPIO 8.
 5. Press **Try the logo** and touch it: each tap shows in the list without changing disks. Adjust **Sensitivity** if needed.
 
 On the console: `touch` (state), `touch watch` (live readings), `touch cal idle|touch|save`.

@@ -154,7 +154,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `sys` | `fw`, `uptimeS`, `heapFree`, `heapMin` (internal RAM, bytes), `psramFree`, `psramMin`, `tempC` (chip, or null), `timeValid` | 2 s |
 | `rev` | `settings` (bumps on every settings change), `ui` (bumps when the manifest changes) | 250 ms |
 | `library` | `rev` (bumps on every library change: refetch lists when it moves), `disks`, `collections` (not in the Trashcan), `trash` (disks + collections in the Trashcan) | 250 ms |
-| `sd` | `present`, `mounted`, `ejected` (safely removed, still in), `type` (`SDSC`, `SDHC`, `SDXC`), `name`, `fs` (`FAT32`…), `sizeMB`, `freeMB`, `cardMB`, `mhz`, `forced` (the clock is above what the card agreed to), `error` (why a card that's there can't be used, plain language) | 500 ms |
+| `sd` | `present`, `mounted`, `ejected` (safely removed, still in), `type` (`SDSC`, `SDHC`, `SDXC`), `name`, `fs` (`FAT32`…), `sizeMB`, `freeMB`, `cardMB`, `mhz`, `bits` (the bus width: 4, or 1), `error` (why a card that's there can't be used, plain language) | 500 ms |
 | `storage` | `orphans` (changes waiting for an SD card that was taken out), `orphanSectors`, `jobs` (a move is queued or running) | 500 ms |
 | `catalogue` | `present`, `version`, `records`, `crcOk` (`null` until the boot-time check has run) | 1 s |
 | `touch` | The touch logo (§13, `GET /api/touch`) | 1 s; 100 ms watched |
@@ -347,7 +347,7 @@ The drive's own memory (`internal`, paths `/…`) and the microSD card (`sd`, pa
 ```json
 {"internal": {"totalB": 10354688, "usedB": 5754880, "freeB": 4599808},
  "sd": {"present": true, "mounted": true, "ejected": false, "type": "SDHC", "name": "SL16G", "fs": "FAT32",
-        "totalB": 15913648128, "freeB": 15908634624, "usedB": 5013504, "cardB": 15931539456, "mhz": 40, "forced": true,
+        "totalB": 15913648128, "freeB": 15908634624, "usedB": 5013504, "cardB": 15931539456, "mhz": 40, "bits": 4,
         "error": "", "root": "sd:/amiga"},
  "targets": {"images": "auto", "labels": "auto", "imagesNow": "sd", "imagesError": ""},
  "orphans": [{"id": 1, "path": "sd:/amiga/images/savegame.adf", "name": "savegame.adf", "sectors": 12, "bytes": 901120,

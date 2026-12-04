@@ -1,6 +1,6 @@
-// sdcard.h - the microSD card: SPI2 on its IO_MUX pins (main/pins.h), FAT mounted at /sd, presence
-// polling (the module has no card-detect pin), hot-removal handling, format, speed tests, the
-// `sd` console command and the `sd` state provider. docs/DESIGN.md, "SD card".
+// sdcard.h - the microSD card: the SDMMC host in 4-bit SD mode (main/pins.h), FAT mounted at /sd,
+// the card-detect pin and CMD13 polls, hot-removal handling, format, speed tests, the `sd` console
+// command and the `sd` state provider. docs/DESIGN.md, "SD card".
 //
 // Threads: one task ("sd", core 1, its stack in PSRAM) owns mounting and unmounting. Every other
 // task that touches files on /sd holds an sdcard::Busy while it does: the task skips its status
@@ -15,16 +15,16 @@ namespace sdcard {
 
 constexpr const char *MOUNT = "/sd";  // the VFS mount point; library paths are "sd:/<path>"
 
-// Settings (sd.mhz, sd.root), the SPI bus, the console command, the state provider, and a first
-// mount attempt, so that a collection on the card can go in at power-up. Call before media::begin().
+// Settings (sd.mhz, sd.root), the card-detect pin, the console command, the state provider, and a
+// first mount attempt, so that a collection on the card can go in at power-up. Call before media::begin().
 void begin();
-// Starts the SD task: presence polling, automatic mounting. Call once the listeners are in.
+// Starts the SD task: card detect, status polls, automatic mounting. Call once the listeners are in.
 void start();
 
 bool mounted();  // mounted and usable (not being unmounted or formatted)
 
 struct Info {
-  bool present = false;   // a card answers (mounted, or there but not usable: see error)
+  bool present = false;   // a card is in (mounted, or there but not usable: see error)
   bool mounted = false;
   bool ejected = false;   // unmounted by "Safely remove": stays so until the card is taken out
   std::string type;       // "SDSC", "SDHC", "SDXC"
@@ -33,8 +33,9 @@ struct Info {
   std::string error;      // plain language: why a card that's there can't be used
   uint64_t totalB = 0, freeB = 0;  // the file system's size and free space
   uint64_t cardB = 0;     // the card's capacity
-  int khz = 0;            // SPI clock
-  bool forced = false;    // the clock is above what the card agreed to (40 MHz over SPI)
+  int khz = 0;            // the bus clock
+  int bits = 0;           // the bus width: 4 (1 if the card couldn't do 4-bit)
+  bool highSpeed = false; // the card agreed to high speed (40 MHz)
   uint64_t cardId = 0;    // CID serial + capacity: tells whether the same card came back
   uint32_t mounts = 0, removals = 0;
 };

@@ -45,7 +45,7 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 - The drive uses the folder `/amiga` on the card (`images/`, `labels/`, `trash/`, `backups/`; setting `sd.root`), and finds the card by itself within 3 s of putting it in. Images on the card load in about 0.43 s (0.26 s from the drive's memory), and the Amiga's changes save in milliseconds.
 - **Where new disk images go:** Storage settings, *Automatic* (the card while it's in, otherwise the drive's memory), *Drive memory* or *SD card*. **Move all to the SD card / to drive memory** on the Storage page moves the images there (each one checked before its original is deleted).
 - **Taking the card out:** use **Safely remove card** first (it saves everything). If you pull it while a disk from it is in the drive, that disk leaves the drive; changes the Amiga made that weren't saved yet are kept in the drive's RAM, and saved as soon as the **same card** goes back in. With another card, the Storage page offers to save them in the drive's memory as a new disk, or to discard them. **They are lost if the drive is switched off first** (the LED stays dim red while they wait).
-- **Hardware:** a 3.3 V SPI microSD module with no card-detect pin, on CS 10, MOSI 11, SCK 12, MISO 13 (SPI at 40 MHz).
+- **Hardware:** an Adafruit 4682 microSD breakout (3.3 V) in 4-bit SD mode at 40 MHz: CLK 1, CMD 42, D0 2, D1 40, D2 39, D3 41, card detect 38 (high = a card is in). Keep its cable short (10–15 cm) with the GND wire alongside.
 
 **BOOT button (GPIO0):**
 - Press: eject the disk, wait 1.5 s with the drive empty so the Amiga notices, then insert the next disk of the set. It wraps from the last disk back to the first.
@@ -59,7 +59,7 @@ Only plain `.adf` files are supported: 880 KB (DD) or 1.76 MB (HD). Disks are st
 - Holding the logo for 1.5 s does nothing by default; it can eject instead (*When you hold it*).
 - It is ignored for 2 s when a floppy's tag arrives or leaves, while your hand is at the slot.
 - From the console: `touch`, `touch watch`, `touch cal idle|touch|save`, `touch test on|off`.
-- **Hardware:** copper foil tape behind the logo, wired to GPIO 1 ([hardware/drive/touch_logo/](hardware/drive/touch_logo/README.md)).
+- **Hardware:** copper foil tape behind the logo, wired to GPIO 8 ([hardware/drive/touch_logo/](hardware/drive/touch_logo/README.md)).
 
 **Drive light.** A red light on the front is on while the computer reads or writes the disk, like a real A1011. It stays off while the drive only saves changes to its storage (the status LED shows that, dim red). Its brightness is in Settings > Lights (0 turns it off), with **Flash the drive light** to check it (console `led`, `led test`). **Hardware:** a red LED (Jaycar ZD0230) from GPIO 21 to GND, no resistor.
 

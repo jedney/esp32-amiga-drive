@@ -1,7 +1,7 @@
 {
  "internal": {"totalB": 10354688, "usedB": 5754880, "freeB": 4599808},
  "sd": {"present": true, "mounted": true, "ejected": false, "type": "SDHC", "name": "SL16G", "fs": "FAT32",
-        "totalB": 15913648128, "freeB": 15908634624, "usedB": 5013504, "cardB": 15931539456, "mhz": 40, "forced": true,
+        "totalB": 15913648128, "freeB": 15908634624, "usedB": 5013504, "cardB": 15931539456, "mhz": 40, "bits": 4,
         "error": "", "root": "sd:/amiga"},
  "targets": {"images": "auto", "labels": "auto", "imagesNow": "sd", "imagesError": ""},
  "orphans": [{"id": 1, "path": "sd:/amiga/images/savegame.adf", "name": "savegame.adf", "sectors": 12, "bytes": 901120,
