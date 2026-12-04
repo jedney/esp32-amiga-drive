@@ -214,7 +214,7 @@ if want('s7'):
     sp = torsion_spring(leg0=11, leg1=11, a0=a_arm, a_leg1=109, turns=4.5, z0=0)
     parts.append((Mesh.of(sp).translate([PIV[0], PIV[1], ARM_Z[1] + lift_spr]), COL['spring']))
     parts.append((pivot_bridge().translate([0, 0, lift_br]), COL['bridge']))
-    parts.append((pin_z(PIV[0], PIV[1], H_FLOOR + lift_pin, 15), COL['steel']))
+    parts.append((pin_z(PIV[0], PIV[1], lift_pin + ARM_PIN_Z0, ARM_PIN_L), COL['steel']))
     for gx in GUIDE_PIN_X:
         if gx > 50:
             parts.append((pin_y(gx, GUIDE_PIN_ZL, H_RW1 + 10, 12), COL['steel']))
@@ -228,7 +228,7 @@ if want('s7'):
     for gx in GUIDE_PIN_X:
         if gx > 50:
             arrow(ax, pr((gx, H_RW1 + 9.5, GUIDE_PIN_ZL)), pr((gx, H_RW1 + 0.5, GUIDE_PIN_ZL)), lw=2.0, ms=14)
-    label(ax, pr((px, py, lift_pin + 15)), '⑤ 3 × 20 pin cut to 15: down through the\nbridge and arm into the holder floor (press)', (620, 60))
+    label(ax, pr((px, py, lift_pin + ARM_PIN_Z0 + ARM_PIN_L)), '⑤ 3 × 20 pin: down through the bridge and arm\ninto the floor, 2.0 out underneath (press)', (620, 60))
     label(ax, pr((76, 108, lift_br + 14.8)), '④ Pivot bridge: drops onto the two\ntall pegs, holds the top of the pin', (60, 150))
     label(ax, pr((px - 3, py + 3, ARM_Z[1] + lift_spr + 3)), '③ Arm spring 7.87 OD on the arm\'s boss.\nOne leg on the arm\'s post, the other\nagainst a holder post (preload)', (40, 400))
     label(ax, pr((px - 15, py - 20, lift_arm + 4)), '② Arm on the washer, tip pointing\ntowards the disk', (900, 960))

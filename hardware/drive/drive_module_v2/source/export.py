@@ -15,7 +15,7 @@ items = {
     'mod_eject_cap': on_bed(eject_cap_button().rotate([-90, 0, 0])),   # back face (pocket) down
     'mod_eject_cap_tongue': on_bed(eject_cap_tongue()),                # flat
     'mod_holder': on_bed(holder()),
-    'mod_pivot_bridge': on_bed(pivot_bridge()),
+    'mod_pivot_bridge': on_bed(pivot_bridge().rotate([180, 0, 0])),   # top face down: lip and groove face up
     'mod_arm': on_bed(arm()),
     'mod_latch_lever_A_hold': lever_print(-8.0),
     'mod_latch_lever_B_neutral': lever_print(0.0),

@@ -66,7 +66,16 @@ PIV = (80.0, 104.5)                # arm pivot
 POST_R, POST_RAD = 7.5, 1.2
 POST_ANGLES = (79, 94, 109, 124, 139, 154)
 PEG_POSTS = (94, 139)
-SHELF = (70.0, 90.4, 102.0, 113.5, 12.8, 14.8)   # x0 x1 y0 y1 z0 z1 (local)
+SHELF = (70.0, 90.4, 102.0, 113.5, 12.8, 15.3)   # x0 x1 y0 y1 z0 z1 (local): the tall walls under it start at x0
+# Bridge outline (4 Dec 2026): v2's 70-90.4 x 102-113.5 left 0.12 behind a peg hole and 0.85 in front of the pin.
+# Now it covers both tall walls (rear 113.7-117.3, right 90.1-93.2) and leaves >= 3.3 round every hole.
+BRIDGE_XY = (67.5, 93.2, 99.5, 117.3)
+ARM_PIN_L = 20.0                   # arm pivot: a full 3 x 20 (4 Dec 2026). Flush with the floor, its top came within 1.3 of
+ARM_PIN_Z0 = -2.0                  # the case skin, so it sits 2 lower: 2.0 out under the holder floor (into a groove in
+                                   # the slider floor) and 2.7 above the bridge, 3.3 from the case skin
+ARM_PIN_GROOVE = 1.8               # groove depth in the slider floor's top (pin bottom 1.4 below it at HZ_LO, + 0.4)
+BRIDGE_CAPTURE = 1.0               # every spring post runs 1.0 up into a groove under the bridge (held at both ends)
+BRIDGE_LIP = 3.0                   # L-shaped lip down inside the corner of the tall walls (locks the bridge square)
 NOTCH_Y = (96.5, 104.5)            # finger notch in right holder wall
 OVERTRAVEL_Y = 100.0              # disk leading-edge hard stop
 
@@ -91,7 +100,10 @@ S_WALL_TOP = 22.0                  # 4.75 of wall over the cam slots (v2: 20.0, 
 S_WIN_TOP = 19.2                   # latch-finger window top in the right wall
 RIDGE_X = 45.0
 RIDGE_W0, RIDGE_W1, RIDGE_H = 8.0, 14.0, 3.0
-DOVE_CLR = 0.3
+DOVE_CLR = 0.25                    # gap all round, flanks parallel to the ridge (4 Dec 2026). v2's groove added its
+                                   # 0.3 to the height as well, so its flanks were shallower than the ridge's: only
+                                   # ~0.03 at the ridge's top corners, which is why it dragged
+DOVE_RELIEF = (0.2, 0.4)           # opening widened 0.2 per side over its first 0.4: counters first-layer squish
 
 # latch lever
 CATCH_X = (97.9, 101.4)             # catch tab on the slider's right wall
@@ -194,7 +206,7 @@ def holder():
     for a in POST_ANGLES:
         px = PIV[0] + POST_R * math.cos(math.radians(a))
         py = PIV[1] + POST_R * math.sin(math.radians(a))
-        top = sz1 - 0.2 if a in PEG_POSTS else sz0
+        top = sz1 - 0.2 if a in PEG_POSTS else sz0 + BRIDGE_CAPTURE
         parts.append(cyl_z(px, py, POST_RAD, H_FLOOR, top))
         # root fillet (Ø3.6 -> Ø2.4 over 1.2) on the middle posts: the end posts are the arm's rest stop (79)
         # and clear the arm bar by 0.03 at trip (154), so they stay plain (both are fused into the post arc)
@@ -231,8 +243,18 @@ def holder():
 def pivot_bridge():
     """separate shelf that holds the top of the arm pin (holder-local coords)"""
     sx0, sx1, sy0, sy1, sz0, sz1 = SHELF
-    b = box(sx0, sx1, sy0, sy1, sz0, sz1)
+    bx0, bx1, by0, by1 = BRIDGE_XY
+    b = box(bx0, bx1, by0, by1, sz0, sz1)
+    # corner lip, 0.1 clear of the tall walls' inner faces (right wall from x 90.1, rear wall from y 113.7),
+    # stopping 0.75 short of the rearmost spring post
+    lz = sz0 - BRIDGE_LIP
+    b = b + box(HXI1 - 1.8, HXI1 - 0.4, NOTCH_Y[1] + 0.5, H_RW0 + 0.1, lz, sz0 + 0.01)
+    b = b + box(83.4, HXI1 - 0.4, H_RW0 - 1.3, H_RW0 + 0.1, lz, sz0 + 0.01)
     cuts = [cyl_z(PIV[0], PIV[1], D_PRESS_V / 2, sz0 - 1, sz1 + 1)]
+    for a in POST_ANGLES:                     # groove for the post tops: 0.2 clear, blind (roof 1.5)
+        px = PIV[0] + POST_R * math.cos(math.radians(a))
+        py = PIV[1] + POST_R * math.sin(math.radians(a))
+        cuts.append(cyl_z(px, py, POST_RAD + 0.2, sz0 - 1, sz0 + BRIDGE_CAPTURE + 0.2))
     for a in PEG_POSTS:
         px = PIV[0] + POST_R * math.cos(math.radians(a))
         py = PIV[1] + POST_R * math.sin(math.radians(a))
@@ -303,6 +325,10 @@ def slider():
     parts.append(box(SW_L[0], SW_R[1], SF_Y0, SF_Y1, *S_FLOOR_Z))
     for x0, x1 in (SW_L, SW_R):
         parts.append(box(x0, x1, S_Y0, S_Y1, z0, S_WALL_TOP))
+    # groove for the bottom of the arm pin (it stands 2.0 below the holder floor), open at the floor's rear end,
+    # long enough for the whole stroke
+    parts_cut_arm = box(PIV[0] - 2.2, PIV[0] + 2.2, PIV[1] - 1.5 - 0.5 - (STROKE + 0.8), SF_Y1 + 0.1,
+                        S_FLOOR_Z[1] - ARM_PIN_GROOVE, S_FLOOR_Z[1] + 0.1)
     # the right wall over the finger window was a 0.8 mm bridge: 2.0 mm now
     parts.append(box(SW_R[0], SW_R[1], 86.0, 108.0, z0, S_WIN_TOP + 2.0))
     # left spring anchor tab
@@ -316,13 +342,16 @@ def slider():
     cuts.append(box(0.0, 36.0, 14.0, 96.0, z0 - 1, 9))
     cuts.append(box(54.0, 90.0, 14.0, 96.0, z0 - 1, 9))
     # dovetail groove (wide inside, narrow at the opening)
+    k = (RIDGE_W1 - RIDGE_W0) / 2 / RIDGE_H      # flank run per mm of height
     w0 = RIDGE_W0 + 2 * DOVE_CLR
-    w1 = RIDGE_W1 + 2 * DOVE_CLR
     hgt = RIDGE_H + DOVE_CLR
+    w1 = w0 + 2 * k * hgt                         # same slope as the ridge: parallel flanks
     groove = [(RIDGE_X - w0 / 2, z0 - 0.5), (RIDGE_X + w0 / 2, z0 - 0.5),
               (RIDGE_X + w0 / 2, z0), (RIDGE_X + w1 / 2, z0 + hgt),
               (RIDGE_X - w1 / 2, z0 + hgt), (RIDGE_X - w0 / 2, z0)]
     cuts.append(prism_xz(groove, SF_Y0 - 1, SF_Y1 + 1))
+    rw, rh = DOVE_RELIEF
+    cuts.append(box(RIDGE_X - w0 / 2 - rw, RIDGE_X + w0 / 2 + rw, SF_Y0 - 1, SF_Y1 + 1, z0 - 0.5, z0 + rh))
     # cam slots through both walls
     prof = cam_slot_profile()
     for x0, x1 in (SW_L, SW_R):
@@ -336,6 +365,7 @@ def slider():
     cuts.append(box(SW_R[1] - 0.1, CATCH_X[1] + 0.1, ny0 - 1.5, ny1 + 0.3, TAB_TOP - NOTCH_D, TAB_TOP + 1))
     # socket for the eject-cap tongue (open below and at the front) + M2.5 pilot for the screw from below
     cuts.append(box(CAP_TONGUE[0] - 0.15, CAP_TONGUE[1] + 0.15, SF_Y0 - 0.5, CAP_TONGUE[3] + 0.2, z0 - 1, CAP_TONGUE[5] + 0.2))
+    cuts.append(parts_cut_arm)
     cuts.append(cyl_z(CAP_SCREW[0], CAP_SCREW[1], 1.1, z0 - 1, S_FLOOR_Z[1] - 0.6))
     return s - union(cuts)
 

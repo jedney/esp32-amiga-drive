@@ -90,11 +90,11 @@ Datum, measured from the reference model:
 | `fit_coupon.stl` | 1 | as is | **Print first.** Fine fit test (1 Dec 2026), 120 × 40 × 30: vertical holes 3.25 / 3.30 / 3.35 in the plate; horizontal holes 3.05 / 3.10 / 3.15 and slots 3.05 / 3.10 / 3.15 in the wall, 16 above the plate; spring bosses Ø5.65 / 5.70 / 5.75 with a 3.30 bore. Small to large from the chamfered corner, marked by 1–3 dots. |
 | `mod_chassis.stl` | 1 | base down | 131 × 129 × 22. Two M2.5 inserts go into the ridge from below (RC522 tray). Has the drive-light pocket in its front edge, and a 2 mm groove underneath for the RC522 header's solder tails (29 Nov 2026). |
 | `mod_front_frame.stl` | 1 | front face down | Lip wall + uprights. Pinned on after the slider. |
-| `mod_slider.stl` | 1 | floor down | Walls are 4 mm (v1: 5) to save width, and 22 tall (30 Nov 2026; was 20) |
+| `mod_slider.stl` | 1 | floor down | Walls are 4 mm (v1: 5) to save width, and 22 tall (30 Nov 2026; was 20). A 1.8 deep groove in the floor's top, open at its rear end, clears the bottom of the arm pin (4 Dec 2026). Dovetail: 0.25 all round with its flanks parallel to the ridge (v2 left only ~0.03 at the ridge's top corners), and the opening relieved 0.2 per side over its first 0.4 against first-layer squish |
 | `mod_eject_cap.stl` | 1 | back face down | The Chinon FZ-354's button (measured 30 Nov 2026): 17.56 × 5.56 with sharp corners, tapering 4.9° over the last 6.3 mm to a tip with R1.4 edges and rounded corners. Centred in the case's 18.65 × 7.25 opening (0.55 clear at the sides, 0.85 top and bottom). Two parts since 3 Dec 2026: printed back face down, every visible face prints clean. A blind pocket in the back (10.3 × 2.7 × 5.2) takes the tongue. |
 | `mod_eject_cap_tongue.stl` | 1 | flat | 10 × 2.4 × 16.3 bar. Glue 5 mm of it into the button's pocket (epoxy; 0.15 per side for the glue), the end without the screw hole first. Held to the slider by one M2.5 × 5 from below, as before. |
 | `mod_holder.stl` | 1 | flat | Rear wall raised to 9.0 so it closes over the guide-pin holes (in v2 their teardrop tips broke through the top at 7.1). Bosses over the four cam-pin holes, a gusset behind the overtravel stop and root fillets on the middle spring posts (30 Nov 2026). |
-| `mod_pivot_bridge.stl` | 1 | flat | Unchanged from v1 |
+| `mod_pivot_bridge.stl` | 1 | top face down | 25.7 × 17.8 × 2.5 (4 Dec 2026; was 20.4 × 11.5 × 2): it covers the tops of both tall holder walls (rear and right), and every hole has ≥ 3.3 of plastic round it (the v2 bridge left 0.12 behind one peg hole and 0.85 in front of the pin). All six spring posts run 1.0 up into a groove underneath, so each is held at both ends. An L-shaped lip 3 deep sits inside the corner of the tall walls (0.1 clear) and locks the bridge square. |
 | `mod_arm.stl` | 1 | flat | The leg post is Ø3.5 (was Ø2.4), with a buttress on the side away from the spring leg (30 Nov 2026). |
 | `mod_latch_lever_B_neutral.stl` (+ `A_hold`, `C_easy`) | 1 each | hub face down | Narrower than v1. The pivot is 1.4 mm higher so its pin clears the catch tab. **Marked by dimples** on the top face (Ø1.2 × 0.6): A ●, B ●●, C ●●●. **The finger is a 3 × 20 steel pin** (30 Nov 2026): the printed finger snapped between layers. The plates are 1.3 taller to hold it, the hub is R4 and the tooth has a 1.2 fillet. |
 | `mod_hook_sleeve.stl`, `mod_latch_spring_spacer.stl` | 1 each | flat | As v1 |
@@ -121,7 +121,7 @@ PLA was too brittle: the lever's finger and the chassis's upright posts broke be
 | Holder: rear wall | Guide pins | 9.0 tall: closes over the holes |
 | Holder: side walls | Cam pins carry the holder | Bosses over the four cam-pin holes: 4.0 of wall over each (was 1.7) |
 | Holder: overtravel stop | The disk hits it at full insert | Gusset behind |
-| Holder: spring posts | The spring's fixed leg | Middle four filleted at the root (the end two are the arm's rest stop and clear the arm by 0.03) |
+| Holder: spring posts | The spring's fixed leg | Middle four filleted at the root (the end two are the arm's rest stop and clear the arm by 0.03). All six run up into a groove under the pivot bridge: held at both ends |
 | Arm: leg post | The spring's moving leg | Ø3.5 and buttressed to z 11 |
 
 ## Hardware
@@ -129,7 +129,7 @@ PLA was too brittle: the lever's finger and the chassis's upright posts broke be
 | Item | Qty | Where |
 |---|---|---|
 | Pin 3 × 12 | 13 | 4 cam, 2 holder guide, 2 front frame, 2 bench fascia, 1 latch pivot, 1 slider spring, 1 front spring anchor |
-| Pin 3 × 20 (mild steel) | 2 | Arm pivot, **cut to 15 mm**; latch lever finger, uncut |
+| Pin 3 × 20 (mild steel) | 2 | Latch lever finger; arm pivot. Both uncut |
 | M2.5 × 5 pan head | 1 | Eject cap (from below; the head runs in the base notch) |
 | M2.5 × 8 + 2 inserts | 2 | RC522 tray into the ridge |
 | M2.5 × 6 + 4 inserts | 4 | Module onto bench feet (later: case bosses) |
@@ -150,7 +150,7 @@ PLA was too brittle: the lever's finger and the chassis's upright posts broke be
    - Slide the slider onto the dovetail **from the front**; the cap runs in the notch in the base.
 3. **Front frame:** set it on the front of the base and press two 3 × 12 pins **up from underneath** through the base into the uprights.
 4. **Holder, arm, latch, springs:** as v1.
-   - Holder: guide pins in, arm with its spring, bridge, arm pin (cut to 15) pressed down.
+   - Holder: guide pins in, arm with its spring, bridge (pegs in their holes, post tops in the groove, lip in the corner of the tall walls), 3 × 20 arm pin pressed down through the bridge into the floor until 2.0 mm stands out underneath (2.7 above the bridge).
    - Lower the holder in with the slider forward and slide it back onto the rear posts; cam pins from inside.
    - Hook up the slider spring.
    - Press the 3 × 20 finger pin into the lever from the hub face, flush with it (the 12.6 mm sticking out of the other face is the finger).
@@ -172,6 +172,7 @@ PLA was too brittle: the lever's finger and the chassis's upright posts broke be
 - **Arm:** meets the disk 22 mm before full depth.
 - **Latch:** releases at leading edge y 98.7 (steel finger; 98.5 with the printed one). Hard stop at y 100.0 (1.3 mm margin).
 - **Holder:** drops 3 mm over slider travel 6.7 → 1.7. The latch catches at 6.7 mm.
+- **Arm pin:** a full 3 × 20, set 2.0 below the holder floor so its top (2.7 above the bridge) stays 3.3 from the case skin with the holder raised. Flush underneath it came within 1.3.
 - **Disk at rest after eject:** leading edge y 76.7 (14.3 mm proud of the case face).
 - **Estimated forces (unmeasured springs):** insertion 4–5 N (target ≤ 6.86); eject 3.5–5.5 N (target ≤ 13.73).
 - **Drive light:** the LED's flange is 0.15 below the slider's underside, and the lip wall is 0.56 above the LED body. Both are clear in every position. The body rests on a 0.41 floor.

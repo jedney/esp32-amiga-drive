@@ -43,7 +43,7 @@ if __name__ == '__main__':
     for s in (0.0, STROKE + 0.8):
         rows += [(f'slider s={s}', slider().translate([0, s, 0])),
                  (f'holder+bridge s={s}', (holder() + pivot_bridge()).translate([0, 0, hz(s)])),
-                 (f'arm pin top s={s}', cyl_z(PIV[0], PIV[1], 1.5, 0, 14.8).translate([0, 0, hz(s)]))]
+                 (f'arm pin top s={s}', cyl_z(PIV[0], PIV[1], 1.5, ARM_PIN_Z0, ARM_PIN_Z0 + ARM_PIN_L).translate([0, 0, hz(s)]))]
     print(f"{'part':22s} {'side':>6s} {'top':>6s} {'bottom':>7s} {'front':>6s} {'rear':>6s}")
     for name, m in rows:
         c = clearances(m)

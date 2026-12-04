@@ -101,7 +101,7 @@ def deco(c, doc):
         c.drawString(15 * mm, A4[1] - 10 * mm, 'Retro Amiga Drive  ·  Mechanism module v2  ·  Bench assembly guide')
         c.setStrokeColor(RULE); c.setLineWidth(0.5); c.line(15 * mm, A4[1] - 11.5 * mm, A4[0] - 15 * mm, A4[1] - 11.5 * mm)
     c.drawRightString(A4[0] - 15 * mm, 8 * mm, f'{doc.page}')
-    c.drawString(15 * mm, 8 * mm, 'Renders from the module CAD (hardware/drive/drive_module_v2), 3 Dec 2026')
+    c.drawString(15 * mm, 8 * mm, 'Renders from the module CAD (hardware/drive/drive_module_v2), 4 Dec 2026')
     c.restoreState()
 
 
@@ -147,7 +147,7 @@ printed = [
     ('mod_eject_cap', 'mod_eject_cap.stl', '1', 'back face down', 'Eject button, shaped as the Chinon FZ-354\'s; the pocket in its back takes the tongue'),
     ('mod_eject_cap_tongue', 'mod_eject_cap_tongue.stl', '1', 'flat', 'Eject button tongue: glued into the button, screwed to the slider'),
     ('mod_holder', 'mod_holder.stl', '1', 'flat', 'Disk holder (moves up and down)'),
-    ('mod_pivot_bridge', 'mod_pivot_bridge.stl', '1', 'flat', 'Holds the top of the arm pin'),
+    ('mod_pivot_bridge', 'mod_pivot_bridge.stl', '1', 'top face down', 'Holds the top of the arm pin and the tops of the spring posts'),
     ('mod_arm', 'mod_arm.stl', '1', 'flat', 'Shutter / eject arm'),
     ('mod_latch_lever_B_neutral', 'mod_latch_lever_A/B/C', '1 each', 'hub face down', 'Latch lever: A ● holds harder, B ●● neutral, C ●●● releases easier. Its finger is a steel pin'),
     ('mod_hook_sleeve', 'mod_hook_sleeve.stl', '1', 'flat', 'Lifts the front spring hook'),
@@ -173,7 +173,7 @@ story += [P('Bought parts', 'h1'),
             'Spring rates are calculated from the RS datasheet, ±30 %.', 'body')]
 hw = [
     ('hw_pin12', 'Dowel pin Ø3 × 12', '13', 'RS 270-552', '4 cam, 2 holder guide, 2 front frame, 2 bench fascia, 1 latch pivot, 1 slider spring, 1 spring anchor'),
-    ('hw_pin20', 'Dowel pin Ø3 × 20, mild steel', '2', 'RS 270-568', 'Arm pivot: <b>cut to 15 mm</b> and file the end square. Latch lever finger: uncut'),
+    ('hw_pin20', 'Dowel pin Ø3 × 20, mild steel', '2', 'RS 270-568', 'Latch lever finger; arm pivot. Both uncut'),
     ('hw_screw5', 'M2.5 × 5 pan head', '1', 'stock', 'Eject cap'),
     ('hw_screw8', 'M2.5 × 8 pan head', '2', 'stock', 'RC522 tray into the ridge'),
     ('hw_screw6', 'M2.5 × 6 pan head', '4', 'stock', 'Module onto the bench feet (later: the case bosses)'),
@@ -257,15 +257,17 @@ story += step(6, 'Front frame', 'mod_front_frame, 2 × 3 × 12 pins',
               check='The front frame is now the slider\'s front stop: the slider still slides, and stops against the lip wall.')
 
 story += step(7, 'Holder: guide pins, arm, spring, bridge', 'mod_holder, mod_arm, mod_pivot_bridge, torsion spring, '
-              '2 × 3 × 12 pins, the 3 × 20 pin cut to 15 mm',
+              '2 × 3 × 12 pins, 1 × 3 × 20 pin, calipers',
               ['s7.png'],
               ['Press the two 3 × 12 <b>guide pins</b> through the holder\'s rear wall, so 8 mm sticks out the back.',
-               'Cut the 3 × 20 pin to <b>15 mm</b> and file the cut end square.',
                '<b>Trim the torsion spring\'s legs</b> to about 11 mm from the coil centre (next page).',
                'Sit the <b>arm</b> on the washer in the holder\'s rear-right corner, tip pointing towards the disk.',
                'Slide the <b>spring</b> over the arm\'s boss: one leg against the post on the arm, the other against a holder post (next page).',
-               'Drop the <b>pivot bridge</b> onto the two tall pegs.',
-               'Press the 15 mm <b>pin</b> down through the bridge and the arm into the holder floor.'], max_h=140 * mm)
+               'Drop the <b>pivot bridge</b> onto the two tall pegs: the other four post tops go into the groove underneath, '
+               'and its lip sits inside the corner of the two tall walls. It sits flat on both wall tops.',
+               'Press the 3 × 20 <b>pin</b> down through the bridge and the arm into the holder floor until <b>2.0 mm stands out underneath</b> '
+               '(2.7 mm above the bridge: check with the calipers\' depth rod). A groove in the slider floor clears the bottom end; '
+               'flush underneath, the top would be too tall for the case.'], max_h=140 * mm)
 story += [PageBreak(), P('<font color="#c0392b">Step 7</font>  ·  continued: the arm spring\'s legs', 'h1'),
           P('Seen from above, with the arm at rest and the bridge left off.', 'need'), Spacer(1, 4),
           img(os.path.join(IMG, 's7b.png'), max_h=125 * mm), Spacer(1, 4),

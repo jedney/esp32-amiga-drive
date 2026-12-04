@@ -33,7 +33,7 @@ def pins_holder(hz):
         p.append(('cam_pin', hole_x(y, CAM_PIN_ZL, PIN_R, 90.4, 102.4, tear=False).translate([0, 0, hz])))
     for x in GUIDE_PIN_X:
         p.append(('guide_pin', hole_y(x, GUIDE_PIN_ZL, PIN_R, 113.5, 125.5, tear=False).translate([0, 0, hz])))
-    p.append(('arm_pin', cyl_z(PIV[0], PIV[1], PIN_R, 0, 20).translate([0, 0, hz])))
+    p.append(('arm_pin', cyl_z(PIV[0], PIV[1], PIN_R, ARM_PIN_Z0, ARM_PIN_Z0 + ARM_PIN_L).translate([0, 0, hz])))
     return p
 
 
