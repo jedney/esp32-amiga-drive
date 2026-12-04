@@ -67,9 +67,8 @@ void begin() {
 }
 
 // Called every loop() pass (~2 ms): the LED mirrors the activity as it happens, no hold time.
-void service() {
-  // Read without a lock: a stale bit only delays the colour by one pass.
-  const gw::Device::Status g = gwdev::status();
+void service(const gw::Device::Status &g) {
+  // g was read without a lock: a stale bit only delays the colour by one pass.
   if (g.writing) show(Colour::Red);
   else if (g.reading) show(Colour::Green);
   else if (media::unsaved()) show(Colour::Saving);  // don't unplug: still saving to flash

@@ -149,6 +149,9 @@ esp_err_t getEntry(web::Req &q) {
 
 void beginCatalogue() {
   web::on(HTTP_GET, "/api/catalogue", getStatus);
+  // A search reads up to ~740 KB of keys: ~50 ms of CPU, which catalogue::search runs at the main
+  // loop's priority itself (the mapping makes flash writers wait meanwhile, as at the server's
+  // priority). Not web::MAIN_PRIO: the whole route at that priority took 20-40 ms longer (0.143).
   web::on(HTTP_GET, "/api/catalogue/search", getSearch);
   web::on(HTTP_GET, "/api/catalogue/lookup", getLookup);
   web::on(HTTP_GET, "/api/catalogue/entry/*", getEntry);

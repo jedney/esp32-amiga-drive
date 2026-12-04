@@ -38,6 +38,10 @@ namespace web {
 enum Flag : uint8_t {
   ASYNC = 1,     // runs in a web worker: may take seconds (uploads, scans, joins, slow commands)
   RAW_BODY = 2,  // the handler reads the body itself: any Content-Type, no size limit
+  // A stretch of CPU work (tens of ms without blocking: a catalogue search, a file system's free
+  // space): the handler runs at the main loop's priority, so the LEDs, button and touch logo still
+  // get their passes. With or without ASYNC.
+  MAIN_PRIO = 4,
 };
 
 constexpr size_t JSON_LIMIT = 16 * 1024;  // a JSON request body, unless the route reads RAW_BODY

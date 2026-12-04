@@ -15,6 +15,7 @@
 
 #include "app.h"
 #include "console.h"
+#include "esp_heap_caps.h"
 #include "esp_littlefs.h"
 #include "label_store.h"
 #include "library_store.h"
@@ -104,7 +105,7 @@ std::deque<Job> queue;    // queued; the front one may be running
 std::deque<Job> finished;  // newest last, at most 16
 uint32_t nextId = 1, nextBatch = 1;
 uint32_t cancelId = 0;
-bool running = false;      // the jobs task exists
+TaskHandle_t jobsTaskHandle = nullptr;  // made at the first job, then kept: it waits for work
 
 struct Pending {
   uint32_t id;
@@ -149,10 +150,11 @@ void jobsTask(void *) {
     Pending p;
     Job snapshot;
     {
-      std::lock_guard<std::mutex> l(jm);
+      std::unique_lock<std::mutex> l(jm);
       if (work.empty()) {
-        running = false;
-        break;
+        l.unlock();
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);  // enqueue() gives one after adding work
+        continue;
       }
       p = work.front();
       Job *j = findQueued(p.id);
@@ -202,7 +204,6 @@ void jobsTask(void *) {
     CONSOLE.printf("storage: move %s (%s): %s\n", fin.name.c_str(), fin.diskId.c_str(), fin.message.c_str());
     send(fin);
   }
-  vTaskDelete(nullptr);
 }
 
 const char *volText(Volume v) { return v == Volume::Sd ? "sd" : "internal"; }
@@ -251,16 +252,21 @@ static uint32_t enqueue(const string &diskId, Volume to, bool label, string *err
   j.n = n;
   queue.push_back(j);
   work.push_back({j.id, diskId, to, label});
-  if (!running) {
-    running = true;
-    // Internal stack: the copy writes to flash (LittleFS).
-    if (xTaskCreatePinnedToCore(jobsTask, "jobs", 6144, nullptr, 1, nullptr, 1) != pdPASS) {
-      running = false;
+  if (!jobsTaskHandle) {
+    // Made once and kept (a task with a PSRAM stack can't delete itself safely). Its stack is in PSRAM: the copy's
+    // flash writes are fine from it with XIP from PSRAM (CLAUDE.md "PSRAM stacks and flash").
+    // 10 KB: a move between the volumes (FAT, LittleFS, the library journal, the job messages) used
+    // up to ~6.1 KB, which left 68 bytes of the 6 KB it had until 0.139 (internal then; the same depth).
+    if (xTaskCreatePinnedToCoreWithCaps(jobsTask, "jobs", 10240, nullptr, 1, &jobsTaskHandle, 1,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+      jobsTaskHandle = nullptr;
       queue.pop_back();
       work.pop_back();
       if (err) *err = "The drive is short of memory. Try again in a moment.";
       return 0;
     }
+  } else {
+    xTaskNotifyGive(jobsTaskHandle);
   }
   return j.id;
 }

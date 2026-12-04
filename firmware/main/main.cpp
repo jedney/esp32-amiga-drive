@@ -31,6 +31,7 @@
 #include "button.h"
 #include "catalogue.h"
 #include "console.h"
+#include "diag.h"
 #include "drive_cmds.h"
 #include "drive_log.h"
 #include "gw_device.h"
@@ -73,6 +74,7 @@ static void setup() {
   logtee::begin();     // from here on, console and ESP-IDF log lines also go to the log ring
   settings::begin();   // NVS; modules register their settings (and commands) in their begin()
   console::begin();
+  diag::begin();
   eventlog::begin();
   CONSOLE.printf("\nRetro Amiga Drive %s (Greaseweazle-compatible drive for FloppyBridge). Type 'help'.\n",
                  esp_app_get_description()->version);
@@ -104,6 +106,7 @@ static void setup() {
 }
 
 static void loop() {
+  diag::loopPass();
   static std::string buf;
   for (int ch; (ch = CONSOLE.read()) >= 0;) {
     if (ch == '\r') continue;
@@ -115,6 +118,7 @@ static void loop() {
       buf += (char)ch;
     }
   }
+  diag::stepDone(diag::Step::Console);
 
   switch (button::poll()) {
     case diskset::Button::Event::Short:
@@ -133,15 +137,34 @@ static void loop() {
       break;
   }
 
+  diag::stepDone(diag::Step::Button);
+
   media::poll();
+  diag::stepDone(diag::Step::Media);
   libstore::service();
+  diag::stepDone(diag::Step::Library);
   rfid::service();
+  diag::stepDone(diag::Step::Rfid);
   touchlogo::service();  // after rfid: a tag's lockout applies to this pass's reading
+  diag::stepDone(diag::Step::Touch);
   gwdev::logHostChanges();
+  diag::stepDone(diag::Step::Host);
   eventlog::service();
-  statusled::service();
-  activityled::service();
+  diag::stepDone(diag::Step::Events);
+  {
+    // One reading of the drive's activity for both lights. The drive light goes off before the
+    // status LED changes and on after it: the web state, served at a higher priority, can run
+    // between the two (the LED's refresh waits for the RMT), and must never see "saving" with
+    // the light on.
+    const gw::Device::Status act = gwdev::status();
+    activityled::service(act, false);
+    statusled::service(act);
+    diag::stepDone(diag::Step::StatusLed);
+    activityled::service(act, true);
+  }
+  diag::stepDone(diag::Step::DriveLight);
   delay(2);
+  diag::stepDone(diag::Step::Sleep);
 }
 
 // The console, the button, the touch logo, the disk changer and the LEDs run in this task on core 1 (core 0

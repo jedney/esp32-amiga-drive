@@ -376,7 +376,7 @@ static void test_json_uses_set_allocator() {
   r.add(gapDef());
   CountingAllocator a;
   jsonalloc::set(&a);
-  std::string json = r.toJson();
+  std::string json = r.toJsonDoc();  // toJson writes its text directly: no document
   Report rep = r.fromJson(R"({"drive.gapMs": 2500})");
   jsonalloc::set(nullptr);
   TEST_ASSERT_FALSE(json.empty());
@@ -562,6 +562,76 @@ static void test_text_not_copied() {
   jsonalloc::set(nullptr);
 }
 
+// toJson writes the JSON itself; it must be byte for byte what ArduinoJson writes for the same
+// settings (toJsonDoc): every type, optional field and character that's escaped (or isn't).
+static void test_json_writer_matches_document() {
+  for (int pass = 0; pass < 2; pass++) {
+    MapStore s;
+    s.m["label.apiKey"] = pass ? "sk-\"quoted\"\\" : "";
+    s.m["net.allow"] = "10.0.0.0/8\n172.16.0.0/12";
+    Registry r(&s);
+    r.addGroup({"log", "Log \"and\" trace", "Tabs\tand\nnew lines\\.", "", 5});
+    r.addGroup({"drive", "Drive", "How the drive behaves.", "disk", 1});
+    r.addGroup({"empty", "Nothing here", "A group with no settings.", "x/y", 1});
+    r.add(gapDef());
+    r.add(traceDef());
+    r.add(secretDef());
+    r.add(listDef());
+    Def b = boolDef("drive.fast", "on", true);
+    b.restart = true;
+    b.advanced = true;
+    b.order = -3;
+    r.add(b);
+    Def e;
+    e.key = "drive.mode";
+    e.label = "Mode \x01\x1f\x7f";
+    e.tip = "Bytes: \b\f\r caf\xc3\xa9 \xe2\x80\x94 / done";
+    e.type = Type::Enum;
+    e.def = "b";
+    e.options = {{"a", "", "Tip \"a\""}, {"b", "B", ""}, {"c\\d", "C", ""}};
+    e.order = 2;
+    r.add(e);
+    Def t;
+    t.key = "ui.brief";
+    t.label = "Brief";
+    t.tip = "Text.";
+    t.type = Type::Text;
+    t.def = "line one\nline \"two\"\t\\end";
+    t.maxLen = 5000;
+    r.add(t);
+    Def str;
+    str.key = "ui.name";
+    str.label = "Name";
+    str.tip = "A name.";
+    str.type = Type::String;
+    str.def = "retro";
+    str.minLen = 2;
+    str.pattern = "a-z\"\\";
+    r.add(str);
+    Def neg;
+    neg.key = "ui.offset";
+    neg.label = "Offset";
+    neg.tip = "Below zero too.";
+    neg.type = Type::Int;
+    neg.def = "-120";
+    neg.min = -9000000000LL;
+    neg.max = 9000000000LL;
+    neg.step = 10;
+    r.add(neg);
+    TEST_ASSERT_EQUAL(9, r.defs().size());  // every one accepted
+    TEST_ASSERT_TRUE(r.isSet("label.apiKey") == (pass == 1));
+    if (pass) r.set("drive.gapMs", "2500");
+    if (pass) r.set("drive.fast", "off");  // a restart setting: restartNeeded true
+    for (bool secrets : {false, true}) {
+      const std::string want = r.toJsonDoc(secrets), got = r.toJson(secrets);
+      TEST_ASSERT_EQUAL_STRING(want.c_str(), got.c_str());
+      TEST_ASSERT_EQUAL(want.size(), got.size());
+    }
+  }
+  Registry empty;
+  TEST_ASSERT_EQUAL_STRING(empty.toJsonDoc().c_str(), empty.toJson().c_str());
+}
+
 int main() {
   UNITY_BEGIN();
   RUN_TEST(test_big_text);
@@ -580,5 +650,6 @@ int main() {
   RUN_TEST(test_callbacks_after_save);
   RUN_TEST(test_min_length_and_check);
   RUN_TEST(test_text_not_copied);
+  RUN_TEST(test_json_writer_matches_document);
   return UNITY_END();
 }

@@ -1,6 +1,6 @@
 # Drive mechanism module v2
 
-Built 29 Nov 2026. The load/eject mechanism as a self-contained module. You test it on the bench, then screw the same parts into the A1011 case.
+Built 29 Nov 2026; reinforced and the eject cap reshaped 30 Nov 2026. The load/eject mechanism as a self-contained module. You test it on the bench, then screw the same parts into the A1011 case.
 - **Replaces:** test rig v1 (never printed; removed from the folder, kept in git history). The mechanism and its tuning points are unchanged.
 - **New:** the parts are rearranged to fit the case, and all the parts that do the work are now in the module.
 
@@ -23,7 +23,7 @@ Built 29 Nov 2026. The load/eject mechanism as a self-contained module. You test
 |---|---|
 | Disk holder, arm, slider, latch, springs | Front wall with the slot and button openings |
 | **Lip wall**: the lowered disk's trailing edge rests on it (front frame part) | Four bosses with M2.5 inserts at the module's mounting holes |
-| A1011-shaped **eject cap** (separate part; restyle it without touching the slider) | LED window (5.17 × 2.18) in the front wall |
+| **Eject cap** shaped as the Chinon FZ-354's (separate part; restyle it without touching the slider) | LED window (5.17 × 2.18) in the front wall |
 | RC522 MINI reader (MH-ET LIVE, 37.5 × 25) on a tray under the base, its antenna centred under the disk's tag | Touch-logo electrode (`../touch_logo/`) |
 | **Drive light** (Jaycar ZD0230) in a pocket in the base's front edge | — |
 
@@ -40,7 +40,7 @@ Datum, measured from the reference model:
 | Feature | Reference model | Module |
 |---|---|---|
 | Slot | x −48.25…49.30, z 29.10…37.35 | Raised disk (z 13.6–16.9) centred in it; the disk centre sits on the slot centre |
-| Eject button | x 30.95…49.60, z 19.00…26.25, 4.5 proud | Cap matches it: **1 mm proud with no disk, 8 mm with a disk in** (7 mm stroke) |
+| Eject button | x 30.95…49.60, z 19.00…26.25, 4.5 proud | Cap shaped as the Chinon FZ-354's: **1.3 mm proud with no disk, 8.3 mm with a disk in** (7 mm stroke) |
 | Front face | y −103.2 | Front wall 2.7 thick; the module's front face is 0.2 behind it (case y −100.3) |
 
 **Module envelope** (case coordinates):
@@ -87,26 +87,49 @@ Datum, measured from the reference model:
 
 | File | Qty | Print | Notes |
 |---|---|---|---|
-| `fit_coupon.stl` | 1 | as is | **Print first.** Confirms pin hole/slot/boss sizes (unchanged from v1). |
+| `fit_coupon.stl` | 1 | as is | **Print first.** Fine fit test (1 Dec 2026), 120 × 40 × 30: vertical holes 3.25 / 3.30 / 3.35 in the plate; horizontal holes 3.05 / 3.10 / 3.15 and slots 3.05 / 3.10 / 3.15 in the wall, 16 above the plate; spring bosses Ø5.65 / 5.70 / 5.75 with a 3.30 bore. Small to large from the chamfered corner, marked by 1–3 dots. |
 | `mod_chassis.stl` | 1 | base down | 131 × 129 × 22. Two M2.5 inserts go into the ridge from below (RC522 tray). Has the drive-light pocket in its front edge, and a 2 mm groove underneath for the RC522 header's solder tails (29 Nov 2026). |
 | `mod_front_frame.stl` | 1 | front face down | Lip wall + uprights. Pinned on after the slider. |
-| `mod_slider.stl` | 1 | floor down | Walls are 4 mm (v1: 5) to save width |
-| `mod_eject_cap.stl` | 1 | front face down | A1011 button, 18.65 × 7.25, R1 corners. Held by one M2.5 × 5 from below. |
-| `mod_holder.stl`, `mod_pivot_bridge.stl`, `mod_arm.stl` | 1 each | flat | Unchanged from v1 |
-| `mod_latch_lever_B_neutral.stl` (+ `A_hold`, `C_easy`) | 1 each | hub face down | Narrower than v1. The pivot is 1.4 mm higher so its pin clears the catch tab. **Marked by dimples** on the top face (Ø1.2 × 0.6): A ●, B ●●, C ●●●. |
+| `mod_slider.stl` | 1 | floor down | Walls are 4 mm (v1: 5) to save width, and 22 tall (30 Nov 2026; was 20) |
+| `mod_eject_cap.stl` | 1 | back face down | The Chinon FZ-354's button (measured 30 Nov 2026): 17.56 × 5.56 with sharp corners, tapering 4.9° over the last 6.3 mm to a tip with R1.4 edges and rounded corners. Centred in the case's 18.65 × 7.25 opening (0.55 clear at the sides, 0.85 top and bottom). Two parts since 3 Dec 2026: printed back face down, every visible face prints clean. A blind pocket in the back (10.3 × 2.7 × 5.2) takes the tongue. |
+| `mod_eject_cap_tongue.stl` | 1 | flat | 10 × 2.4 × 16.3 bar. Glue 5 mm of it into the button's pocket (epoxy; 0.15 per side for the glue), the end without the screw hole first. Held to the slider by one M2.5 × 5 from below, as before. |
+| `mod_holder.stl` | 1 | flat | Rear wall raised to 9.0 so it closes over the guide-pin holes (in v2 their teardrop tips broke through the top at 7.1). Bosses over the four cam-pin holes, a gusset behind the overtravel stop and root fillets on the middle spring posts (30 Nov 2026). |
+| `mod_pivot_bridge.stl` | 1 | flat | Unchanged from v1 |
+| `mod_arm.stl` | 1 | flat | The leg post is Ø3.5 (was Ø2.4), with a buttress on the side away from the spring leg (30 Nov 2026). |
+| `mod_latch_lever_B_neutral.stl` (+ `A_hold`, `C_easy`) | 1 each | hub face down | Narrower than v1. The pivot is 1.4 mm higher so its pin clears the catch tab. **Marked by dimples** on the top face (Ø1.2 × 0.6): A ●, B ●●, C ●●●. **The finger is a 3 × 20 steel pin** (30 Nov 2026): the printed finger snapped between layers. The plates are 1.3 taller to hold it, the hub is R4 and the tooth has a 1.2 fillet. |
 | `mod_hook_sleeve.stl`, `mod_latch_spring_spacer.stl` | 1 each | flat | As v1 |
 | `mod_rc522_tray.stl` | 1 | flat | Holds the **RC522 MINI** antenna side up against the base. Pegs fit its two corner holes and two inner M2 holes at the end away from the header; a pad sits under the inner hole near the header. The header end overhangs the tray, so the header and its leads run out to the rear. **Check the pegs against your board first.** |
 | `bench_fascia.stl` | 1 | front face down | Bench only. Has the drive-light window (29 Nov 2026). |
 | `bench_foot_x4.stl` | 4 | as is | Bench only; an M2.5 insert in each |
 
-About 125 g of PLA, plus the coupon. Default fits: press 3.00, turn 3.30, slot 3.30, boss Ø5.1 (`module.py`, regenerate after the coupon).
+131 cm³ solid, plus the coupon: about 170 g of PETG at 100 % infill. **Fits** (from the fine coupon, 2 Dec 2026, PETG; `module.py`): pressed pins **3.30** in holes that print vertical and **3.10** (teardrop) in holes that print horizontal; pins that turn **3.35** (all such holes print vertical); slots **3.10**; arm spring boss **Ø5.75**. The second row of spring-anchor holes moved 1.0 inboard so the 3.30 holes don't break into each other.
+
+### Strength (30 Nov 2026)
+PLA was too brittle: the lever's finger and the chassis's upright posts broke between layers. Print in **PETG**: 6 perimeters, 100 % infill, 245–250 °C, part fan ≤ 30 % (hotter and slower-cooled layers bond better). Keep the orientations in the table. With those, the loads on each part run along its layers. The parts that still stand across their layers have been reinforced:
+
+| Part | Load | Change |
+|---|---|---|
+| Latch lever | Disk pushes the finger | Finger is a steel pin, so the lever prints hub-face down and the tooth lies in its layers |
+| Chassis: latch spring post | The latch spring pushes back on it at 12.5 above the base | The pocket (Ø5.2) was wider than the 4 mm post: the spring pushed on a 2.5 mm end plate. Now 6 wide, walled on both sides as far as the rear screw allows, 1.5 taller (roof 2.3), gusset in front |
+| Chassis: latch bracket | Lever pivot pin | Gusset in front, and a rib along the outboard edge to the spring post: one braced wall |
+| Chassis: holder rear posts | Guide pins, sideways | 10 wide (cheeks 3.35 beside the slot, were 2.35), gussets either side and behind; the slots run on into the rear gusset for the pin ends. A tie wall low down and a beam across the tops join the two posts into one portal frame |
+| Chassis: slider rear stop | The slider at the end of eject | Gusset behind |
+| Chassis: spring anchor boss | Spring pull on the anchor pin | 2 mm wider inboard |
+| Front frame: uprights | Fascia pins | Gusset behind each (prints front face down: in-layer) |
+| Slider: walls over the cam slots | The cam pins lift and lower the holder | Walls 2 mm taller: 4.75 over each slot (was 2.75) |
+| Slider: right wall over the finger window | Handling | 2.0 mm bridge (was 0.8) |
+| Holder: rear wall | Guide pins | 9.0 tall: closes over the holes |
+| Holder: side walls | Cam pins carry the holder | Bosses over the four cam-pin holes: 4.0 of wall over each (was 1.7) |
+| Holder: overtravel stop | The disk hits it at full insert | Gusset behind |
+| Holder: spring posts | The spring's fixed leg | Middle four filleted at the root (the end two are the arm's rest stop and clear the arm by 0.03) |
+| Arm: leg post | The spring's moving leg | Ø3.5 and buttressed to z 11 |
 
 ## Hardware
 
 | Item | Qty | Where |
 |---|---|---|
 | Pin 3 × 12 | 13 | 4 cam, 2 holder guide, 2 front frame, 2 bench fascia, 1 latch pivot, 1 slider spring, 1 front spring anchor |
-| Pin 3 × 20 (mild steel) | 1 | Arm pivot, **cut to 15 mm** |
+| Pin 3 × 20 (mild steel) | 2 | Arm pivot, **cut to 15 mm**; latch lever finger, uncut |
 | M2.5 × 5 pan head | 1 | Eject cap (from below; the head runs in the base notch) |
 | M2.5 × 8 + 2 inserts | 2 | RC522 tray into the ridge |
 | M2.5 × 6 + 4 inserts | 4 | Module onto bench feet (later: case bosses) |
@@ -117,6 +140,7 @@ About 125 g of PLA, plus the coupon. Default fits: press 3.00, turn 3.30, slot 3
 1. **Chassis:** heat-set the two inserts into the ridge from below. Press the front spring anchor pin into hole y = 51 (inner row, fourth from the front) and fit the hook sleeve.
 2. **Slider:**
    - Press the spring pin down through the left rear tab, flush underneath.
+   - Glue the tongue into the button's pocket first (epoxy, end without the screw hole first, fully home and square) and let it cure.
    - Push the cap's tongue into the socket under the slider's front edge and screw it with the M2.5 × 5 from below.
    - **Drive light first** (it can't go in once the slider is on):
      - Bend the ZD0230's leads down 90° about 2 mm behind its flange. Mark the anode (the longer lead) first.
@@ -129,6 +153,7 @@ About 125 g of PLA, plus the coupon. Default fits: press 3.00, turn 3.30, slot 3
    - Holder: guide pins in, arm with its spring, bridge, arm pin (cut to 15) pressed down.
    - Lower the holder in with the slider forward and slide it back onto the rear posts; cam pins from inside.
    - Hook up the slider spring.
+   - Press the 3 × 20 finger pin into the lever from the hub face, flush with it (the 12.6 mm sticking out of the other face is the finger).
    - Latch spring into its pocket, lever in through the windows, 3 × 12 pin from the bracket's outer face.
 5. **RC522 MINI:**
    - Plug the jumper leads onto the right-angle header first.
@@ -145,7 +170,7 @@ About 125 g of PLA, plus the coupon. Default fits: press 3.00, turn 3.30, slot 3
 ## Design values (checked in the model)
 - **No collisions** in 13 positions through a full insert/eject cycle (`source/check.py`).
 - **Arm:** meets the disk 22 mm before full depth.
-- **Latch:** releases at leading edge y 98.5. Hard stop at y 100.0 (1.5 mm margin).
+- **Latch:** releases at leading edge y 98.7 (steel finger; 98.5 with the printed one). Hard stop at y 100.0 (1.3 mm margin).
 - **Holder:** drops 3 mm over slider travel 6.7 → 1.7. The latch catches at 6.7 mm.
 - **Disk at rest after eject:** leading edge y 76.7 (14.3 mm proud of the case face).
 - **Estimated forces (unmeasured springs):** insertion 4–5 N (target ≤ 6.86); eject 3.5–5.5 N (target ≤ 13.73).

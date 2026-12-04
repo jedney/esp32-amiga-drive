@@ -7,6 +7,7 @@
 #include "web_ws.h"
 
 #include <esp_app_desc.h>
+#include <esp_heap_caps.h>
 #include <lwip/sockets.h>
 #include <string.h>
 
@@ -541,7 +542,10 @@ void begin(httpd_handle_t server) {
   u.ws_post_handshake_cb = postHandshake;
   httpd_register_uri_handler(hd, &u);
   logCursor = logtee::lastSeq();
-  xTaskCreatePinnedToCore(hubTask, "web_hub", 6144, nullptr, 2, nullptr, 1);
+  // Its stack is in PSRAM (internal RAM is short; it never maps flash itself: CLAUDE.md "PSRAM stacks and flash").
+  if (xTaskCreatePinnedToCoreWithCaps(hubTask, "web_hub", 6144, nullptr, 2, nullptr, 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS)
+    CONSOLE.println("  ! web: no memory for the WebSocket task; the web page won't update live");
 }
 
 void toast(const char *level, const std::string &text) {

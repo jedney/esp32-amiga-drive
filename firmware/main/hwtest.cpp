@@ -9,6 +9,7 @@
 #include "app.h"
 #include "console.h"
 #include "driver/i2s_std.h"
+#include "esp_attr.h"
 #include "pins.h"
 
 namespace hwtest {
@@ -43,7 +44,7 @@ bool tone(float freq, uint32_t ms, float (*env)(float t, float total)) {
     i2s_del_channel(tx);
     return false;
   }
-  static int16_t buf[256 * 2];
+  EXT_RAM_BSS_ATTR static int16_t buf[256 * 2];  // i2s_channel_write copies it
   size_t done;
   auto silence = [&](uint32_t frames) {
     memset(buf, 0, sizeof buf);

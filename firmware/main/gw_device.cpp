@@ -8,11 +8,15 @@
 // could stall its IN endpoint for good under back-to-back flux reads).
 #include "gw_device.h"
 
+#include <esp_attr.h>
 #include <esp_heap_caps.h>
 #include <esp_mac.h>
+#include <esp_memory_utils.h>
 #include <esp_timer.h>
 #include <atomic>
 #include <cstdlib>
+#include <new>
+#include <utility>
 
 #include "GwUsb.h"
 #include "app.h"
@@ -45,7 +49,7 @@ std::atomic<int32_t> paceRequested{NO_PACE_REQUEST};
 std::atomic<uint32_t> packetsRequested{0};
 std::atomic<uint32_t> packetBytesRequested{0};
 std::atomic<bool> busSuspended{true};  // written by the USB task, read by anyone
-char snap[1024];
+EXT_RAM_BSS_ATTR char snap[1024];  // only written for the console command
 
 void serviceHw() {
   const uint32_t bytes = packetBytesRequested.exchange(0);
@@ -158,6 +162,19 @@ uint8_t *psram(size_t n) {
   return p ? p : (uint8_t *)malloc(n);
 }
 
+// The USB path's own objects (the protocol, the device core, the link with its 4 KB IN ring) in
+// internal RAM whatever their size: the protocol task touches them on every packet, and a plain
+// `new` sends anything over CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL to PSRAM. Never freed. PSRAM
+// only if internal RAM has no room (slower, but the drive still works).
+template <typename T, typename... A> T *newInternal(A &&...a) {
+  void *p = heap_caps_aligned_alloc(alignof(T), sizeof(T), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (!p) {
+    CONSOLE.printf("  ! gw: no internal RAM for a USB object (%u bytes); using PSRAM\n", (unsigned)sizeof(T));
+    p = heap_caps_aligned_alloc(alignof(T), sizeof(T), MALLOC_CAP_8BIT);
+  }
+  return p ? new (p) T(std::forward<A>(a)...) : nullptr;
+}
+
 }  // namespace
 
 namespace {
@@ -257,12 +274,16 @@ bool begin() {
   identity.manufacturer = "Retro Amiga Drive";
   identity.product = "Greaseweazle";
   identity.serial = serial;
-  core = new gwusb::Core(hw, identity);
-  link = new gwusb::Link(hw, *core);
+  core = newInternal<gwusb::Core>(hw, identity);
+  link = core ? newInternal<gwusb::Link>(hw, *core) : nullptr;
 
   gw::Identity id;
   id.usb_buf_kb = 4;  // the link's IN ring
-  dev = new gw::Device(*link, drive, platform, b, &logger, id);
+  dev = link ? newInternal<gw::Device>(*link, drive, platform, b, &logger, id) : nullptr;
+  if (!dev) {
+    CONSOLE.println("  ! gw: out of memory");
+    return false;
+  }
   link->setClearCommsHandler(
       [](void *d, bool busReset) {
         if (busReset) ((gw::Device *)d)->requestBusReset();
@@ -334,6 +355,12 @@ void printUsb(console::Out &out) {
                  (unsigned long)core->baud(), (unsigned)link->txQueued(),
                  g.reading ? "reading" : g.writing ? "writing" : g.streaming ? "busy" : "waiting for a command",
                  (unsigned long)g.streamBytes, (unsigned long)g.txPending, hwState);
+}
+void printPlacement(console::Out &out) {
+  auto where = [](const void *p) { return !p ? "none" : esp_ptr_external_ram(p) ? "PSRAM" : "internal"; };
+  out.printf("USB objects: protocol %s (%u bytes), core %s (%u), link %s (%u)\n", where(dev),
+             (unsigned)sizeof(gw::Device), where(core), (unsigned)sizeof(gwusb::Core), where(link),
+             (unsigned)sizeof(gwusb::Link));
 }
 void setJitter(bool on) { if (dev) dev->setJitter(on); }
 bool jitter() { return dev && dev->jitter(); }

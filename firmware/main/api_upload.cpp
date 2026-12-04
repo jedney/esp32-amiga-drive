@@ -368,14 +368,20 @@ esp_err_t postBlank(web::Req &q) {
   if (!slot.ok) return q.error(503, "busy", "Another disk is being saved. Try again in a moment.");
   PsramBuf buf(n);
   if (!buf.p) return q.error(503, "busy", "The drive is short of memory. Try again in a moment.");
-  const string f = adffmt::formatAdf(buf.p, hd, fs, volume, net::timeValid() ? (int64_t)time(nullptr) : 0);
-  if (!f.empty()) return q.error(400, "invalid", f);
   Disk &d = ni.disk;
+  {
+    // Formatting and hashing take ~0.37 s of CPU (format 26 ms, CRC32 + SHA-1 ~346 ms, measured on
+    // 0.128). At a web worker's priority (4) the main loop (LEDs, button, touch logo) would wait for
+    // all of it, so this part runs at the main loop's priority. Uploads hash as the data arrives.
+    AtMainLoopPriority low;
+    const string f = adffmt::formatAdf(buf.p, hd, fs, volume, net::timeValid() ? (int64_t)time(nullptr) : 0);
+    if (!f.empty()) return q.error(400, "invalid", f);
+    d.crc32.assign(adffmt::crcHex(adffmt::crc32(buf.p, n)));
+    adffmt::Sha1 sha;
+    sha.update(buf.p, n);
+    d.sha1.assign(sha.hex());
+  }
   d.name.assign(cleaned.empty() ? "Blank disk" : cleaned);
-  d.crc32.assign(adffmt::crcHex(adffmt::crc32(buf.p, n)));
-  adffmt::Sha1 sha;
-  sha.update(buf.p, n);
-  d.sha1.assign(sha.hex());
   d.volume.assign(volume);
   d.dos.assign(adfdir::dosTypeName(fs));
   d.notes.assign("A blank formatted disk.");

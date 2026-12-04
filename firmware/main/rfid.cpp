@@ -20,6 +20,7 @@
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
 #include "drive_log.h"
+#include "esp_heap_caps.h"
 #include "library_store.h"
 #include "media.h"
 #include "pins.h"
@@ -705,7 +706,10 @@ void begin() {
   console::add({"rfid", "[tags|assign <uid> <collection> [disk]|forget <uid>|sim <uid>|off]",
                 "RFID reader status; linked tags; link or forget a tag; simulate one",
                 "Show the tag reader's state and the tag on it.", "rfid", console::WEB | console::SLOW, cmdRfid});
-  xTaskCreatePinnedToCore(task, "rfid", 4096, nullptr, 2, nullptr, 1);
+  // Its stack is in PSRAM: the reader's SPI runs without DMA, so nothing on the stack needs internal RAM.
+  if (xTaskCreatePinnedToCoreWithCaps(task, "rfid", 4096, nullptr, 2, nullptr, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) !=
+      pdPASS)
+    CONSOLE.println("  ! rfid: no memory for its task; tags won't be read");
 }
 
 }  // namespace rfid

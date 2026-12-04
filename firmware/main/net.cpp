@@ -8,6 +8,7 @@
 
 #include <dhcpserver/dhcpserver.h>
 #include <esp_event.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_netif.h>
 #include <esp_netif_sntp.h>
@@ -1104,7 +1105,12 @@ void begin() {
   esp_event_handler_register(IP_EVENT, ESP_EVENT_ANY_ID, onEvent, nullptr);
 
   queue = xQueueCreate(16, sizeof(Event));
-  xTaskCreatePinnedToCore(netTask, "net", 6144, nullptr, 2, nullptr, 1);
+  // Its stack in PSRAM (internal RAM is short): it only calls Wi-Fi, netif and mDNS functions,
+  // which pass work to their own tasks; it never maps flash. Internal stack if PSRAM has none.
+  if (xTaskCreatePinnedToCoreWithCaps(netTask, "net", 6144, nullptr, 2, nullptr, 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS &&
+      xTaskCreatePinnedToCore(netTask, "net", 6144, nullptr, 2, nullptr, 1) != pdPASS)
+    CONSOLE.printf("  ! wifi: no memory for the network task; Wi-Fi won't connect\n");
 }
 
 }  // namespace net

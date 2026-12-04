@@ -17,6 +17,7 @@
 // disk leaves the drive; unsaved changes stay in RAM as an orphan until the card comes back.
 #include "media.h"
 
+#include <esp_attr.h>
 #include <esp_heap_caps.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -737,8 +738,13 @@ bool begin() {
     if (e == sdcard::Event::Unmounting) sdUnmounting(card, removed);
     else if (e == sdcard::Event::Mounted) sdMounted(card);
   });
-  // Core 1 with the console loop; the USB protocol task runs on core 0.
-  xTaskCreatePinnedToCore(storageTask, "storage", 8192, nullptr, 1, nullptr, 1);
+  // Core 1 with the console loop; the USB protocol task runs on core 0. The stack is in PSRAM (internal RAM is short):
+  // flash reads and writes are fine from it with XIP from PSRAM, and the catalogue maps through its helper (CLAUDE.md
+  // "PSRAM stacks and flash"). Internal RAM if PSRAM has no room: without this task no write is ever saved.
+  if (xTaskCreatePinnedToCoreWithCaps(storageTask, "storage", 8192, nullptr, 1, nullptr, 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS &&
+      xTaskCreatePinnedToCore(storageTask, "storage", 8192, nullptr, 1, nullptr, 1) != pdPASS)
+    CONSOLE.println("  ! storage: no memory for its task; disk changes won't be saved");
   {
     Lock l;
     fsOk = storageBegin();
@@ -1090,7 +1096,7 @@ bool newDisk(const char *p) {
     return false;
   }
   // Written at its full size in one pass, so FAT allocates its clusters together.
-  static uint8_t zero[4096];
+  static const uint8_t zero[4096] = {};
   bool ok = true;
   for (uint32_t off = 0; off < amfm::DD_IMAGE_BYTES && ok; off += sizeof zero)
     ok = fwrite(zero, 1, sizeof zero, f) == sizeof zero;
@@ -1105,7 +1111,7 @@ bool newDisk(const char *p) {
 bool seed(bool overwrite, bool createMissing, const std::vector<std::string> *paths) {
   if (!fsOk) return false;
   bool ok = true;
-  static uint8_t buf[4096];
+  EXT_RAM_BSS_ATTR static uint8_t buf[4096];
   for (size_t i = 0; i < sizeof SEED_IMAGES / sizeof SEED_IMAGES[0]; i++) {
     const char *name = SEED_IMAGES[i].name;
     const string path = paths && i < paths->size() ? (*paths)[i] : string(SEED_IMAGES[i].path);

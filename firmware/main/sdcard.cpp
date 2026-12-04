@@ -32,6 +32,7 @@
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_private/esp_gpio_reserve.h"
 #include "esp_vfs_fat.h"
 #include "freertos/queue.h"
@@ -74,6 +75,10 @@ std::vector<std::function<void(Event, uint64_t, bool)>> listeners;
 std::atomic<bool> simRemove{false};
 std::atomic<bool> simOut{false};
 std::atomic<bool> simOther{false};
+// A slow card (console `sd simulate busy <ms>`): the card looks busy for this long after each
+// 512-byte block written to it. 0: off. The SPI wrapper below does it.
+constexpr uint32_t SIM_BUSY_MAX = 100;
+std::atomic<uint32_t> simBusyMs{0};
 
 int wantKhz() {
   const int m = (int)settings::registry().getInt("sd.mhz");
@@ -687,7 +692,13 @@ bool cmdSd(const Args &a, Out &out) {
     } else if (a[2] == "back") {
       simRemove = simOut = false;
       out.printf("  the card goes back in (found within 3 s)%s\n", simOther ? ", as another card" : "");
+    } else if (a[2] == "busy") {
+      const long ms = atol(a[3].c_str());
+      if (ms < 1 || ms > (long)SIM_BUSY_MAX) return false;
+      simBusyMs = (uint32_t)ms;
+      out.printf("  the card now looks busy for %ld ms after each 512-byte block written, until `sd simulate off`\n", ms);
     } else if (a[2] == "off") {
+      simBusyMs = 0;
       simRemove = simOut = simOther = false;
       out.println("  simulation off: the card is found again within 3 s");
     } else {
@@ -764,6 +775,40 @@ void sdState(JsonObject o) {
 }
 
 }  // namespace
+
+// ------------------------------------------------------------------ the card's busy signal
+// After each block written, the card holds its data line low until it is ready for more. ESP-IDF's
+// sdspi driver (poll_busy) waits by reading one byte at a time, always with the polling SPI call,
+// which never gives up the CPU: a slow card stopped the main loop (LEDs, button, touch) and the idle
+// task for as long as a web upload took. The linker sends every spi_device_polling_transmit here
+// (--wrap, main/CMakeLists.txt), and once a wait has lasted BUSY_SPIN_US, the waiting task sleeps a
+// tick between checks. Shorter waits still spin, so a fast card loses no speed. The RFID reader's
+// calls pass straight through.
+constexpr int64_t BUSY_SPIN_US = 1000;
+extern "C" esp_err_t __real_spi_device_polling_transmit(spi_device_handle_t dev, spi_transaction_t *t);
+extern "C" esp_err_t __wrap_spi_device_polling_transmit(spi_device_handle_t dev, spi_transaction_t *t) {
+  // Only poll_busy sends one byte with this flag alone. The driver holds the card's bus while it
+  // waits, so one task at a time uses the statics below.
+  const bool poll = t->flags == SPI_TRANS_USE_RXDATA && t->length == 8;
+  // A block's CRC and the card's reply to it: the wait for that block follows.
+  const bool blockEnd = t->flags == (SPI_TRANS_USE_TXDATA | SPI_TRANS_USE_RXDATA) && t->length == 24;
+  static std::atomic<spi_device_handle_t> cardDev{nullptr};
+  static int64_t simUntil = 0;
+  static int64_t waitFrom = 0;  // when the card's current wait began; 0 = not waiting
+  if (poll) cardDev = dev;
+  const esp_err_t e = __real_spi_device_polling_transmit(dev, t);
+  if (dev != cardDev || e != ESP_OK) return e;
+  if (blockEnd) simUntil = esp_timer_get_time() + simBusyMs.load() * 1000;
+  else if (poll && esp_timer_get_time() < simUntil) t->rx_data[0] = 0;
+  if (!poll || t->rx_data[0] != 0) {  // any other transfer, or the card is ready
+    waitFrom = 0;
+  } else if (!waitFrom) {
+    waitFrom = esp_timer_get_time();
+  } else if (esp_timer_get_time() - waitFrom > BUSY_SPIN_US) {
+    vTaskDelay(1);  // the transfer is over, and the driver checks its timeout against the clock
+  }
+  return e;
+}
 
 // ------------------------------------------------------------------ public
 Busy::Busy() {
@@ -855,9 +900,9 @@ void begin() {
   } else if (!mountCard(false, false)) {
     // No log flood: later attempts are quiet. The state says what's wrong.
   }
-  console::add({"sd", "[test [MB]|speed|eject|mount|format FORMAT|simulate remove|back|other|off]",
+  console::add({"sd", "[test [MB]|speed|eject|mount|format FORMAT|simulate remove|back|other|busy <ms>|off]",
                 "SD card: state; read/write test (default 256 MB, runs in the background); 4 MB speed; "
-                "safely remove; mount again; format (erases it); simulate a removal or another card",
+                "safely remove; mount again; format (erases it); simulate a removal, another card or a slow one",
                 "The SD card: what's on it and how fast it is.", "storage", console::SLOW, cmdSd});
   state::provide("sd", sdState, 500);
 }

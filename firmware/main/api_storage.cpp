@@ -487,7 +487,8 @@ void storageState(JsonObject o) {
 }  // namespace
 
 void beginStorage() {
-  web::on(HTTP_GET, "/api/storage", getStorage, web::ASYNC);
+  // The file systems' free space (LittleFS walks its blocks) and the Trashcan's size: ~50 ms of CPU.
+  web::on(HTTP_GET, "/api/storage", getStorage, web::ASYNC | web::MAIN_PRIO);
   web::on(HTTP_GET, "/api/storage/*/files", getFiles, web::ASYNC);
   web::on(HTTP_DELETE, "/api/storage/*/files", deleteFileRoute, web::ASYNC);
   web::on(HTTP_GET, "/api/storage/*/file", getFile, web::ASYNC);

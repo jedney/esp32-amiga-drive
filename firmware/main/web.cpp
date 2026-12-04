@@ -1,6 +1,8 @@
 // web.cpp - see web.h.
 #include "web.h"
 
+#include <errno.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <lwip/inet.h>
 #include <lwip/sockets.h>
@@ -9,6 +11,7 @@
 #include <atomic>
 #include <map>
 #include <mutex>
+#include <new>
 
 #include "IpAllowlist.h"
 #include "app.h"
@@ -102,8 +105,111 @@ void logRefused(uint32_t ip) {
   CONSOLE.printf("web: refused %s (not on the allowlist)\n", ipallow::ipStr(ip).c_str());
 }
 
+// ------------------------------------------------------------------ gathered sends
+// esp_http_server writes a response's status line, and each header's name, ": ", value and CRLF,
+// with separate send() calls, then the body. With Nagle's algorithm TCP sends the first piece and
+// holds the rest until the PC acknowledges it, and the PC delays its ACKs: every small reply took
+// ~50 ms longer than it needed (0.141-0.145: /api/info's first byte after ~20 ms, its last after ~70).
+// So every connection has TCP_NODELAY, and while one of our responses is being written its small
+// pieces are gathered and sent together (a piece that doesn't fit sends what's gathered first; a
+// big body goes straight out). One response at a time per connection, so the state is per socket.
+constexpr size_t GATHER = 1400;  // within one TCP segment (MSS 1436)
+struct Gather {
+  size_t n = 0;
+  char buf[GATHER];
+};
+std::atomic<Gather *> gathering[CONFIG_LWIP_MAX_SOCKETS];  // by fd - LWIP_SOCKET_OFFSET
+
+std::atomic<Gather *> *gatherSlot(int fd) {
+  const int i = fd - LWIP_SOCKET_OFFSET;
+  return i >= 0 && i < CONFIG_LWIP_MAX_SOCKETS ? &gathering[i] : nullptr;
+}
+
+// What esp_http_server's default send function does (httpd_default_send, which isn't public): one
+// send(), its errors as httpd's (HTTPD_SOCK_ERR_TIMEOUT for EAGAIN/EINTR, _INVALID for a bad
+// socket or buffer, _FAIL otherwise).
+int rawSend(int fd, const char *buf, size_t len, int flags) {
+  if (!buf) return HTTPD_SOCK_ERR_INVALID;
+  const int k = send(fd, buf, len, flags);
+  if (k >= 0) return k;
+  const int e = errno;
+  ESP_LOGW("web", "error in send: %d", e);
+  switch (e) {
+    case EAGAIN:
+    case EINTR: return HTTPD_SOCK_ERR_TIMEOUT;
+    case EINVAL:
+    case EBADF:
+    case EFAULT:
+    case ENOTSOCK: return HTTPD_SOCK_ERR_INVALID;
+    default: return HTTPD_SOCK_ERR_FAIL;
+  }
+}
+
+// All of buf, or a negative httpd error.
+int sendAll(int fd, const char *buf, size_t len) {
+  size_t done = 0;
+  while (done < len) {
+    const int k = rawSend(fd, buf + done, len - done, 0);
+    if (k < 0) return k;
+    done += (size_t)k;
+  }
+  return (int)done;
+}
+
+// Every connection's send function (set in onOpen).
+int gatherSend(httpd_handle_t hd, int fd, const char *buf, size_t len, int flags) {
+  std::atomic<Gather *> *slot = gatherSlot(fd);
+  Gather *g = slot ? slot->load() : nullptr;
+  if (!g || !buf) return rawSend(fd, buf, len, flags);
+  if (g->n + len > GATHER) {
+    const int k = g->n ? sendAll(fd, g->buf, g->n) : 0;
+    g->n = 0;
+    if (k < 0) return k;
+    if (len > GATHER) return rawSend(fd, buf, len, flags);
+  }
+  memcpy(g->buf + g->n, buf, len);
+  g->n += len;
+  return (int)len;
+}
+
+// Gathers the pieces one call of esp_http_server writes for a request; send() sends the rest.
+class Gathered {
+public:
+  explicit Gathered(httpd_req_t *r) : hd_(r->handle), fd_(httpd_req_to_sockfd(r)), slot_(gatherSlot(fd_)) {
+    if (!slot_ || slot_->load()) return;  // none for this socket, or one already open further up
+    g_ = new (std::nothrow) Gather;
+    if (g_) slot_->store(g_);
+  }
+  // Sends what's gathered; false if the connection failed.
+  bool flush() {
+    if (!g_) return true;
+    slot_->store(nullptr);
+    const bool ok = !g_->n || sendAll(fd_, g_->buf, g_->n) >= 0;
+    delete g_;
+    g_ = nullptr;
+    return ok;
+  }
+  ~Gathered() { flush(); }
+  Gathered(const Gathered &) = delete;
+  Gathered &operator=(const Gathered &) = delete;
+
+private:
+  httpd_handle_t hd_;
+  int fd_;
+  std::atomic<Gather *> *slot_;
+  Gather *g_ = nullptr;
+};
+
+// esp_http_server's call, then the gathered pieces: ESP_FAIL if those couldn't be sent.
+esp_err_t gathered(httpd_req_t *r, esp_err_t (*fn)(httpd_req_t *, const char *, ssize_t), const char *buf,
+                   ssize_t len) {
+  Gathered g(r);
+  const esp_err_t e = fn(r, buf, len);
+  return g.flush() || e != ESP_OK ? e : ESP_FAIL;
+}
+
 // ------------------------------------------------------------------ connection guard
-esp_err_t onOpen(httpd_handle_t, int fd) {
+esp_err_t onOpen(httpd_handle_t hd, int fd) {
   sockaddr_storage a = {};
   socklen_t len = sizeof a;
   if (getpeername(fd, (sockaddr *)&a, &len) != 0 || a.ss_family != AF_INET) return ESP_FAIL;  // IPv4 only
@@ -113,6 +219,9 @@ esp_err_t onOpen(httpd_handle_t, int fd) {
     logRefused(ip);
     return ESP_FAIL;  // closed before any request is read
   }
+  const int one = 1;  // see "gathered sends"
+  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+  httpd_sess_set_send_override(hd, fd, gatherSend);
   return ESP_OK;
 }
 
@@ -153,6 +262,10 @@ esp_err_t runRoute(Req &q, const Route &rt) {
   const std::string type = q.header("Content-Type");
   if (!(rt.flags & RAW_BODY) && q.contentLength() > 0 && type.compare(0, 16, "application/json") != 0) {
     e = q.error(415, "unsupported_type", "The drive expects this request as JSON (Content-Type: application/json).");
+  } else if (rt.flags & MAIN_PRIO) {
+    AtMainLoopPriority low;  // the server task (5) or a worker (4) would stop the main loop meanwhile
+    e = rt.fn(q);
+    if (!q.responded()) e = q.error(500, "internal", "The drive didn't answer this request.");
   } else {
     e = rt.fn(q);
     if (!q.responded()) e = q.error(500, "internal", "The drive didn't answer this request.");
@@ -383,7 +496,7 @@ void Req::prepare(int status, const char *type) {
 
 esp_err_t Req::send(int status, const char *type, const char *body, size_t len) {
   prepare(status, type);
-  return httpd_resp_send(r_, body, (ssize_t)len);
+  return gathered(r_, httpd_resp_send, body, (ssize_t)len);
 }
 
 esp_err_t Req::json(int status, std::string text) {
@@ -411,9 +524,11 @@ esp_err_t Req::begin(int status, const char *type) {
   return ESP_OK;
 }
 
-esp_err_t Req::chunk(const char *data, size_t n) { return n ? httpd_resp_send_chunk(r_, data, (ssize_t)n) : ESP_OK; }
+esp_err_t Req::chunk(const char *data, size_t n) {
+  return n ? gathered(r_, httpd_resp_send_chunk, data, (ssize_t)n) : ESP_OK;
+}
 
-esp_err_t Req::end() { return httpd_resp_send_chunk(r_, nullptr, 0); }
+esp_err_t Req::end() { return gathered(r_, httpd_resp_send_chunk, nullptr, 0); }
 
 // ------------------------------------------------------------------ public
 const char *statusText(int s) {
@@ -528,7 +643,13 @@ void begin() {
   for (int i = 0; i < WORKERS; i++) {
     char name[configMAX_TASK_NAME_LEN];
     snprintf(name, sizeof name, "web_w%d", i);
-    xTaskCreatePinnedToCore(workerTask, name, WORKER_STACK, nullptr, 4, nullptr, 1);
+    // Stacks in PSRAM (36 KB of internal RAM otherwise). Flash reads and writes are fine from them with XIP from
+    // PSRAM; the catalogue maps through its helper (CLAUDE.md "PSRAM stacks and flash").
+    if (xTaskCreatePinnedToCoreWithCaps(workerTask, name, WORKER_STACK, nullptr, 4, nullptr, 1,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+      xSemaphoreTake(freeWorkers, 0);  // one worker fewer: slow requests get 503 sooner, never wait for nobody
+      CONSOLE.printf("  ! web: no memory for worker %d\n", i);
+    }
   }
 
   // esp_http_server logs an error for every connection open_fn refuses, and a warning for every
@@ -542,6 +663,9 @@ void begin() {
   c.core_id = 1;
   c.task_priority = 5;
   c.stack_size = 8192;
+  // Its stack is in PSRAM (internal RAM is short): routes it runs map no flash themselves (the catalogue's helper
+  // does: CLAUDE.md "PSRAM stacks and flash").
+  c.task_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
   c.max_open_sockets = 10;
   c.lru_purge_enable = true;
   c.max_uri_handlers = 12;  // /ws and one catch-all per method: routing is ours (web::on)

@@ -154,7 +154,11 @@ public:
 
   // {"groups":[...],"settings":[{key,group,label,tip,type,default,value,...}]}. Secrets show
   // "value":{"set":true|false} unless includeSecrets.
+  // Written straight into the string (~27 KB on the drive): an ArduinoJson document of its ~400
+  // strings took ~45 ms of CPU in PSRAM (0.142-0.144); toJsonDoc is that version, byte for byte
+  // the same output, kept for the tests to compare against (unused in the firmware: not linked).
   std::string toJson(bool includeSecrets = false) const;
+  std::string toJsonDoc(bool includeSecrets = false) const;
   // {"key": value, ...}: values as JSON bool/number/string, StringList as an array or text.
   // null resets a setting to its default. A secret given as {"set":...} is skipped.
   // allOrNothing = false: unknown keys are skipped and reported; every valid value is applied
@@ -171,6 +175,8 @@ private:
   bool validateLocked(const Entry &e, const std::string &text, std::string *err, std::string *canonical) const;
   bool apply(const std::string &key, const std::string *text, std::string *err);
   void notify(const Def &d, const std::string &value);
+  // Groups by order, then settings by group order, group, order (stable): the JSON's order. mtx_ held.
+  void sortedLocked(std::vector<const Group *> &gs, std::vector<const Entry *> &es) const;
 
   mutable std::mutex mtx_;
   Store *store_ = nullptr;

@@ -12,7 +12,8 @@ items = {
     'mod_chassis': on_bed(chassis()),
     'mod_front_frame': face_down(front_frame()),
     'mod_slider': on_bed(slider()),
-    'mod_eject_cap': face_down(eject_cap()),
+    'mod_eject_cap': on_bed(eject_cap_button().rotate([-90, 0, 0])),   # back face (pocket) down
+    'mod_eject_cap_tongue': on_bed(eject_cap_tongue()),                # flat
     'mod_holder': on_bed(holder()),
     'mod_pivot_bridge': on_bed(pivot_bridge()),
     'mod_arm': on_bed(arm()),

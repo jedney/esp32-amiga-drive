@@ -27,7 +27,7 @@ import requests
 import websocket
 
 TIMEOUT = 10
-DP2 = "sd:/amiga/images/dpaint/dp5.2_2.adf"  # Deluxe Paint lives on the SD card, in its collection's folder
+DP2 = "dp5.2_2.adf"  # Deluxe Paint's second disk, on the SD card; its folder follows the collection's name, which the user may change
 TA = "/images/filea/test_a.adf"  # the writable test copies, in their collections' folders
 TB = "/images/savetest/test_b.adf"
 
@@ -520,6 +520,20 @@ class T:
                 return d
         raise Fail(f"no disk with the file {path}")
 
+    def dpaint_disk2(self):
+        for d in self.get("/api/disks").json()["disks"]:
+            if d["path"].startswith("sd:/") and d["path"].endswith("/" + DP2):
+                return d
+        raise Fail(f"no disk on the SD card with the file {DP2}")
+
+    def dpaint_coll(self):
+        """Deluxe Paint's collection, whatever it is called: the one its second disk is in."""
+        d2 = self.dpaint_disk2()["id"]
+        for c in self.get("/api/collections").json()["collections"]:
+            if d2 in c["disks"] and c["count"] == 4:
+                return c
+        raise Fail("no four-disk collection holds the SD card's Deluxe Paint")
+
     def coll_by_name(self, name):
         for c in self.get("/api/collections").json()["collections"]:
             if c["name"].lower() == name.lower():
@@ -578,8 +592,9 @@ class T:
         j = self.get("/api/disks", params={"q": "test_a"}).json()
         names = [d["name"] for d in j["disks"]]
         check(names and all(n == "test_a" for n in names[:2]), f"q=test_a -> {names}")
-        dp = self.get("/api/disks", params={"q": "dpaint"}).json()["disks"]  # the collection's name
-        check(len(dp) >= 4 and all("dp5.2" in d["path"] for d in dp), f"q=dpaint -> {[d['path'] for d in dp]}")
+        name = self.dpaint_coll()["name"]
+        dp = self.get("/api/disks", params={"q": name}).json()["disks"]  # the collection's name
+        check(len(dp) >= 4 and all("dp5.2" in d["path"] for d in dp), f"q={name} -> {[d['path'] for d in dp]}")
         prog = self.get("/api/disks", params={"location": "program"}).json()["disks"]
         check(prog and all(d["system"] and d["readOnly"] for d in prog), "location=program")
         ta = self.disk_by_path("builtin:test_a.adf")
@@ -628,7 +643,7 @@ class T:
             j = self.error_shape(self.send("DELETE", f"/api/disks/{fa['id']}"), 409, "in_drive")
             check("Eject it first" in j["message"], j["message"])
             self.restore_drive()  # dpaint, disk 1
-            d2 = self.disk_by_path(DP2)
+            d2 = self.dpaint_disk2()
             j = self.error_shape(self.send("DELETE", f"/api/disks/{d2['id']}"), 409, "in_drive")
             check("part of the collection in the drive" in j["message"], j["message"])
             sy = self.disk_by_path("builtin:test_c.adf")
@@ -669,7 +684,7 @@ class T:
         check("attachment" in r.headers.get("Content-Disposition", ""), "no download header")
         text = r.text
         sets = [l for l in text.splitlines() if l.strip() and not l.startswith("#")]
-        check(any(l.startswith("dpaint,") for l in sets), f"export {sets}")
+        check(any(l.startswith(self.dpaint_coll()["name"] + ",") for l in sets), f"export {sets}")
         j = self.send("POST", "/api/library/import", {"text": text}).json()
         check(j["collectionsUnchanged"] == len(sets) and j["collectionsAdded"] == 0 and j["collectionsUpdated"] == 0
               and j["disksAdded"] == 0, f"round trip {j}")
@@ -827,7 +842,7 @@ class T:
             j = self.error_shape(self.send("POST", f"/api/disks/{fa['id']}/move", {"to": "sd"}), 409, "in_drive")
             check("Eject it first" in j["message"], j["message"])
             self.restore_drive()  # dpaint, disk 1
-            d2 = self.disk_by_path(DP2)
+            d2 = self.dpaint_disk2()
             self.error_shape(self.send("POST", f"/api/disks/{d2['id']}/move", {"to": "internal"}), 409, "in_drive")
             sy = self.disk_by_path("builtin:test_c.adf")
             self.error_shape(self.send("POST", f"/api/disks/{sy['id']}/move", {"to": "sd"}), 409, "system")
@@ -950,11 +965,12 @@ class T:
 
     def W34(self):
         """the library's catalogue links: a recognised disk, a collection's catalogueId, clearing and setting"""
-        d2 = self.disk_by_path(DP2)
+        d2 = self.dpaint_disk2()
         g = self.get(f"/api/disks/{d2['id']}").json()
         check(g["catalogue"] and g["catalogue"]["id"] == "deluxe-paint-v-v5-2" and g["catalogue"]["disk"] == 2 and
               g["catalogue"]["of"] == 4 and g["catalogue"]["name"] == "Deluxe Paint V v5.2", f"recognised {g['catalogue']}")
-        c = self.coll_by_name("dpaint")
+        c = self.dpaint_coll()
+        before = c["catalogueId"]  # the user's own choice: put back at the end
         try:
             r = self.send("PATCH", f"/api/collections/{c['id']}", {"catalogueId": "deluxe-paint-v-v5-2"})
             check(r.status_code == 200, f"PATCH {r.status_code} {r.text[:200]}")
@@ -978,7 +994,7 @@ class T:
             check(r.status_code == 200 and j["catalogue"]["name"] == "Deluxe Paint V v5.2" and not j["catalogueNone"], f"set {j}")
             return f"{d2['id']} recognised as disk 2 of 4; collection linked; cleared (stays cleared) and set again"
         finally:
-            self.send("PATCH", f"/api/collections/{c['id']}", {"catalogueId": None})
+            self.send("PATCH", f"/api/collections/{c['id']}", {"catalogueId": before})
             self.send("PATCH", f"/api/disks/{d2['id']}", {"catalogue": {"id": "deluxe-paint-v-v5-2", "disk": 2, "of": 4}})
 
 
@@ -1518,8 +1534,7 @@ class T:
         return [] if r.status_code == 404 else [f["name"] for f in r.json().get("files", r.json().get("entries", []))]
 
     def dpaint_catalogue(self):
-        dp = self.coll_by_name("dpaint")
-        check(dp, "no collection dpaint (the SD card's Deluxe Paint)")
+        dp = self.dpaint_coll()
         p = self.get(f"/api/labels/{dp['id']}/prompt").json()
         check(p.get("catalogueId"), "dpaint has no catalogue title (is the catalogue flashed?)")
         return dp, p
@@ -1816,7 +1831,10 @@ class T:
                 time.sleep(0.3)
                 end = time.time() + 0.2
                 while time.time() < end:
-                    w.recv()
+                    try:
+                        w.recv()
+                    except websocket.WebSocketTimeoutException:
+                        break  # nothing left: unwatched updates can be more than a second apart
                 n, end = 0, time.time() + seconds
                 while time.time() < end:
                     try:

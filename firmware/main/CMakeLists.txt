@@ -55,7 +55,7 @@ idf_component_register(
          "catalogue.cpp" "api_catalogue.cpp" "api_upload.cpp"
          "rfid.cpp" "api_rfid.cpp"
          "label_store.cpp" "label_gen.cpp" "api_labels.cpp"
-         "activity_led.cpp" "touch_logo.cpp" "api_touch.cpp"
+         "activity_led.cpp" "touch_logo.cpp" "api_touch.cpp" "diag.cpp" "flash_wait.cpp"
     INCLUDE_DIRS "." "../include"
     REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia Settings LogRing IpAllowlist WebUtil AdfFormat Library
              StoragePaths JsonAlloc AmigaDb Rc522 RfidTracker LabelPrompt TouchKey
@@ -68,6 +68,12 @@ idf_component_register(
     EMBED_TXTFILES "label_prompt_default.txt")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_include_directories(${COMPONENT_LIB} PRIVATE ${EMBED_DIR})
+
+    # The flash chip drivers' waits and the partition reads go through main/flash_wait.cpp.
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_flash_chip_generic_wait_idle"
+        "-Wl,--wrap=esp_partition_read")
+    # The SD driver's busy waits go through main/sdcard.cpp (__wrap_spi_device_polling_transmit).
+    target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_device_polling_transmit")
 
     # The web UI (web/), packed by tools/pack_web.py into build/web: web_assets.bin (gzip blobs,
     # linked in as _binary_web_assets_bin_start) and web_assets.h (path, type, ETag, offset,

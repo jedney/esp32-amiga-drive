@@ -93,7 +93,13 @@ void state(JsonObject o) {
   f["onMs"] = onMsDone.load() + (on ? millis() - litSince.load() : 0);
 }
 
-void service() {
+void service(const gw::Device::Status &g, bool on) {
+  // g was read without a lock, as for the status LED: a stale bit only delays the light by a pass.
+  const bool active = (g.reading || g.writing) && media::present();
+  if (!on) {
+    if (!testing && !testWanted.load() && !active) output(false);
+    return;
+  }
   const uint32_t now = millis();
   if (testWanted.exchange(false)) {
     testing = true;
@@ -108,9 +114,7 @@ void service() {
     }
     testing = false;
   }
-  // Read without a lock, as status_led.cpp does: a stale bit only delays the light by a pass.
-  const gw::Device::Status g = gwdev::status();
-  output((g.reading || g.writing) && media::present());
+  output(active);
 }
 
 void begin() {

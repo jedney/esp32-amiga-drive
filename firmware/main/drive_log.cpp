@@ -3,7 +3,11 @@
 
 #include <string.h>
 
+#include <new>
+
 #include "app.h"
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "console.h"
 #include "settings_nvs.h"
 #include "sound.h"
@@ -13,10 +17,11 @@ namespace eventlog {
 namespace {
 
 SemaphoreHandle_t mtx;
-evlog::Queue<128> queue;
+using EventQueue = evlog::Queue<128>;
+EventQueue *queue;  // 12.8 KB, in PSRAM (internal RAM if PSRAM has none); made before mtx
 evlog::Stats counters;
 volatile Trace traceLevel = Trace::Off;
-uint32_t lastRead[MAP_TRACKS], lastWrite[MAP_TRACKS];  // millis() | 1, 0 = never (under mtx)
+EXT_RAM_BSS_ATTR uint32_t lastRead[MAP_TRACKS], lastWrite[MAP_TRACKS];  // millis() | 1, 0 = never (under mtx)
 constexpr int MAX_LISTENERS = 4;
 Listener listeners[MAX_LISTENERS];
 int nListeners = 0;
@@ -39,8 +44,8 @@ bool shown(const evlog::Event &e) {
 }
 
 struct Lock {
-  Lock() { xSemaphoreTake(mtx, portMAX_DELAY); }
-  ~Lock() { xSemaphoreGive(mtx); }
+  Lock() { if (mtx) xSemaphoreTake(mtx, portMAX_DELAY); }  // no mtx: nothing is ever written
+  ~Lock() { if (mtx) xSemaphoreGive(mtx); }
 };
 
 bool cmdStats(const console::Args &, console::Out &out) {
@@ -51,7 +56,15 @@ bool cmdStats(const console::Args &, console::Out &out) {
 }  // namespace
 
 void begin() {
-  mtx = xSemaphoreCreateMutex();
+  // The queue goes to PSRAM: internal RAM is short, and an event is copied in under mtx either way.
+  void *mem = heap_caps_malloc(sizeof(EventQueue), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!mem) mem = heap_caps_malloc(sizeof(EventQueue), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (mem) {
+    queue = new (mem) EventQueue();
+    mtx = xSemaphoreCreateMutex();
+  } else {  // mtx stays null: post() and service() do nothing
+    CONSOLE.println("  ! event log: no memory for its queue; drive operations won't be logged or counted");
+  }
   settings::Registry &r = settings::registry();
   r.addGroup({"log", "Log", "What the drive writes to its log.", "log", 80});
   settings::Def d;
@@ -87,7 +100,7 @@ void post(evlog::Type type, int32_t a, int32_t b, int32_t c, uint32_t d, uint32_
   Lock l;
   counters.apply(ev);
   noteTrack(ev);
-  queue.push(ev);  // counted as dropped if the console can't keep up
+  queue->push(ev);  // counted as dropped if the console can't keep up
 }
 
 void trackAges(uint8_t read[MAP_TRACKS], uint8_t write[MAP_TRACKS], uint8_t cap) {
@@ -115,8 +128,8 @@ void service() {
     uint32_t dropped;
     {
       Lock l;
-      dropped = queue.takeDropped();
-      if (!queue.pop(ev)) {
+      dropped = queue->takeDropped();
+      if (!queue->pop(ev)) {
         if (dropped && traceLevel != Trace::Off) CONSOLE.printf("[evt] (%lu events not printed: log queue full)\n", (unsigned long)dropped);
         return;
       }

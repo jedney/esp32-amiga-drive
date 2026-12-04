@@ -331,6 +331,8 @@ def main():
     ap.add_argument("--mode", choices=("ping", "read", "mixed"), default="mixed")
     ap.add_argument("--limit-ms", type=float, default=250)
     ap.add_argument("--json", metavar="FILE", help="also write the results as JSON")
+    ap.add_argument("--samples", action="store_true",
+                    help="with --json, also write every time measured (ms), per command in order")
     ap.add_argument("--dump", metavar="DIR", help="save each corrupt flux stream in DIR")
     ap.add_argument("--progress", type=float, default=0, metavar="SECONDS",
                     help="print periodic integrity totals (0 disables progress)")
@@ -408,7 +410,10 @@ def main():
                        "actual_seconds": actual_seconds, "flux_bytes": getattr(probe, "flux_bytes", 0),
                        "timeouts": probe.timeouts, "corrupt": getattr(probe, "corrupt", 0),
                        "errors": probe.errors,
-                       "worst_reply_ms": worst, "fatal": fatal, "pass": ok}, f, indent=2)
+                       "worst_reply_ms": worst, "fatal": fatal, "pass": ok,
+                       **({"samples_ms": {k: [round(1000 * x, 2) for x in v]
+                                          for k, v in probe.samples.items()}} if args.samples else {})},
+                      f, indent=2)
     return 2 if fatal else 0 if ok else 1
 
 

@@ -7,7 +7,9 @@
 // ESP_PARTITION_MMAP_BLOCKS_WRITE) or hold every flash write off (with it). Each call below maps
 // with BLOCKS_WRITE, does its work, copies the results out and unmaps, under one mutex. Inside a
 // mapping nothing writes flash, takes another lock or waits, so a flash write waits at most a
-// lookup (< 5 ms) or a search (< 100 ms). Callable from any task except the USB one.
+// lookup (< 5 ms) or a search (< 100 ms). Callable from any task except the USB one, whatever its
+// stack: IDF needs an internal stack while it changes a mapping, so a caller on a PSRAM stack has
+// the map and unmap done by the `catmap` task (internal stack), waits for it, and does the rest itself.
 #pragma once
 #include <stdint.h>
 

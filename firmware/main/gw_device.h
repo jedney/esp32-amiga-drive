@@ -27,6 +27,7 @@ bool emulatorConnected();
 // a flicker isn't logged). Call it from the main loop: it only reads the flags above, never USB.
 void logHostChanges();
 void printUsb(console::Out &out);  // console "usb": link and controller state
+void printPlacement(console::Out &out);  // console "mem": which RAM the protocol's objects are in
 void setJitter(bool on);  // setting drive.jitter
 bool jitter();
 

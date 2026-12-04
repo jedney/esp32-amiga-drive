@@ -12,6 +12,7 @@
 #include "app.h"
 #include "console.h"
 #include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include "esp_partition.h"
 #include "esp_random.h"
 #include "esp_timer.h"
@@ -32,6 +33,7 @@ constexpr esp_partition_subtype_t SUBTYPE = (esp_partition_subtype_t)0x40;
 constexpr uint32_t PAGE = 0x10000;   // the MMU page: mappings start and end on it
 constexpr uint32_t CRC_CHUNK = 0x10000;
 constexpr size_t MAX_RESULTS = 50;
+constexpr uint32_t MAP_STACK = 3072;  // catmap's stack (internal), bytes
 
 const esp_partition_t *part = nullptr;
 SemaphoreHandle_t mapMtx = nullptr;   // one mapping at a time
@@ -48,18 +50,67 @@ struct InfoLock {
   ~InfoLock() { xSemaphoreGive(infoMtx); }
 };
 
+// The mapping helper. Mapping and unmapping freeze the cache, and IDF then needs the calling task's
+// stack in internal RAM (esp_cache_utils.c asserts it). A caller on an internal stack maps itself; one
+// on a PSRAM stack hands the map and unmap to the `catmap` task (internal stack), one request at a
+// time (the requester holds mapMtx), and waits. The hand-off costs ~35 us each way (0.130: lookups
+// 0.158 -> 0.229 ms), so it is only used when needed. Searching the mapped data runs in the caller.
+struct MapReq {
+  bool unmap;
+  uint32_t off, len;
+  const void *ptr;
+  esp_partition_mmap_handle_t h;
+  esp_err_t err;
+};
+MapReq req;                              // the one slot (under mapMtx)
+SemaphoreHandle_t reqSem = nullptr;      // given by the requester
+SemaphoreHandle_t doneSem = nullptr;     // given by catmap
+TaskHandle_t mapHelper = nullptr;
+
+void doReq() {
+  const auto flags = (esp_partition_mmap_flag_t)(ESP_PARTITION_MMAP_DATA | ESP_PARTITION_MMAP_BLOCKS_WRITE);
+  if (req.unmap) {
+    esp_partition_munmap(req.h);
+    req.err = ESP_OK;
+  } else {
+    req.err = esp_partition_mmap(part, req.off, req.len, flags, &req.ptr, &req.h);
+  }
+}
+
+void mapTask(void *) {
+  for (;;) {
+    xSemaphoreTake(reqSem, portMAX_DELAY);
+    doReq();
+    xSemaphoreGive(doneSem);
+  }
+}
+
+// Does req here when this task's stack is internal, else in catmap (mapMtx held).
+void runReq() {
+  volatile uint8_t probe = 0;  // on this task's stack
+  if (!esp_ptr_external_ram((const void *)&probe)) return doReq();
+  xSemaphoreGive(reqSem);
+  xSemaphoreTake(doneSem, portMAX_DELAY);
+}
+
 // A mapping of [off, off + len) of the partition, with BLOCKS_WRITE, under mapMtx.
 class Map {
 public:
   Map(uint32_t off, uint32_t len) {
-    if (!part || !mapMtx || len == 0) return;
+    if (!part || !mapMtx || !mapHelper || len == 0) return;
     xSemaphoreTake(mapMtx, portMAX_DELAY);
     locked_ = true;
-    const auto flags = (esp_partition_mmap_flag_t)(ESP_PARTITION_MMAP_DATA | ESP_PARTITION_MMAP_BLOCKS_WRITE);
-    mapped_ = esp_partition_mmap(part, off, len, flags, &ptr_, &h_) == ESP_OK;
+    req = MapReq{false, off, len, nullptr, 0, ESP_FAIL};
+    runReq();
+    mapped_ = req.err == ESP_OK;
+    ptr_ = req.ptr;
+    h_ = req.h;
   }
   ~Map() {
-    if (mapped_) esp_partition_munmap(h_);
+    if (mapped_) {
+      req = MapReq{true, 0, 0, nullptr, h_, ESP_FAIL};
+      runReq();
+    }
     if (locked_) xSemaphoreGive(mapMtx);
   }
   Map(const Map &) = delete;
@@ -287,7 +338,8 @@ uint32_t benchSearches(Out &out, const char *where) {
 
 void benchAll(Out &out) {
   // Timed at the web server's priority, as a search from the web page runs (the console's task
-  // is the lowest: everything else would be counted too).
+  // is the lowest: everything else would be counted too). From 0.144 a search's pass over the keys
+  // lowers itself to the main loop's priority wherever it runs, here too.
   const UBaseType_t prio = uxTaskPriorityGet(nullptr);
   vTaskPrioritySet(nullptr, 5);
   out.println("(timed at the web server's priority, 5)");
@@ -310,6 +362,37 @@ void benchAll(Out &out) {
     heap_caps_free(tmp);
   }
   vTaskPrioritySet(nullptr, prio);
+}
+
+// `catalogue bench psram`: the lookups and searches from a task whose stack is in PSRAM, so every
+// map and unmap goes through catmap (the path a PSRAM-stack caller takes). Priority 5, as benchAll.
+struct PsramBench {
+  Out *out;
+  SemaphoreHandle_t done;
+};
+
+void psramBenchTask(void *arg) {
+  auto *pb = (PsramBench *)arg;
+  pb->out->println("(timed from a PSRAM stack, through catmap, at priority 5)");
+  bench(*pb->out);
+  benchSearches(*pb->out, keysCopy ? "keys in PSRAM" : "keys in flash");
+  xSemaphoreGive(pb->done);
+  vTaskSuspend(nullptr);  // deleted by the command, which frees the stack
+}
+
+void benchPsram(Out &out) {
+  PsramBench pb{&out, xSemaphoreCreateBinary()};
+  TaskHandle_t t = nullptr;
+  if (!pb.done ||
+      xTaskCreatePinnedToCoreWithCaps(psramBenchTask, "catbenchp", 4096, &pb, 5, &t, 1,
+                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    out.println("Couldn't start the bench (not enough memory).");
+  } else {
+    xSemaphoreTake(pb.done, portMAX_DELAY);
+    while (eTaskGetState(t) != eSuspended) vTaskDelay(1);
+    vTaskDeleteWithCaps(t);
+  }
+  if (pb.done) vSemaphoreDelete(pb.done);
 }
 
 void benchTask(void *arg) {
@@ -400,6 +483,10 @@ bool cmdCatalogue(const console::Args &a, Out &out) {
     return true;
   }
   if (sub == "bench") {
+    if (a.size() > 2 && a[2] == "psram") {
+      benchPsram(out);
+      return true;
+    }
     if (a.size() > 2) {
       const int s = atoi(a[2].c_str());
       if (s <= 0 || s > 3600) return false;
@@ -440,7 +527,14 @@ std::vector<Title> search(const string &query, size_t max, uint32_t *us) {
     View v;
     if (v.ok && max) {
       uint16_t recs[MAX_RESULTS];
-      const size_t n = v.db.search(query.c_str(), recs, max);
+      size_t n;
+      {
+        // The pass over every key (~740 KB, up to ~50 ms of CPU) at the main loop's priority, so a
+        // web request's task (priority 4 or 5) doesn't stop the LEDs, button and touch logo meanwhile.
+        // Only the pass: at that priority the rest of a request took longer (0.143).
+        AtMainLoopPriority low;
+        n = v.db.search(query.c_str(), recs, max);
+      }
       out.resize(n);
       for (size_t i = 0; i < n; i++) copyTitle(v.db, recs[i], out[i]);
     }
@@ -540,7 +634,7 @@ void begin() {
   mapMtx = xSemaphoreCreateMutex();
   infoMtx = xSemaphoreCreateMutex();
   const size_t ramBefore = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
-  console::add({"catalogue", "[search <text> [limit]|lookup <crc>|entry <id>|verify|selftest|bench [seconds]]",
+  console::add({"catalogue", "[search <text> [limit]|lookup <crc>|entry <id>|verify|selftest|bench [seconds|psram]]",
                 "the Amiga software catalogue: status; search titles; find a disk by CRC32; show a title; "
                 "check its CRC32; self-test; time lookups and searches (with seconds: searches in the background)",
                 "The built-in list of Amiga software, used to recognise disks and suggest titles.", "storage",
@@ -565,6 +659,15 @@ void begin() {
                    why);
   };
   if (!part) return off("no amigadb partition");
+  // The helper first: nothing maps without it. Internal stack (it maps), priority 5 (the web server's,
+  // above every caller), core 1. Its stack size is measured with `mem`.
+  reqSem = xSemaphoreCreateBinary();
+  doneSem = xSemaphoreCreateBinary();
+  if (!reqSem || !doneSem ||
+      xTaskCreatePinnedToCore(mapTask, "catmap", MAP_STACK, nullptr, 5, &mapHelper, 1) != pdPASS) {
+    mapHelper = nullptr;
+    return off("its mapping helper couldn't start");
+  }
   uint8_t h[amigadb::HEADER_SIZE];
   if (esp_partition_read(part, 0, h, sizeof h) != ESP_OK) return off("the partition can't be read");
   bool erased = true;

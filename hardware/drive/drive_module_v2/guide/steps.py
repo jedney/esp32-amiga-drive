@@ -33,7 +33,8 @@ def base_parts(s=0.0, hz=HZ_LO, ghosted=()):
         'holder': (holder().translate([0, 0, hz]), g('holder', COL['holder'])),
         'bridge': (pivot_bridge().translate([0, 0, hz]), g('bridge', COL['bridge'])),
         'arm': (arm_in_holder(PHI_REST).translate([0, 0, hz]), g('arm', COL['arm'])),
-        'lever': (lever_rotated(0.0 if s > 3 else lever_theta_ride()), g('lever', COL['lever'])),
+        'lever': (lever_rotated(0.0 if s > 3 else lever_theta_ride(), pin=False), g('lever', COL['lever'])),
+        'finger': (rot_x(finger_pin(), -(0.0 if s > 3 else lever_theta_ride()), LV_PIV[0], LV_PIV[1]), g('lever', COL['steel'])),
     }
 
 
@@ -90,19 +91,18 @@ if want('hero'):
 if want('s0'):
     cp = coupon()
     parts = [(cp, COL['ghost'])]
-    parts.append((pin_z(5 + 2 * 7, 8, 9, 12), COL['steel']))
-    parts.append((pin_y(5 + 3 * 7, 5.0, -6, 12), COL['steel']))
-    parts.append((Mesh.of(torsion_spring(leg0=9, leg1=9, a_leg1=120)).translate([48, 8, 17]), COL['spring']))
-    img, pr = render(parts, W=1400, H=900, elev=38, azim=-62, extra=[(0, -20, 0)])
+    parts.append((pin_z(30, 14, 9, 12), COL['steel']))
+    parts.append((pin_y(30, 20.0, 30, 12), COL['steel']))
+    parts.append((Mesh.of(torsion_spring(leg0=9, leg1=9, a_leg1=120)).translate([72, 14, 14.5]), COL['spring']))
+    img, pr = render(parts, W=1400, H=900, elev=30, azim=-62)
     fig, ax = figure(img)
-    arrow(ax, pr((19, 8, 8.5)), pr((19, 8, 4.2)))
-    arrow(ax, pr((26, 6.5, 5)), pr((26, 14.8, 5)))
-    arrow(ax, pr((48, 8, 16.5)), pr((48, 8, 12.5)))
-    label(ax, pr((5, 8, 4)), 'Vertical holes 2.8 → 3.3\n(smallest at the chamfered corner)', (60, 790))
-    label(ax, pr((33, 15.2, 5)), 'Horizontal holes 2.8 → 3.3', (420, 860))
-    label(ax, pr((5, 15.2, 11.5)), 'Slots 3.1 → 3.5 wide\n(cam and guide slots)', (40, 140))
-    label(ax, pr((62, 8, 12)), 'Bosses Ø5.1 / 5.4 / 5.7 with\nØ3.3 bores (arm spring + pin)', (900, 140))
-    label(ax, pr((19, 8, 18)), 'Pressed pin: firm push,\nno wobble', (390, 70))
+    arrow(ax, pr((30, 14, 26)), pr((30, 14, 21.5)))
+    arrow(ax, pr((30, 22, 20)), pr((30, 29, 20)))
+    arrow(ax, pr((72, 14, 25.5)), pr((72, 14, 21.5)))
+    label(ax, pr((14, 14, 4)), 'Vertical holes 3.25 / 3.30 / 3.35\n(● ●● ●●● from the chamfered corner)', (40, 800))
+    label(ax, pr((46, 34, 20)), 'Horizontal holes 3.05 / 3.10 / 3.15', (300, 60))
+    label(ax, pr((108, 34, 20)), 'Slots 3.05 / 3.10 / 3.15 wide', (900, 60))
+    label(ax, pr((108, 14, 12)), 'Bosses Ø5.65 / 5.70 / 5.75\nwith Ø3.3 bores (arm spring + pin)', (820, 820))
     save(fig, os.path.join(OUT, 's0.png'))
 
 # ============================================================ step 1: inserts into the ridge
@@ -306,6 +306,7 @@ if want('s10'):
              (clip(P['holder'][0], *reg), ghost(COL['holder']))]
     lv = Mesh.of(lever(0.0)).translate([0, 0, 14])
     parts.append((lv, COL['lever']))
+    parts.append((Mesh.of(finger_pin()).translate([0, 0, 14]), COL['steel']))
     sx = (LV_HUB_X[0] + LV_HUB_X[1]) / 2
     sp = Mesh.of(comp_spring()).rotate('x', -90).translate([sx, 86, LATCH_SPRING_Z])
     parts.append((sp, COL['spring']))
@@ -316,7 +317,7 @@ if want('s10'):
     arrow(ax, pr((100, 96, 12 + 14)), pr((100, 96, 13)), lw=3, ms=22)
     arrow(ax, pr((LV_BRACKET_X[1] + 8.5, LV_PIV[0], LV_PIV[1])), pr((LV_BRACKET_X[1] + 0.5, LV_PIV[0], LV_PIV[1])), lw=3, ms=22)
     label(ax, pr((sx, 95, LATCH_SPRING_Z)), '① Compression spring 4.19 × 24.1\ninto the pocket in the spring post', (60, 100))
-    label(ax, pr((95, 92, 30)), '② Lever (start with B ●●): finger in\nthrough the slider window, hub beside\nthe bracket, its back on the spring', (60, 800))
+    label(ax, pr((95, 92, 30)), '② Lever (start with B ●●), its 3 × 20 finger\npin pressed in flush with the hub face:\nfinger in through the slider window, hub\nbeside the bracket, its back on the spring', (60, 800))
     label(ax, pr((LV_BRACKET_X[1] + 12, LV_PIV[0], LV_PIV[1])), '③ 3 × 12 pivot pin from the\nbracket\'s outer face', (960, 820))
     save(fig, os.path.join(OUT, 's10.png'))
     # lever variants

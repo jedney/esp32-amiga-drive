@@ -101,6 +101,7 @@ std::set<string> unshareFailed_;  // "<collection>/<disk>" copies that couldn't 
 std::atomic<bool> scanWanted{false};  // scan the images dirs for new files in the storage task's spare time
 
 // The storage task's spare-time jobs, defined further down.
+bool saveTouch();
 bool importStep();
 bool placeOne();
 bool unshareOne();
@@ -643,6 +644,7 @@ bool recogniseSome() {
 }
 
 void idleWork() {
+  if (saveTouch()) return;  // first, and one a step: the main loop gets the library lock in between
   bool doCompact;
   {
     Lock l;
@@ -710,6 +712,45 @@ void saveLast(const string &id) {
 
 string lastSeen;     // the collection last seen in the drive
 string lastStored;   // drive.lastColl as stored
+
+// "Last inserted" and "last seen" times waiting to be saved. A journal write takes 43-124 ms
+// (measured on 0.116), so the main loop (LEDs, button, touch logo) only queues them and the
+// storage task writes them. Saved in order; one already waiting moves to the back.
+struct Touch {
+  bool tag;   // a tag's lastSeen, else a collection's lastInserted
+  string id;
+};
+std::mutex touchMtx;   // guards touches; never held while saving
+std::mutex savingMtx;  // one save at a time, so they stay in order; taken before the library lock
+std::vector<Touch> touches;
+
+void queueTouch(bool tag, const string &id) {
+  std::lock_guard<std::mutex> l(touchMtx);
+  touches.erase(std::remove_if(touches.begin(), touches.end(),
+                               [&](const Touch &t) { return t.tag == tag && t.id == id; }),
+                touches.end());
+  touches.push_back({tag, id});
+}
+
+// Saves the oldest one. False if none was waiting.
+bool saveTouch() {
+  std::lock_guard<std::mutex> s(savingMtx);
+  Touch t;
+  {
+    std::lock_guard<std::mutex> l(touchMtx);
+    if (touches.empty()) return false;
+    t = touches.front();
+    touches.erase(touches.begin());
+  }
+  Lock l;
+  if (t.tag) {
+    const Result r = lib->touchTag(t.id);
+    if (r.ok() && !r.id.empty()) changed();
+  } else if (lib->touchInserted(t.id).ok()) {
+    rev_++;
+  }
+  return true;
+}
 
 // ------------------------------------------------------------------ console
 using console::Args;
@@ -1018,12 +1059,7 @@ Result setLabel(const string &collId, const string &path) {
   return r;
 }
 
-Result touchTag(const string &uid) {
-  Lock l;
-  Result r = lib->touchTag(uid);
-  if (r.ok() && !r.id.empty()) changed();
-  return r;
-}
+void touchTag(const string &uid) { queueTouch(true, uid); }
 
 
 namespace {
@@ -2297,11 +2333,15 @@ void service() {
   if (id.empty() || id == "quick" || id == lastSeen) return;
   lastSeen = id;
   if (id != lastStored) {  // kept whatever drive.startup says, so switching to "last" works at once
-    saveLast(id);
+    saveLast(id);  // here, not queued: ~2 ms, and a power cut can't lose it while the storage task is busy
     lastStored = id;
   }
-  Lock l;
-  if (lib->touchInserted(id).ok()) rev_++;
+  queueTouch(false, id);
+}
+
+void savePending() {
+  while (saveTouch()) {
+  }
 }
 
 string startupCollection() {

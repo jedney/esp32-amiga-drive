@@ -50,9 +50,10 @@ library::Result putTag(const library::Tag &t);
 // A collection's label picture path ("" for none): one journal line. main/label_store.* calls it
 // after moving the files.
 library::Result setLabel(const std::string &collId, const std::string &path);
-// lastSeen = now (one journal line; nothing while the clock isn't set). rfid.cpp calls it at most
-// once an hour per tag.
-library::Result touchTag(const std::string &uid);
+// Queues lastSeen = now, for the storage task to save (one journal line; nothing while the clock
+// isn't set). No file I/O, so the main loop may call it. rfid.cpp calls it at most once an hour
+// per tag.
+void touchTag(const std::string &uid);
 // The Trashcan. A disk's file moves to <volume>/trash/<id>-<file> and back on restore (with
 // " (restored)" added to the name if the old one is taken). A disk in the drive, or in the
 // collection in the drive, can't be trashed (Err::Conflict, "Eject it first"). Trashing the
@@ -184,8 +185,12 @@ struct Stats {
 };
 Stats stats();
 
-// Main loop: notices the collection going into the drive (drive.startup = last; lastInserted).
+// Main loop: notices the collection going into the drive. Saves it for drive.startup = last (NVS),
+// and queues its lastInserted for the storage task.
 void service();
+// Saves the queued lastInserted and lastSeen times now. File I/O: call it before a restart, from a
+// task that may wait (a web worker).
+void savePending();
 // The collection to insert at power-up (drive.startup), or "" for none.
 std::string startupCollection();
 

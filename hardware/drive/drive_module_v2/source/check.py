@@ -102,6 +102,6 @@ if __name__ == '__main__':
         state(f'drop in progress s={s}', s, hz_at(s), 99.1, arm_phi_for_edge(99.1), max(lever_theta_finger(99.1), lift_ride))
     for s in (3.0, 5.0, 6.5):
         state(f'eject lift s={s}', s, hz_at(s), 96.9, arm_phi_for_edge(96.9), lift_ride)
-    fy = min(_rot_pt(FINGER[2], FINGER[4], lift_ride)[0], _rot_pt(FINGER[2], FINGER[5], lift_ride)[0])
+    fy = finger_front(lift_ride)
     print('finger front face while tooth rides:', round(fy, 2), '(disk edge when loaded 96.9)')
     state('eject end, s=7.8 overtravel', 7.8, HZ_HI, 97.0, arm_phi_for_edge(97.0), 0.0)

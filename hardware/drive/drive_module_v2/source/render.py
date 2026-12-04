@@ -49,7 +49,7 @@ views.append((op, 'Module, disk pushed fully in (trip)', 38, -62))
 shell = case_shell()
 inc = [(to_case(m), COL[n], 1) for n, m in assembly(0.0, 96.9, lever_theta_ride(), arm_phi_for_edge(96.9))]
 inc.append((shell, COL['case'], 1))
-views.append((inc, 'In the A1011 (cutaway): loaded, cap 8 mm proud', 30, -125))
+views.append((inc, 'In the A1011 (cutaway): loaded, cap 8.3 mm proud', 30, -125))
 under = [(m, COL[n], 1) for n, m in assembly(0.0, 96.9, lever_theta_ride(), arm_phi_for_edge(96.9))]
 views.append((under, 'Underside: RC522 MINI on its tray, header leads to the rear', -35, -60))
 fig, axs = plt.subplots(2, 2, figsize=(16, 11.5))

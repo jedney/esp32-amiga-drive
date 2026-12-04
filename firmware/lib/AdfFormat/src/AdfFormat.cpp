@@ -7,9 +7,10 @@ namespace adffmt {
 
 namespace {
 
+// Built at compile time: constant data, so it takes no RAM of its own.
 struct CrcTable {
   uint32_t t[256];
-  CrcTable() {
+  constexpr CrcTable() : t{} {
     for (uint32_t i = 0; i < 256; i++) {
       uint32_t c = i;
       for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
@@ -18,17 +19,14 @@ struct CrcTable {
   }
 };
 
-const CrcTable &table() {
-  static const CrcTable t;
-  return t;
-}
+constexpr CrcTable CRC_TABLE;
 
 inline uint32_t rol(uint32_t x, int n) { return (x << n) | (x >> (32 - n)); }
 
 }  // namespace
 
 uint32_t crc32(const void *data, size_t n, uint32_t crc) {
-  const uint32_t *t = table().t;
+  const uint32_t *t = CRC_TABLE.t;
   const uint8_t *p = (const uint8_t *)data;
   crc = ~crc;
   while (n--) crc = t[(crc ^ *p++) & 0xFF] ^ (crc >> 8);

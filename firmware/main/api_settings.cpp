@@ -44,6 +44,9 @@ esp_err_t patchSettings(web::Req &q) {
 }  // namespace
 
 void beginSettings() {
+  // ~27 KB of JSON, written directly (Registry::toJson, 0.145): an ArduinoJson document of it took
+  // ~45 ms of CPU, which stopped the main loop in the server task (0.142), and at the main loop's
+  // priority shared the CPU with it in many 5-10 ms gaps instead (0.144).
   web::on(HTTP_GET, "/api/settings", getSettings);
   // Saving a setting writes NVS, which takes a few ms: fine in the server task.
   web::on(HTTP_PATCH, "/api/settings", patchSettings);

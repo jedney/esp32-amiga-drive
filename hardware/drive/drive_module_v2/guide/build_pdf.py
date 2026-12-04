@@ -101,7 +101,7 @@ def deco(c, doc):
         c.drawString(15 * mm, A4[1] - 10 * mm, 'Retro Amiga Drive  ·  Mechanism module v2  ·  Bench assembly guide')
         c.setStrokeColor(RULE); c.setLineWidth(0.5); c.line(15 * mm, A4[1] - 11.5 * mm, A4[0] - 15 * mm, A4[1] - 11.5 * mm)
     c.drawRightString(A4[0] - 15 * mm, 8 * mm, f'{doc.page}')
-    c.drawString(15 * mm, 8 * mm, 'Renders from the module CAD (hardware/drive/drive_module_v2), 29 Nov 2026')
+    c.drawString(15 * mm, 8 * mm, 'Renders from the module CAD (hardware/drive/drive_module_v2), 3 Dec 2026')
     c.restoreState()
 
 
@@ -140,15 +140,16 @@ story += [P('Before you start', 'h1'),
             'Horizontal holes have teardrop tops; that is deliberate.', 'body'),
           PageBreak(), P('Printed parts', 'h1')]
 printed = [
-    ('fit_coupon', 'fit_coupon.stl', '1', 'as is', 'Print first: pin holes, slots, arm boss (step 0)'),
+    ('fit_coupon', 'fit_coupon.stl', '1', 'as is', 'Print first: 12 fine fit tests, marked by dots (step 0)'),
     ('mod_chassis', 'mod_chassis.stl', '1', 'base down', 'Base, dovetail ridge, rear posts, latch bracket'),
     ('mod_front_frame', 'mod_front_frame.stl', '1', 'front face down', 'Lip wall + uprights'),
     ('mod_slider', 'mod_slider.stl', '1', 'floor down', 'Cam slider with the latch catch tab'),
-    ('mod_eject_cap', 'mod_eject_cap.stl', '1', 'front face down', 'A1011 eject button'),
+    ('mod_eject_cap', 'mod_eject_cap.stl', '1', 'back face down', 'Eject button, shaped as the Chinon FZ-354\'s; the pocket in its back takes the tongue'),
+    ('mod_eject_cap_tongue', 'mod_eject_cap_tongue.stl', '1', 'flat', 'Eject button tongue: glued into the button, screwed to the slider'),
     ('mod_holder', 'mod_holder.stl', '1', 'flat', 'Disk holder (moves up and down)'),
     ('mod_pivot_bridge', 'mod_pivot_bridge.stl', '1', 'flat', 'Holds the top of the arm pin'),
     ('mod_arm', 'mod_arm.stl', '1', 'flat', 'Shutter / eject arm'),
-    ('mod_latch_lever_B_neutral', 'mod_latch_lever_A/B/C', '1 each', 'hub face down', 'Latch lever: A ● holds harder, B ●● neutral, C ●●● releases easier'),
+    ('mod_latch_lever_B_neutral', 'mod_latch_lever_A/B/C', '1 each', 'hub face down', 'Latch lever: A ● holds harder, B ●● neutral, C ●●● releases easier. Its finger is a steel pin'),
     ('mod_hook_sleeve', 'mod_hook_sleeve.stl', '1', 'flat', 'Lifts the front spring hook'),
     ('mod_latch_spring_spacer', 'mod_latch_spring_spacer.stl', '1', 'flat', 'Only with the 4.57 × 19 latch spring'),
     ('mod_rc522_tray', 'mod_rc522_tray.stl', '1', 'flat', 'Holds the RC522 MINI under the base'),
@@ -161,7 +162,10 @@ for th, name, q, orient, what in printed:
 t = Table(rows, colWidths=[25 * mm, 50 * mm, 13 * mm, 26 * mm, W_TEXT - 114 * mm], repeatRows=1)
 t.setStyle(TableStyle([('VALIGN', (0, 0), (-1, -1), 'MIDDLE'), ('LINEBELOW', (0, 0), (-1, -1), 0.4, RULE),
                        ('BACKGROUND', (0, 0), (-1, 0), TINT), ('TOPPADDING', (0, 0), (-1, -1), 1), ('BOTTOMPADDING', (0, 0), (-1, -1), 1)]))
-story += [t, PageBreak()]
+story += [t, Spacer(1, 4), boxed('Print in <b>PETG</b>: 6 perimeters, 100 % infill, 245–250 °C, part fan ≤ 30 %. '
+                                  'Keep the orientations above: the loads on each part then run along its layers, not across them. '
+                                  'The lever\'s finger is a steel pin, so the lever prints hub-face down with its tooth in the layers. '
+                                  'Posts that must stand upright (chassis rear posts, joined into a portal frame; latch spring post; holder spring posts; the arm\'s leg post) have gussets or fillets at their roots.', label='Print'), PageBreak()]
 
 # ------------------------------------------------------------------ bought parts
 story += [P('Bought parts', 'h1'),
@@ -169,7 +173,7 @@ story += [P('Bought parts', 'h1'),
             'Spring rates are calculated from the RS datasheet, ±30 %.', 'body')]
 hw = [
     ('hw_pin12', 'Dowel pin Ø3 × 12', '13', 'RS 270-552', '4 cam, 2 holder guide, 2 front frame, 2 bench fascia, 1 latch pivot, 1 slider spring, 1 spring anchor'),
-    ('hw_pin20', 'Dowel pin Ø3 × 20, mild steel', '1', 'RS 270-568', 'Arm pivot: <b>cut to 15 mm</b> and file the end square'),
+    ('hw_pin20', 'Dowel pin Ø3 × 20, mild steel', '2', 'RS 270-568', 'Arm pivot: <b>cut to 15 mm</b> and file the end square. Latch lever finger: uncut'),
     ('hw_screw5', 'M2.5 × 5 pan head', '1', 'stock', 'Eject cap'),
     ('hw_screw8', 'M2.5 × 8 pan head', '2', 'stock', 'RC522 tray into the ridge'),
     ('hw_screw6', 'M2.5 × 6 pan head', '4', 'stock', 'Module onto the bench feet (later: the case bosses)'),
@@ -195,14 +199,15 @@ story += [t, Spacer(1, 4),
 # ------------------------------------------------------------------ steps
 story += step(0, 'Print and check the fit coupon', 'fit_coupon.stl, a few 3 × 12 pins, the torsion spring',
               ['s0.png'],
-              ['Print the coupon in the same filament and settings you will use for the module.',
-               'Push a pin into each <b>vertical hole</b> (2.8 → 3.3 from the chamfered corner). '
-               'Note the smallest that takes a pin with a firm push and no wobble: that is your <b>press</b> size (modelled 3.00).',
-               'Find the hole a pin <b>turns freely</b> in without rattling: your <b>turn</b> size (modelled 3.30). '
-               'Repeat in the horizontal holes, which print differently.',
-               'Slide a pin along the <b>slots</b> (3.1 → 3.5): pick the narrowest it runs in freely (modelled 3.30).',
-               'Slide the torsion spring onto the <b>bosses</b> (Ø5.1 / 5.4 / 5.7): it should drop on with a little play (modelled 5.1).'],
-              check='If any size differs from the modelled one, report it (or change D_PRESS, D_RUN, SLOT_W, BOSS_R in '
+              ['Print the coupon in the same filament and settings you will use for the module. '
+               'Each group runs small to large from the left (the chamfered corner), marked ●, ●●, ●●●.',
+               'Push a pin into each <b>vertical hole</b> in the plate (3.25 / 3.30 / 3.35). '
+               'Note the one a pin <b>turns freely</b> in without rattling (modelled 3.30) and the one that grips it (modelled 3.30 pressed, 3.35 turning).',
+               'Push a pin into each <b>horizontal hole</b> in the wall (3.05 / 3.10 / 3.15): '
+               'pick the one that takes it with a firm push and no wobble, your <b>press</b> size (modelled 3.10).',
+               'Slide a pin along the <b>slots</b> (3.05 / 3.10 / 3.15): pick the narrowest it runs in freely (modelled 3.10).',
+               'Slide the torsion spring onto the <b>bosses</b> (Ø5.65 / 5.70 / 5.75): it should drop on with a little play (modelled 5.75).'],
+              check='If any size differs from the modelled one, report it (or change D_PRESS_V, D_PRESS_H, D_RUN, SLOT_W, BOSS_R in '
                     'source/module.py) and re-export the STLs <b>before</b> printing the module.')
 
 story += step(1, 'Inserts into the chassis', 'mod_chassis, 2 × M2.5 heat-set inserts, soldering iron',
@@ -219,9 +224,11 @@ story += step(2, 'Spring anchor pin and hook sleeve', '1 × 3 × 12 pin, mod_hoo
                'Slide the hook sleeve over the pin until it sits on the anchor boss.'],
               check='The pin stands straight and does not turn. It is a starting point: you may move it in step 13.')
 
-story += step(3, 'Slider: spring pin and eject cap', 'mod_slider, mod_eject_cap, 1 × 3 × 12 pin, 1 × M2.5 × 5',
+story += step(3, 'Slider: spring pin and eject cap', 'mod_slider, mod_eject_cap + mod_eject_cap_tongue, 1 × 3 × 12 pin, 1 × M2.5 × 5, epoxy',
               ['s3a.png', 's3b.png'],
               ['Press a 3 × 12 pin down through the <b>left rear tab</b> of the slider until it is flush underneath.',
+               'Glue the tongue into the pocket in the button\'s back (two-part epoxy holds PETG best), the end <b>without</b> the screw hole in first, '
+               'pushed fully home and square. The flat sides of tongue and button are parallel. Let it cure.',
                'Turn the slider over. Slide the eject cap\'s tongue into the socket under the slider\'s front edge.',
                'Screw the M2.5 × 5 through the tongue into the slider. Its head runs in the notch in the base later.'],
               check='The cap sits square to the slider front and does not rock.')
@@ -287,10 +294,12 @@ story += step(9, 'Slider spring', 'extension spring 6.35 × 50.8',
               check='With the slider back (latched later), the spring pulls the slider forward. Aim for 3–5 N latched: '
                     'move the anchor pin forward for more pull, back for less (holes y 37–57).')
 
-story += step(10, 'Latch', 'latch lever B (●●), compression spring 4.19 × 24.1, 1 × 3 × 12 pin; spacer only with the 4.57 × 19 spring',
+story += step(10, 'Latch', 'latch lever B (●●), compression spring 4.19 × 24.1, 1 × 3 × 12 pin, 1 × 3 × 20 pin (uncut); spacer only with the 4.57 × 19 spring',
               ['s10.png', 's10b.png'],
               ['Drop the compression spring into the pocket in the spring post (the block just behind the lever). '
                'If you use the 4.57 × 19 spring instead, put the printed spacer in the pocket first.',
+               'Press the 3 × 20 pin into the lever\'s finger hole from the <b>hub face</b> (the side with the round hub) until it is flush with that face. '
+               'The 12.6 mm sticking out of the other face is the finger. Move the pin over if you swap lever variants.',
                'Fit lever <b>B</b>: its finger goes in through the slider\'s window, the hub sits beside the bracket and its back rests on the spring.',
                'Press a 3 × 12 pin in from the bracket\'s <b>outer face</b>, through the bracket and the lever hub.'],
               check='Push the cap until the holder is up: the lever\'s tooth drops into the notch and holds the slider back. '

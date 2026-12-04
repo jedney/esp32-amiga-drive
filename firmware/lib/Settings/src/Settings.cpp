@@ -5,6 +5,7 @@
 #include "JsonAlloc.h"
 #include <ctype.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <algorithm>
 
@@ -121,16 +122,26 @@ std::vector<std::string> splitList(const std::string &text) {
   return items;
 }
 
+// A string stored in a document by its address, not copied. ArduinoJson 7 keeps one copy of each
+// string it copies and finds it by a linear search of every string copied so far, each its own
+// allocation in PSRAM: the ~400 labels, tips and values of GET /api/settings took ~70 ms of CPU in
+// the server task, which stopped the main loop (0.142). Only for strings that outlive the
+// document: literals (labels, titles and tips must be), and the registry's own strings while
+// toJson holds its lock.
+JsonString linked(const char *s) { return JsonString(s ? s : "", true); }
+JsonString linked(const std::string &s) { return JsonString(s.data(), s.size(), true); }
+
+// For toJson (under the registry's lock): `value` must outlive the document.
 void putTyped(JsonVariant dst, const Def &d, const std::string &value) {
   switch (d.type) {
     case Type::Bool: dst.set(value == "on"); break;
     case Type::Int: dst.set((long long)strtoll(value.c_str(), nullptr, 10)); break;
     case Type::StringList: {
       JsonArray a = dst.to<JsonArray>();
-      for (const std::string &s : splitList(value)) a.add(s);
+      for (const std::string &s : splitList(value)) a.add(s);  // temporaries: copied
       break;
     }
-    default: dst.set(value); break;
+    default: dst.set(linked(value)); break;
   }
 }
 
@@ -399,24 +410,11 @@ bool Registry::restartNeeded() const {
   return restartNeeded_;
 }
 
-std::string Registry::toJson(bool includeSecrets) const {
-  // Built under the lock from the entries themselves: copies of every definition and value (the
-  // long Text ones too) would each take memory.
-  JsonDoc doc;
-  std::lock_guard<std::mutex> l(mtx_);
-  std::vector<const Group *> gs;
+void Registry::sortedLocked(std::vector<const Group *> &gs, std::vector<const Entry *> &es) const {
+  gs.reserve(groups_.size());
   for (const auto &g : groups_) gs.push_back(&g.second);
   std::stable_sort(gs.begin(), gs.end(), [](const Group *a, const Group *b) { return a->order < b->order; });
-  JsonArray ga = doc["groups"].to<JsonArray>();
-  for (const Group *g : gs) {
-    JsonObject o = ga.add<JsonObject>();
-    o["id"] = g->id;
-    o["title"] = g->title;
-    o["tip"] = g->tip;
-    o["icon"] = g->icon;
-    o["order"] = g->order;
-  }
-  std::vector<const Entry *> es;
+  es.reserve(entries_.size());
   for (const auto &e : entries_) es.push_back(&e.second);
   auto groupOrder = [&](const std::string &g) {
     auto it = groups_.find(g);
@@ -429,16 +427,209 @@ std::string Registry::toJson(bool includeSecrets) const {
     if (a.group != b.group) return a.group < b.group;
     return a.order < b.order;
   });
+}
+
+namespace {
+
+// The JSON writer for toJson: exactly what ArduinoJson's serializeJson writes for toJsonDoc's
+// document (TextFormatter, 7.4): `"` `\` and \b \f \n \r \t escaped, a NUL as \u0000, every other
+// byte as it is. A linked string (labels, tips, the registry's own strings) is stored as a bare
+// pointer, so it ends at its first NUL; a copied one (list items) keeps its length.
+struct JsonOut {
+  std::string &s;
+  void str(const char *p, size_t n) {
+    s += '"';
+    const char *run = p, *const end = p + n;
+    for (; p < end; p++) {
+      const char c = *p;
+      char e;
+      switch (c) {
+        case '"': e = '"'; break;
+        case '\\': e = '\\'; break;
+        case '\b': e = 'b'; break;
+        case '\f': e = 'f'; break;
+        case '\n': e = 'n'; break;
+        case '\r': e = 'r'; break;
+        case '\t': e = 't'; break;
+        case '\0': e = 0; break;
+        default: continue;
+      }
+      s.append(run, p - run);
+      if (e) {
+        s += '\\';
+        s += e;
+      } else {
+        s += "\\u0000";
+      }
+      run = p + 1;
+    }
+    s.append(run, end - run);
+    s += '"';
+  }
+  void linked(const char *p) { p ? str(p, strlen(p)) : str("", 0); }
+  void linked(const std::string &v) { linked(v.c_str()); }
+  void num(long long v) { s += std::to_string(v); }
+  void boolean(bool b) { s += b ? "true" : "false"; }
+  // ,"name": (the first member of an object writes its own {"name":)
+  void key(const char *name) {
+    s += ",\"";
+    s += name;
+    s += "\":";
+  }
+  // A value as putTyped stores it.
+  void typed(const Def &d, const std::string &value) {
+    switch (d.type) {
+      case Type::Bool: boolean(value == "on"); break;
+      case Type::Int: num((long long)strtoll(value.c_str(), nullptr, 10)); break;
+      case Type::StringList: {
+        s += '[';
+        bool first = true;
+        for (const std::string &item : splitList(value)) {
+          if (!first) s += ',';
+          first = false;
+          str(item.data(), item.size());
+        }
+        s += ']';
+        break;
+      }
+      default: linked(value); break;
+    }
+  }
+};
+
+}  // namespace
+
+std::string Registry::toJson(bool includeSecrets) const {
+  std::string out;
+  JsonOut j{out};
+  std::lock_guard<std::mutex> l(mtx_);
+  out.reserve(256 + entries_.size() * 256);  // ~150 settings, ~27 KB: one allocation, in PSRAM
+  std::vector<const Group *> gs;
+  std::vector<const Entry *> es;
+  sortedLocked(gs, es);
+  out += "{\"groups\":[";
+  for (size_t i = 0; i < gs.size(); i++) {
+    const Group *g = gs[i];
+    out += i ? ",{\"id\":" : "{\"id\":";
+    j.linked(g->id);
+    j.key("title");
+    j.linked(g->title);
+    j.key("tip");
+    j.linked(g->tip);
+    j.key("icon");
+    j.linked(g->icon);
+    j.key("order");
+    j.num(g->order);
+    out += '}';
+  }
+  out += "],\"settings\":[";
+  for (size_t i = 0; i < es.size(); i++) {
+    const Def &d = es[i]->def;
+    const std::string &value = es[i]->value;
+    out += i ? ",{\"key\":" : "{\"key\":";
+    j.linked(d.key);
+    j.key("group");
+    j.linked(d.group);
+    j.key("label");
+    j.linked(d.label);
+    j.key("tip");
+    j.linked(d.tip);
+    j.key("type");
+    j.linked(typeName(d.type));
+    j.key("value");
+    if (d.type == Type::Secret && !includeSecrets) {
+      out += "{\"set\":";
+      j.boolean(!value.empty());
+      out += '}';
+    } else {
+      j.typed(d, value);
+      if (d.type != Type::Secret) {
+        j.key("default");
+        j.typed(d, d.def);
+      }
+    }
+    if (d.type == Type::Int) {
+      j.key("min");
+      j.num(d.min);
+      j.key("max");
+      j.num(d.max);
+      j.key("step");
+      j.num(d.step);
+      if (!d.unit.empty()) {
+        j.key("unit");
+        j.linked(d.unit);
+      }
+    }
+    if (d.type == Type::Enum) {
+      j.key("options");
+      out += '[';
+      for (size_t k = 0; k < d.options.size(); k++) {
+        const Option &op = d.options[k];
+        out += k ? ",{\"value\":" : "{\"value\":";
+        j.linked(op.value);
+        j.key("label");
+        if (blank(op.label)) j.linked(op.value);
+        else j.linked(op.label);
+        if (!blank(op.tip)) {
+          j.key("tip");
+          j.linked(op.tip);
+        }
+        out += '}';
+      }
+      out += ']';
+    }
+    if (d.type == Type::String || d.type == Type::Text || d.type == Type::Secret || d.type == Type::StringList) {
+      j.key("maxLen");
+      j.num((long long)d.maxLen);
+    }
+    if (d.minLen && (d.type == Type::String || d.type == Type::Secret)) {
+      j.key("minLen");
+      j.num((long long)d.minLen);
+    }
+    if (!d.pattern.empty()) {
+      j.key("pattern");
+      j.linked(d.pattern);
+    }
+    if (d.restart) out += ",\"restart\":true";
+    if (d.session) out += ",\"session\":true";
+    if (d.advanced) out += ",\"advanced\":true";
+    j.key("order");
+    j.num(d.order);
+    out += '}';
+  }
+  out += "],\"restartNeeded\":";
+  j.boolean(restartNeeded_);
+  out += '}';
+  return out;
+}
+
+std::string Registry::toJsonDoc(bool includeSecrets) const {
+  // Built under the lock from the entries themselves, and serialised before the lock is released:
+  // the strings are linked, not copied (see linked()).
+  JsonDoc doc;
+  std::lock_guard<std::mutex> l(mtx_);
+  std::vector<const Group *> gs;
+  std::vector<const Entry *> es;
+  sortedLocked(gs, es);
+  JsonArray ga = doc["groups"].to<JsonArray>();
+  for (const Group *g : gs) {
+    JsonObject o = ga.add<JsonObject>();
+    o["id"] = linked(g->id);
+    o["title"] = linked(g->title);
+    o["tip"] = linked(g->tip);
+    o["icon"] = linked(g->icon);
+    o["order"] = g->order;
+  }
   JsonArray sa = doc["settings"].to<JsonArray>();
   for (const Entry *e : es) {
     const Def &d = e->def;
     const std::string &value = e->value;
     JsonObject o = sa.add<JsonObject>();
-    o["key"] = d.key;
-    o["group"] = d.group;
-    o["label"] = d.label;
-    o["tip"] = d.tip;
-    o["type"] = typeName(d.type);
+    o["key"] = linked(d.key);
+    o["group"] = linked(d.group);
+    o["label"] = linked(d.label);
+    o["tip"] = linked(d.tip);
+    o["type"] = linked(typeName(d.type));
     if (d.type == Type::Secret && !includeSecrets) {
       o["value"].to<JsonObject>()["set"] = !value.empty();
     } else {
@@ -449,22 +640,22 @@ std::string Registry::toJson(bool includeSecrets) const {
       o["min"] = (long long)d.min;
       o["max"] = (long long)d.max;
       o["step"] = (long long)d.step;
-      if (!d.unit.empty()) o["unit"] = d.unit;
+      if (!d.unit.empty()) o["unit"] = linked(d.unit);
     }
     if (d.type == Type::Enum) {
       JsonArray oa = o["options"].to<JsonArray>();
       for (const Option &op : d.options) {
         JsonObject x = oa.add<JsonObject>();
-        x["value"] = op.value;
-        if (blank(op.label)) x["label"] = op.value;
-        else x["label"] = op.label;
-        if (!blank(op.tip)) x["tip"] = op.tip;
+        x["value"] = linked(op.value);
+        if (blank(op.label)) x["label"] = linked(op.value);
+        else x["label"] = linked(op.label);
+        if (!blank(op.tip)) x["tip"] = linked(op.tip);
       }
     }
     if (d.type == Type::String || d.type == Type::Text || d.type == Type::Secret || d.type == Type::StringList)
       o["maxLen"] = d.maxLen;
     if (d.minLen && (d.type == Type::String || d.type == Type::Secret)) o["minLen"] = d.minLen;
-    if (!d.pattern.empty()) o["pattern"] = d.pattern;
+    if (!d.pattern.empty()) o["pattern"] = linked(d.pattern);
     if (d.restart) o["restart"] = true;
     if (d.session) o["session"] = true;
     if (d.advanced) o["advanced"] = true;

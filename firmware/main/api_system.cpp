@@ -17,6 +17,7 @@
 #include "api.h"
 #include "app.h"
 #include "gw_device.h"
+#include "library_store.h"
 #include "media.h"
 #include "net.h"
 #include "settings_nvs.h"
@@ -113,6 +114,7 @@ esp_err_t postRestart(web::Req &q) {
   if (!media::flushNow(30000))
     return q.error(503, "unsaved",
                    "The drive couldn't finish saving disk changes, so it didn't restart. Try again in a moment.");
+  libstore::savePending();
   JsonDoc d;
   d["ok"] = true;
   d["message"] = "The drive is restarting.";

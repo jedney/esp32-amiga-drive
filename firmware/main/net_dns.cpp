@@ -1,6 +1,7 @@
 // net_dns.cpp - see net_dns.h.
 #include "net_dns.h"
 
+#include <esp_heap_caps.h>
 #include <lwip/sockets.h>
 #include <string.h>
 
@@ -65,7 +66,11 @@ void run(void *) {
 void begin(uint32_t ip) {
   if (task) return;
   addr = ip;
-  xTaskCreatePinnedToCore(run, "dns", 3072, nullptr, 2, &task, 1);
+  // Its stack is in PSRAM (internal RAM is short).
+  if (xTaskCreatePinnedToCoreWithCaps(run, "dns", 3072, nullptr, 2, &task, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+    task = nullptr;
+    CONSOLE.println("  ! dns: no memory for its task; the setup network's name lookups won't answer");
+  }
 }
 
 void enable(bool on) {

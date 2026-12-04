@@ -3,6 +3,7 @@
 
 #include <dirent.h>
 #include <esp_app_desc.h>
+#include <esp_attr.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -199,7 +200,7 @@ bool cmdSeed(const Args &a, Out &out) {
 
 bool cmdBench(const Args &a, Out &out) {
   if (a[1] != "file" || a.size() < 3) return false;
-  static uint8_t buf[4096];
+  EXT_RAM_BSS_ATTR static uint8_t buf[4096];
   FILE *f = fopen(media::fullPath(a[2]).c_str(), "rb");
   if (!f) {
     out.println("cannot open");

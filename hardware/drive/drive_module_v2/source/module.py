@@ -14,9 +14,11 @@ import math
 from cadlib import *
 
 # ---------------------------------------------------------------- fits (tune from the coupon)
-D_PRESS = 3.00      # modelled hole for a pressed 3 mm pin
-D_RUN = 3.30        # modelled hole a 3 mm pin turns in
-SLOT_W = 3.30       # cam slot / guide slot width for 3 mm pins
+# Fine coupon results, 2 Dec 2026 (PETG). Holes are sized by how they lie on the print bed:
+D_PRESS_V = 3.30    # pressed 3 mm pin, hole vertical when printed (coupon: good grip; 3.25 too tight, 3.35 wobbly)
+D_PRESS_H = 3.10    # pressed 3 mm pin, hole horizontal when printed, teardrop (coupon: good grip; 3.05 / 3.15 no)
+D_RUN = 3.35        # a 3 mm pin turns in it (all running holes print vertical): one step over the press size
+SLOT_W = 3.10       # cam slot / guide slot width for 3 mm pins (coupon: runs freely)
 
 # ---------------------------------------------------------------- module -> case datum
 # measured from the reference: slot x -48.25..49.30, z 29.10..37.35 (desk); button x 30.95..49.60,
@@ -28,8 +30,16 @@ CASE_FRONT_Y = -103.2 - CASE_DY    # case front face in module coords (-2.9)
 CASE_WALL = 2.7
 CASE_SLOT = (-48.25 + CASE_DX, 49.30 + CASE_DX, 29.10 - CASE_DZ, 37.35 - CASE_DZ)   # x0 x1 z0 z1
 BTN = (30.95 + CASE_DX, 49.60 + CASE_DX, 19.00 - CASE_DZ, 26.25 - CASE_DZ)          # x0 x1 z0 z1
-BTN_R = 1.0
-BTN_PROUD_EJECTED = 1.0            # cap stands 1 mm proud with no disk, 8 mm with a disk in
+BTN_PROUD_EJECTED = 1.3            # cap stands 1.3 mm proud with no disk, 8.3 mm with a disk in (as the FZ-354)
+# Eject button as the Chinon FZ-354's (measured from chinon-fz-354-v2.stl, 30 Nov 2026): sharp corners;
+# 17.56 x 5.56 at 6.3 from the tip, sides tapering 4.9 deg to 16.71 x 4.71 at 1.3 from the tip; tip edges R1.4
+# (flat front 13.7 x 1.7); 8.3 from its flange to the tip. Here: the same tip, 17.56 x 5.56 behind the taper,
+# 8.3 proud of the case front with a disk in. Centred in the A1011 case opening BTN (18.65 x 7.25), which stays.
+CAP_W0, CAP_H0 = 17.56, 5.56
+CAP_TAPER = 0.085                  # per side, per mm
+CAP_TAPER_L = 6.3                  # taper length, from the tip
+CAP_TIP_R = 1.4
+CAP_VISIBLE = 8.3
 
 # ---------------------------------------------------------------- disk + key heights
 DISK_W, DISK_L, DISK_T = 90.0, 93.9, 3.3
@@ -47,6 +57,7 @@ HXI0, HXI1 = -0.4, 90.4            # inner faces
 HY0 = 3.5
 H_RW0, H_RW1 = 113.5, 117.5        # holder rear wall
 H_WALL_TOP = 7.2
+H_RW_TOP = 9.0                     # rear wall: covers the guide-pin teardrops (tip 7.1) with 1.9 to spare
 CAM_PIN_Y = (18.0, 84.0)
 CAM_PIN_ZL = 4.0                   # holder-local
 GUIDE_PIN_X = (20.0, 60.0)
@@ -63,11 +74,12 @@ OVERTRAVEL_Y = 100.0              # disk leading-edge hard stop
 ARM_R = 30.0
 ARM_W = 5.0
 ARM_Z = (2.3, 5.3)
-BOSS_R = 2.55                      # torsion spring 7.87 OD / 6.0 ID sits on this
+BOSS_R = 2.875                     # Ø5.75 (coupon, 2 Dec 2026): the torsion spring (6.0 ID) drops on with a little play
 BOSS_TOP = 12.3
 TAIL_R = (3.0, 7.8)
 TAIL_W = 3.0
 LEGPOST_R = 7.5
+LEGPOST_RAD = 1.75                 # the moving leg's post (Ø3), buttressed on the side away from the leg
 
 # slider
 SW_L = (-7.9, -3.9)
@@ -75,7 +87,8 @@ SW_R = (93.9, 97.9)
 S_Y0, S_Y1 = 3.0, 110.0            # walls (front face touches bezel when loaded)
 SF_Y0, SF_Y1 = 3.0, 104.0          # floor (front edge stops on the lip wall)
 S_FLOOR_Z = (3.0, 8.0)
-S_WALL_TOP = 20.0
+S_WALL_TOP = 22.0                  # 4.75 of wall over the cam slots (v2: 20.0, 2.75)
+S_WIN_TOP = 19.2                   # latch-finger window top in the right wall
 RIDGE_X = 45.0
 RIDGE_W0, RIDGE_W1, RIDGE_H = 8.0, 14.0, 3.0
 DOVE_CLR = 0.3
@@ -87,7 +100,12 @@ LV_HUB_X = (101.8, 105.8)           # hub plate (outboard of the catch tab)
 LV_MARK_R, LV_MARK_D = 0.6, 0.6    # variant-mark dimples (radius, depth)
 LV_PIV = (104.0, 8.0)              # (y, z) pivot axis along X; pin clears the catch tab
 LV_BRACKET_X = (106.2, 111.0)
-FINGER = (85.0, 98.4, 97.3, 100.3, 14.7, 16.9)   # x0 x1 y0 y1 z0 z1
+# Finger: a 3 x 20 steel pin pressed through both plates (printed plastic fingers snapped between layers).
+FINGER_PIN = (85.8, 105.8, 98.8, 15.8, 1.5)        # x0 x1 y z r (front face at y 97.3, as the v2 printed finger)
+FINGER = (FINGER_PIN[0], LV_TOOTH_X[0], FINGER_PIN[2] - FINGER_PIN[4], FINGER_PIN[2] + FINGER_PIN[4],
+          FINGER_PIN[3] - FINGER_PIN[4], FINGER_PIN[3] + FINGER_PIN[4])   # bounding box: x0 x1 y0 y1 z0 z1
+LV_TOP = 18.8                      # plate tops (pin hole roof 1.5)
+LV_HUB_R = 4.0
 TOOTH = (92.5, 95.5, 4.5, 8.0)     # y0 y1 z0 z1 (at rest, latched)
 TAB_TOP = 6.0
 LATCH_SPRING_Z = 15.5
@@ -131,7 +149,7 @@ RC_LEADS = 22.0                      # right-angle header + Dupont jumpers beyon
 RC_LEAD_DEPTH = 2.9                  # header body / Dupont housings below the component side
 RC_TAIL_H = 2.0                      # header solder tails above the antenna side (relief in the base)
 SPRING_TAB_PIN = (-16.5, 103.0)               # slider-local (x, y)
-ANCHOR_ROWS = ((-17.8, (37, 41, 45, 49, 53, 57)), (-15.2, (39, 43, 47, 51, 55)))
+ANCHOR_ROWS = ((-17.8, (37, 41, 45, 49, 53, 57)), (-14.2, (39, 43, 47, 51, 55)))   # 0.82 between the rows' holes
 ANCHOR_TOP = 5.5                   # boss top; a printed sleeve lifts the hook to the tab height
 SPRING_HOOK_Z = 9.0
 
@@ -162,8 +180,12 @@ def holder():
     rw = [(HXI1, 0), (HX1, 0), (HX1, H_WALL_TOP), (HXI1 - 1.5, H_WALL_TOP), (HXI1 - 1.5, 7.1), (HXI1, 5.6)]
     for p in (lw, rw):
         parts.append(prism_xz(p, HY0, H_RW0 + 0.5))
+    # bosses round the cam-pin holes: 4.0 of wall over each hole (was 1.7)
+    for y in CAM_PIN_Y:
+        for x0, x1 in ((HX0 - 0.05, HXI0), (HXI1, HX1 + 0.05)):   # 0.05 proud: no shared faces (0.45 to the slider)
+            parts.append(box(x0, x1, y - 4.0, y + 4.0, CAM_PIN_ZL + 2.0, CAM_PIN_ZL + 1.5 + 4.0))
     # rear wall
-    parts.append(box(HX0 + 0.3, HX1 - 0.3, H_RW0, H_RW1, 0, H_WALL_TOP - 0.3))
+    parts.append(box(HX0 + 0.3, HX1 - 0.3, H_RW0, H_RW1, 0, H_RW_TOP))   # closes over the guide-pin teardrops
     # tall rear-right walls that carry the separate pivot bridge (shelf)
     sx0, sx1, sy0, sy1, sz0, sz1 = SHELF
     parts.append(box(sx0, HX1 - 0.2, H_RW0 + 0.2, H_RW1 - 0.2, 0.3, sz0))   # rear wall, tall part
@@ -174,10 +196,16 @@ def holder():
         py = PIV[1] + POST_R * math.sin(math.radians(a))
         top = sz1 - 0.2 if a in PEG_POSTS else sz0
         parts.append(cyl_z(px, py, POST_RAD, H_FLOOR, top))
+        # root fillet (Ø3.6 -> Ø2.4 over 1.2) on the middle posts: the end posts are the arm's rest stop (79)
+        # and clear the arm bar by 0.03 at trip (154), so they stay plain (both are fused into the post arc)
+        if a in POST_ANGLES[1:-1]:
+            parts.append(M.batch_hull([cyl_z(px, py, 1.8, H_FLOOR - 0.01, H_FLOOR + 0.01), cyl_z(px, py, POST_RAD, H_FLOOR + 1.2, H_FLOOR + 1.21)]))
     # washer the arm hub sits on
     parts.append(cyl_z(PIV[0], PIV[1], 3.0, H_FLOOR, ARM_Z[0]))
     # overtravel stop (left, clear of arm and latch finger)
     parts.append(box(4.0, 18.0, OVERTRAVEL_Y, OVERTRAVEL_Y + 3.5, H_FLOOR, 5.0))
+    parts.append(prism_yz([(OVERTRAVEL_Y + 3.4, H_FLOOR - 0.3), (OVERTRAVEL_Y + 7.0, H_FLOOR - 0.3),
+                           (OVERTRAVEL_Y + 3.4, 5.0)], 4.0, 18.0))   # gusset behind (the disk hits this stop)
     h = union(parts)
 
     cuts = []
@@ -191,12 +219,12 @@ def holder():
     # cam pin holes (press) through the side walls, along X
     for y in CAM_PIN_Y:
         for x0, x1 in ((HX0 - 0.1, HXI0 + 0.1), (HXI1 - 0.1, HX1 + 0.1)):
-            cuts.append(hole_x(y, CAM_PIN_ZL, D_PRESS / 2, x0, x1, tear=False))
+            cuts.append(hole_x(y, CAM_PIN_ZL, D_PRESS_H / 2, x0, x1))   # teardrop, as on the coupon
     # guide pin holes (press) through the rear wall, along Y
     for x in GUIDE_PIN_X:
-        cuts.append(hole_y(x, GUIDE_PIN_ZL, D_PRESS / 2, H_RW0 - 0.1, H_RW1 + 0.1))
+        cuts.append(hole_y(x, GUIDE_PIN_ZL, D_PRESS_H / 2, H_RW0 - 0.1, H_RW1 + 0.1))
     # arm pivot pin: press in the floor
-    cuts.append(cyl_z(PIV[0], PIV[1], D_PRESS / 2, -1, H_FLOOR + 0.5))
+    cuts.append(cyl_z(PIV[0], PIV[1], D_PRESS_V / 2, -1, H_FLOOR + 0.5))
     return h - union(cuts)
 
 
@@ -204,7 +232,7 @@ def pivot_bridge():
     """separate shelf that holds the top of the arm pin (holder-local coords)"""
     sx0, sx1, sy0, sy1, sz0, sz1 = SHELF
     b = box(sx0, sx1, sy0, sy1, sz0, sz1)
-    cuts = [cyl_z(PIV[0], PIV[1], D_PRESS / 2, sz0 - 1, sz1 + 1)]
+    cuts = [cyl_z(PIV[0], PIV[1], D_PRESS_V / 2, sz0 - 1, sz1 + 1)]
     for a in PEG_POSTS:
         px = PIV[0] + POST_R * math.cos(math.radians(a))
         py = PIV[1] + POST_R * math.sin(math.radians(a))
@@ -235,7 +263,18 @@ def arm(phi=None):
     parts.append(prism_xy(p, z0, z1))
     # spring boss and the post the moving leg bears on
     parts.append(cyl_z(0, 0, BOSS_R, z1, BOSS_TOP))
-    parts.append(cyl_z(LEGPOST_R * ux, LEGPOST_R * uy, POST_RAD, z1, BOSS_TOP))
+    lx, ly = LEGPOST_R * ux, LEGPOST_R * uy
+    parts.append(cyl_z(lx, ly, LEGPOST_RAD, z1, BOSS_TOP))
+    # buttress: the leg pushes the post CCW (returning the arm to rest), so a wedge on the CCW side,
+    # inside the bar's width, takes the bending; 2.3 deep at the root, tapering to the post at z 11
+    tx, ty = -uy, ux                     # CCW tangent
+    bw = 0.8                             # half-thickness (radial)
+    root = [(lx - ux * bw, ly - uy * bw), (lx + ux * bw, ly + uy * bw),
+            (lx + ux * bw + tx * 2.3, ly + uy * bw + ty * 2.3), (lx - ux * bw + tx * 2.3, ly - uy * bw + ty * 2.3)]
+    zb = 11.0
+    wedge = m3.Manifold.batch_hull([prism_xy(root, z1 - 0.01, z1 + 0.2),
+                                    cyl_z(lx, ly, 0.6, zb - 0.2, zb)])
+    parts.append(wedge)
     am = union(parts)
     am = am - cyl_z(0, 0, D_RUN / 2, z0 - 1, BOSS_TOP + 1)
     return am
@@ -264,6 +303,8 @@ def slider():
     parts.append(box(SW_L[0], SW_R[1], SF_Y0, SF_Y1, *S_FLOOR_Z))
     for x0, x1 in (SW_L, SW_R):
         parts.append(box(x0, x1, S_Y0, S_Y1, z0, S_WALL_TOP))
+    # the right wall over the finger window was a 0.8 mm bridge: 2.0 mm now
+    parts.append(box(SW_R[0], SW_R[1], 86.0, 108.0, z0, S_WIN_TOP + 2.0))
     # left spring anchor tab
     parts.append(box(-19.0, SW_L[0] + 0.01, 98.0, 108.0, z0, SPRING_HOOK_Z))
     # right latch catch tab
@@ -287,9 +328,9 @@ def slider():
     for x0, x1 in (SW_L, SW_R):
         cuts.append(prism_yz(prof, x0 - 0.1, x1 + 0.1))
     # latch finger window in the right wall
-    cuts.append(box(SW_R[0] - 0.1, SW_R[1] + 0.1, 89.0, 105.0, 12.6, 19.2))
+    cuts.append(box(SW_R[0] - 0.1, SW_R[1] + 0.1, 89.0, 105.0, 12.6, S_WIN_TOP))
     # spring pin hole in the left tab (through; pin bottom runs in a groove in the base)
-    cuts.append(cyl_z(SPRING_TAB_PIN[0], SPRING_TAB_PIN[1], D_PRESS / 2, z0 - 1, SPRING_HOOK_Z + 1))
+    cuts.append(cyl_z(SPRING_TAB_PIN[0], SPRING_TAB_PIN[1], D_PRESS_V / 2, z0 - 1, SPRING_HOOK_Z + 1))
     # latch notch in the right tab
     ny0, ny1 = TOOTH[0] - STROKE, TOOTH[1] - STROKE
     cuts.append(box(SW_R[1] - 0.1, CATCH_X[1] + 0.1, ny0 - 1.5, ny1 + 0.3, TAB_TOP - NOTCH_D, TAB_TOP + 1))
@@ -305,16 +346,48 @@ CAP_SCREW = (85.0, 7.0)                              # M2.5 x 5 from below, head
 CAP_FRONT_Y = CASE_FRONT_Y - BTN_PROUD_EJECTED - STROKE   # front face when loaded (most proud)
 
 
-def eject_cap():
-    """A1011-shaped eject button: separate part so the slider never needs reprinting for cosmetics"""
-    x0, x1, z0, z1 = BTN
-    face = CS.batch_hull([circle2(x0 + BTN_R, z0 + BTN_R, BTN_R), circle2(x1 - BTN_R, z0 + BTN_R, BTN_R),
-                          circle2(x0 + BTN_R, z1 - BTN_R, BTN_R), circle2(x1 - BTN_R, z1 - BTN_R, BTN_R)])
-    body = prism_xz(face, CAP_FRONT_Y, -0.3)
+CAP_POCKET_D = 5.0                 # tongue length glued into the button
+CAP_GLUE = 0.15                    # per side round the tongue in the pocket (0.3 total), 0.2 at the bottom
+
+
+def _cap_frame():
+    cx, cz = (BTN[0] + BTN[1]) / 2, (BTN[2] + BTN[3]) / 2
+    return cx, cz
+
+
+def eject_cap_button():
+    """Chinon FZ-354-shaped eject button (tapered, rounded tip), centred in the A1011 case opening.
+    Its back face (y -0.3) is flat, with a blind pocket the tongue is glued into: print it back face down."""
+    cx, cz = _cap_frame()
+    y_tip = CAP_FRONT_Y
+    y_root = y_tip + CAP_TAPER_L                  # taper starts here (2 mm in front of the case face, disk in)
+    R = CAP_TIP_R
+    d = CAP_TAPER_L - R                           # taper start -> tip-rounding centres
+    w, h = CAP_W0 - 2 * CAP_TAPER * d, CAP_H0 - 2 * CAP_TAPER * d
+    ex, ez = w / 2 - R, h / 2 - R
+    yt = y_tip + R
+    tip = [cyl_z(cx + sx * ex, yt, R, cz - ez, cz + ez) for sx in (-1, 1)]
+    tip += [hole_x(yt, cz + sz * ez, R, cx - ex, cx + ex, tear=False) for sz in (-1, 1)]
+    tip += [M.sphere(R, 64).translate([cx + sx * ex, yt, cz + sz * ez]) for sx in (-1, 1) for sz in (-1, 1)]   # round corners
+    root = box(cx - CAP_W0 / 2, cx + CAP_W0 / 2, y_root - 0.01, y_root, cz - CAP_H0 / 2, cz + CAP_H0 / 2)
+    front = M.batch_hull([root] + tip)
+    rear = box(cx - CAP_W0 / 2, cx + CAP_W0 / 2, y_root - 0.01, -0.3, cz - CAP_H0 / 2, cz + CAP_H0 / 2)
     tx0, tx1, ty0, ty1, tz0, tz1 = CAP_TONGUE
-    tongue = box(tx0, tx1, -0.5, ty1, tz0, tz1)
-    c = body + tongue
-    return c - cyl_z(CAP_SCREW[0], CAP_SCREW[1], 1.45, tz0 - 1, tz1 + 1)
+    g = CAP_GLUE
+    pocket = box(tx0 - g, tx1 + g, -0.3 - CAP_POCKET_D - 0.2, 0.0, tz0 - g, tz1 + g)
+    return (front + rear) - pocket
+
+
+def eject_cap_tongue():
+    """Flat bar: glued into the button's pocket, screwed into the slider's socket from below. Print it flat."""
+    tx0, tx1, ty0, ty1, tz0, tz1 = CAP_TONGUE
+    t = box(tx0, tx1, -0.3 - CAP_POCKET_D, ty1, tz0, tz1)
+    return t - cyl_z(CAP_SCREW[0], CAP_SCREW[1], 1.45, tz0 - 1, tz1 + 1)
+
+
+def eject_cap():
+    """button + tongue, assembled (for the checks and pictures)"""
+    return eject_cap_button() + eject_cap_tongue()
 
 
 # ================================================================= latch lever (assembly coords, at rest)
@@ -325,14 +398,18 @@ def lever(tooth_angle=0.0):
     py, pz = LV_PIV
     ta = math.tan(math.radians(tooth_angle))
     tooth = CS([ccw([(y0, tz0), (y1, tz0), (y1 + ta * (tz1 - tz0), tz1), (y0, tz1)])])
-    tp = tooth + rect2(y0, 100.5, tz1 - 0.01, 17.5)
+    # 1.2 mm fillet where the tooth's latch face meets the plate
+    yr = y1 + ta * (tz1 - tz0)
+    fil = CS([ccw([(y1 + ta * (tz1 - 1.2 - tz0) - 0.1, tz1 - 1.2), (yr + 1.2, tz1 + 0.01), (yr - 0.3, tz1 + 0.01)])])
+    fy, fz = FINGER_PIN[2], FINGER_PIN[3]
+    tp = tooth + fil + rect2(y0, 100.5, tz1 - 0.01, LV_TOP) + rect2(96.0, 102.3, tz1 - 0.01, LV_TOP)
     tplate = prism_yz(tp, LV_TOOTH_X[0], LV_HUB_X[0] + 0.01)   # runs on into the hub plate: one solid part
-    hp = (circle2(py, pz, 3.5) + rect2(py - 3.5, py + 2.0, pz, 17.5) + rect2(96.0, py + 2.0, 9.0, 17.5))
+    hp = (circle2(py, pz, LV_HUB_R) + rect2(py - LV_HUB_R, py + 2.0, pz, LV_TOP) + rect2(96.0, py + 2.0, 9.0, LV_TOP))
     hp = (hp + tp) - circle2(py, pz, D_RUN / 2)   # hub plate also carries the tooth outline: no overhangs when printed hub-face down
     hplate = prism_yz(hp, LV_HUB_X[0], LV_HUB_X[1])
-    fx0, fx1, fy0, fy1, fz0, fz1 = FINGER
-    finger = box(fx0, LV_TOOTH_X[0] + 0.01, fy0, fy1, fz0, fz1)
-    lv = union([tplate, hplate, finger])
+    # the finger is a 3 x 20 steel pin, pressed through both plates (vertical hole when printed hub-face down)
+    finger_hole = hole_x(fy, fz, D_PRESS_V / 2, LV_TOOTH_X[0] - 1, LV_HUB_X[1] + 1, tear=False)   # vertical when printed
+    lv = union([tplate, hplate]) - finger_hole
     # variant marks: 1 / 2 / 3 dimples (A hold / B neutral / C easy), Ø1.2 x 0.6 deep, in the plain part
     # of the tooth plate's inboard face (the top face when printed), clear of the tooth, pivot and finger
     n = 1 if tooth_angle < 0 else (2 if tooth_angle == 0 else 3)
@@ -347,13 +424,17 @@ def _rot_pt(y, z, theta_deg):
     return (py + dy * math.cos(t) - dz * math.sin(t), pz + dy * math.sin(t) + dz * math.cos(t))
 
 
+def finger_front(theta_deg):
+    """front (disk-side) face of the finger pin at lever angle theta"""
+    return _rot_pt(FINGER_PIN[2], FINGER_PIN[3], theta_deg)[0] - FINGER_PIN[4]
+
+
 def lever_theta_finger(edge_y):
     """lever angle (deg) when the disk leading edge at edge_y touches the finger"""
-    fx0, fx1, fy0, fy1, fz0, fz1 = FINGER
     lo, hi = 0.0, 60.0
     for _ in range(60):
         mid = (lo + hi) / 2
-        ymin = min(_rot_pt(fy0, fz0, mid)[0], _rot_pt(fy0, fz1, mid)[0])
+        ymin = finger_front(mid)
         if ymin < edge_y:
             lo = mid
         else:
@@ -380,9 +461,15 @@ def tooth_bottom(theta_deg):
     return min(_rot_pt(y0, tz0, theta_deg)[1], _rot_pt(y1, tz0, theta_deg)[1])
 
 
-def lever_rotated(theta_deg, tooth_angle=0.0):
-    """positive theta = finger pushed back (+Y), tooth lifts"""
-    return rot_x(lever(tooth_angle), -theta_deg, LV_PIV[0], LV_PIV[1])
+def finger_pin():
+    x0, x1, fy, fz, r = FINGER_PIN
+    return hole_x(fy, fz, r, x0, x1, tear=False)
+
+
+def lever_rotated(theta_deg, tooth_angle=0.0, pin=True):
+    """positive theta = finger pushed back (+Y), tooth lifts; with its steel finger pin"""
+    lv = lever(tooth_angle) + finger_pin() if pin else lever(tooth_angle)
+    return rot_x(lv, -theta_deg, LV_PIV[0], LV_PIV[1])
 
 
 # ================================================================= chassis
@@ -416,17 +503,40 @@ def chassis():
     rid = [(RIDGE_X - RIDGE_W0 / 2, BASE_T - 0.01), (RIDGE_X + RIDGE_W0 / 2, BASE_T - 0.01),
            (RIDGE_X + RIDGE_W1 / 2, BASE_T + RIDGE_H), (RIDGE_X - RIDGE_W1 / 2, BASE_T + RIDGE_H)]
     parts.append(prism_xz(rid, 4.0, SF_Y1 + STROKE + 0.8))
-    # slider rear stop (limits the eject stroke to 7.8)
-    parts.append(box(RIDGE_X - 8, RIDGE_X + 8, SF_Y1 + STROKE + 0.8, SF_Y1 + STROKE + 4.8, BASE_T - 0.01, 8.0))
-    # spring anchor boss
-    parts.append(box(-20.0, -13.0, 35.0, 59.0, BASE_T - 0.01, ANCHOR_TOP))
-    # holder rear guide posts
+    b0 = BASE_T - 0.01
+    g0 = BASE_T - 0.5                  # gusset feet sit well into the base (no near-coincident slivers)
+    # slider rear stop (limits the eject stroke to 7.8), with a gusset behind it
+    sy = SF_Y1 + STROKE + 0.8
+    parts.append(box(RIDGE_X - 8, RIDGE_X + 8, sy, sy + 4.0, b0, 8.0))
+    parts.append(prism_yz([(sy + 3.9, g0), (sy + 6.5, g0), (sy + 3.9, 7.0)], RIDGE_X - 8, RIDGE_X + 8))
+    # spring anchor boss (2 mm wider inboard than v2)
+    parts.append(box(-20.0, -11.0, 35.0, 59.0, b0, ANCHOR_TOP))
+    # holder rear guide posts: 10 wide (cheeks 3.35 beside the slot), gussets on both sides and behind.
+    # A z-layered post fails at its root, so the gussets spread the root over 4x the area.
+    py0, py1 = H_RW1 + 1.0, H_RW1 + 7.5
     for gx in GUIDE_PIN_X:
-        parts.append(box(gx - 4, gx + 4, H_RW1 + 1.0, H_RW1 + 7.5, BASE_T - 0.01, 22.0))
-    # latch pivot bracket
-    parts.append(box(LV_BRACKET_X[0], LV_BRACKET_X[1], LV_PIV[0] - 4.0, LV_PIV[0] + 4.0, BASE_T - 0.01, 13.0))
-    # latch spring post
-    parts.append(box(LV_HUB_X[0], LV_HUB_X[1], 115.0, 128.5, BASE_T - 0.01, 20.0))
+        parts.append(box(gx - 5, gx + 5, py0, py1, b0, 22.0))
+        for sx in (-1, 1):
+            parts.append(prism_xz([(gx + sx * 4.9, g0), (gx + sx * 10.0, g0), (gx + sx * 4.9, 14.0)], py0, py1))
+        parts.append(prism_yz([(py1 - 0.1, g0), (CH_Y[1] - 0.5, g0), (py1 - 0.1, 15.0)], gx - 5, gx + 5))
+    # portal: a tie wall low down and a beam across the tops join the two posts into one frame
+    gx0, gx1 = GUIDE_PIN_X
+    parts.append(box(gx0 + 4.9, gx1 - 4.9, py0 + 0.4, py1 - 0.4, b0, 9.0))
+    parts.append(box(gx0 + 4.9, gx1 - 4.9, py0 + 0.4, py1 - 0.4, 18.8, 22.0))
+    # latch pivot bracket, with a gusset in front
+    bx0, bx1 = LV_BRACKET_X
+    parts.append(box(bx0, bx1, LV_PIV[0] - 4.0, LV_PIV[0] + 4.0, b0, 13.0))
+    parts.append(prism_yz([(LV_PIV[0] - 3.9, g0), (LV_PIV[0] - 9.0, g0), (LV_PIV[0] - 3.9, 11.0)], bx0, bx1))
+    # rib along the outboard edge from the bracket to the spring post: one braced wall instead of two
+    # free-standing posts (stops 3.25 short of the rear mounting screw's head)
+    rib_y1 = MOUNT_HOLES[3][1] - 3.5
+    parts.append(box(bx0, bx1, LV_PIV[0], rib_y1, b0, 9.0))
+    # latch spring post: the pocket (Ø5.2) is wider than the v2 post (4), so the spring pushed on a 2.5 mm
+    # end plate. Now 2.0 more inboard, 2.9 more outboard (up to the rib), 1.5 taller, gusset in front.
+    sp_x0 = LV_HUB_X[0] - 2.0
+    parts.append(box(sp_x0, LV_HUB_X[1], 115.0, 128.5, b0, 21.5))
+    parts.append(box(LV_HUB_X[1] - 0.01, bx0 + 2.5, 115.0, rib_y1, b0, 21.5))
+    parts.append(prism_yz([(115.1, g0), (110.0, g0), (115.1, 9.0)], sp_x0, bx1))
     c = union(parts)
 
     cuts = []
@@ -435,7 +545,7 @@ def chassis():
     cuts.append(box(nx0, nx1, ny0, ny1, -1, BASE_T + 0.01))
     # front-frame pins (pressed up from below through the base into the uprights)
     for fx, fy in FRAME_PINS:
-        cuts.append(cyl_z(fx, fy, D_PRESS / 2, -1, BASE_T + 0.01))
+        cuts.append(cyl_z(fx, fy, D_PRESS_V / 2, -1, BASE_T + 0.01))
     # module mounting holes (M2.5 clearance) for the case bosses / bench feet
     for mx, my in MOUNT_HOLES:
         cuts.append(cyl_z(mx, my, 1.45, -1, BASE_T + 1))
@@ -445,7 +555,7 @@ def chassis():
     # spring anchor holes (blind, press)
     for ax, ys in ANCHOR_ROWS:
         for ay in ys:
-            cuts.append(cyl_z(ax, ay, D_PRESS / 2, 0.6, ANCHOR_TOP + 1))
+            cuts.append(cyl_z(ax, ay, D_PRESS_V / 2, 0.6, ANCHOR_TOP + 1))
     # groove under the slider spring pin path
     cuts.append(box(SPRING_TAB_PIN[0] - 2.2, SPRING_TAB_PIN[0] + 2.2, 98.0, 116.0, BASE_T - 1.0, BASE_T + 1))
     # holder guide slots (vertical, through in Y)
@@ -453,9 +563,9 @@ def chassis():
     zh = HZ_HI + GUIDE_PIN_ZL
     for gx in GUIDE_PIN_X:
         slot = slot2([(gx, zl), (gx, zh)], SLOT_W / 2)
-        cuts.append(prism_xz(slot, H_RW1 + 0.9, H_RW1 + 7.6))
+        cuts.append(prism_xz(slot, H_RW1 + 0.9, H_RW1 + 9.5))   # runs on into the rear gusset (pin ends)
     # latch pivot pin (along X, press in the bracket)
-    cuts.append(hole_x(LV_PIV[0], LV_PIV[1], D_PRESS / 2, LV_BRACKET_X[0] - 0.1, LV_BRACKET_X[1] + 0.1))
+    cuts.append(hole_x(LV_PIV[0], LV_PIV[1], D_PRESS_H / 2, LV_BRACKET_X[0] - 0.1, LV_BRACKET_X[1] + 0.1))
     # RC522 header solder tails: relief groove in the base underside
     cuts.append(box(RC_X0 + 1.0, RC_X0 + RC_W - 1.0, RC_Y0 + RC_HDR_U - 1.5, RC_Y0 + RC_HDR_U + 1.5, -1, RC_TAIL_H + 0.2))
     # activity LED pocket: body on a floor, flange and leads through (dropped in before the slider)
@@ -486,12 +596,15 @@ def front_frame():
     parts = [box(x0, x1, 0.0, 3.0, BASE_T, LIP_TOP)]
     for ux0, ux1 in UPRIGHT_X:
         parts.append(box(ux0, ux1, 0.0, 8.0, BASE_T, UPRIGHT_TOP))
+        # gusset behind each upright (ends 0.5 clear of the front mounting screw heads)
+        parts.append(prism_yz([(7.9, BASE_T), (11.0, BASE_T), (7.9, 15.0)], ux0, ux1))
     f = union(parts)
     cuts = [box(BTN[0] - 0.3, BTN[1] + 0.3, -1, 3.1, BASE_T - 1, BTN[3] + 0.3)]   # eject-cap window
     for fx, fz in FASCIA_PIN:
-        cuts.append(hole_y(fx, fz, D_PRESS / 2, -0.1, 8.1, tear=False))
+        cuts.append(hole_y(fx, fz, D_PRESS_V / 2, -0.1, 8.1, tear=False))   # vertical when printed face down
     for fx, fy in FRAME_PINS:
-        cuts.append(hole_y(fx, fy, D_PRESS / 2, 0, 0, tear=False) if False else cyl_z(fx, fy, D_PRESS / 2, BASE_T - 1, BASE_T + 9.0))
+        # horizontal when printed face down (+y is up on the bed): teardrop pointing +y
+        cuts.append(prism_xy(teardrop2(fx, fy, D_PRESS_H / 2).to_polygons()[0].tolist(), BASE_T - 1, BASE_T + 9.0))
     return f - union(cuts)
 
 
@@ -505,7 +618,7 @@ def fascia():
     cuts = [box(sx0, sx1, CASE_FRONT_Y - 1, 1, sz0, sz1),
             box(bx0 - 0.3, bx1 + 0.3, CASE_FRONT_Y - 1, 1, bz0 - 0.3, bz1 + 0.3)]
     for fx, fz in FASCIA_PIN:
-        cuts.append(hole_y(fx, fz, D_PRESS / 2, CASE_FRONT_Y - 1, 1, tear=False))
+        cuts.append(hole_y(fx, fz, D_PRESS_V / 2, CASE_FRONT_Y - 1, 1, tear=False))   # vertical when printed face down
     cuts.append(box(LED_CX - LED_W / 2 - 0.1, LED_CX + LED_W / 2 + 0.1, CASE_FRONT_Y - 1, 1,
                     LED_CZ - LED_T / 2 - 0.1, LED_CZ + LED_T / 2 + 0.1))   # activity LED window
     return f - union(cuts)
@@ -573,27 +686,41 @@ def bench_foot():
 
 
 # ================================================================= fit-test coupon
+# Fine coupon (1 Dec 2026), sizes chosen after the first coupon. Each group runs small -> large from the left,
+# marked 1, 2, 3 dots (Ø1.2 × 0.6 deep). The horizontal holes and slots are 16 above the plate, so a pin can
+# go straight in from the front.
+CPN_VERT = [3.25, 3.30, 3.35]      # vertical holes in the 4 mm plate
+CPN_HORIZ = [3.05, 3.10, 3.15]     # horizontal holes (teardrop, as in the parts) through the 6 mm wall
+CPN_SLOT = [3.05, 3.10, 3.15]      # horizontal slots (7 long) through the wall
+CPN_BOSS = [5.65, 5.70, 5.75]      # arm-boss pegs (torsion spring 6.0 ID) with a D_RUN bore
+
+
 def coupon():
-    """plate with vertical holes + wall with horizontal holes and slots.
-    Hole order (small -> large) runs from the chamfered corner."""
-    sizes = [2.8, 2.9, 3.0, 3.1, 3.2, 3.3]
-    plate = box(0, 66, 0, 16, 0, 4)
-    wall = box(0, 66, 16, 22, 0, 16)
-    c = plate + wall
-    # arm-boss test pegs (5.1 / 5.4 / 5.7) with running bores
-    pegs = []
-    for i, d in enumerate([5.1, 5.4, 5.7]):
-        pegs.append(cyl_z(48 + i * 7, 8, d / 2, 4, 12))
-    c = union([c] + pegs)
+    W, PY, WY, WH, PT = 120.0, 34.0, 6.0, 30.0, 4.0     # width, plate depth, wall thickness, wall height, plate
+    plate = box(0, W, 0, PY, 0, PT)
+    wall = box(0, W, PY, PY + WY, 0, WH)
+    xs_l = [14.0, 30.0, 46.0]                           # left group: vertical holes (plate), horizontal holes (wall)
+    xs_r = [72.0, 90.0, 108.0]                          # right group: bosses (plate), slots (wall)
+    zw = PT + 16.0                                      # wall features: 16 above the plate
+    pegs = [cyl_z(x, 14.0, d / 2, PT - 0.01, PT + 8.0) for x, d in zip(xs_r, CPN_BOSS)]
+    c = union([plate, wall] + pegs)
     cuts = []
-    for i, d in enumerate(sizes):
-        cuts.append(cyl_z(5 + i * 7, 8, d / 2, -1, 5))                  # vertical holes
-        cuts.append(hole_y(5 + i * 7, 5.0, d / 2, 15, 23))                # horizontal holes
-    for i, w in enumerate([3.1, 3.2, 3.3, 3.4, 3.5]):
-        s = slot2([(4 + i * 12.5, 11.5), (11 + i * 12.5, 11.5)], w / 2)  # horizontal slots
-        cuts.append(prism_xz(s, 15, 23))
-    for i in range(3):
-        cuts.append(cyl_z(48 + i * 7, 8, D_RUN / 2, 3, 13))
-    # orientation chamfer at the small-hole corner
-    cuts.append(prism_xy([(-1, -1), (4, -1), (-1, 4)], -1, 30))
+    for x, d in zip(xs_l, CPN_VERT):
+        cuts.append(cyl_z(x, 14.0, d / 2, -1, PT + 1))
+    for x, d in zip(xs_l, CPN_HORIZ):
+        cuts.append(hole_y(x, zw, d / 2, PY - 0.1, PY + WY + 0.1))
+    for x, w in zip(xs_r, CPN_SLOT):
+        s = slot2([(x - 3.5, zw), (x + 3.5, zw)], w / 2)
+        cuts.append(prism_xz(s, PY - 0.1, PY + WY + 0.1))
+    for x in xs_r:
+        cuts.append(cyl_z(x, 14.0, 3.30 / 2, 1.0, PT + 9.0))    # bore as printed on 1 Dec 2026, 1 mm floor
+    # size marks: 1, 2, 3 dots behind each plate feature and above each wall feature
+    for xs in (xs_l, xs_r):
+        for n, x in enumerate(xs, start=1):
+            for k in range(n):
+                dx = (k - (n - 1) / 2) * 2.4
+                cuts.append(cyl_z(x + dx, 25.0, 0.6, PT - 0.6, PT + 1))
+                cuts.append(hole_y(x + dx, zw + 6.0, 0.6, PY - 1, PY + 0.6, tear=False))
+    # orientation chamfer at the front-left corner
+    cuts.append(prism_xy([(-1, -1), (5, -1), (-1, 5)], -1, WH + 1))
     return c - union(cuts)

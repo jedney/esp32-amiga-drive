@@ -1,6 +1,8 @@
 # --- 1 ms tick (the protocol task's waits and timers); newlib C library
 CONFIG_FREERTOS_HZ=1000
 CONFIG_LIBC_NEWLIB=y
+# The task list for the console's `mem` (each task's unused stack). It costs a few bytes per task.
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
 
 # --- ESP32-S3-WROOM-1 N16R8: 16 MB quad flash, 8 MB octal PSRAM
 CONFIG_IDF_TARGET="esp32s3"
@@ -33,15 +35,21 @@ CONFIG_LWIP_IPV6=n
 CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_1=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU1=y
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
-# malloc() of more than 4 KB goes to PSRAM (default 16 KB): JSON documents and responses of the web
-# API left the internal heap at 16 KB free; at 4 KB it stays near 40 KB. Code that needs internal
-# or DMA memory asks for it with heap_caps_malloc().
-CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+# malloc() of more than 1 KB goes to PSRAM (default 16 KB): JSON documents and responses of the web
+# API left the internal heap at 16 KB free; at 4 KB it stayed near 40 KB, and 1 KB (0.141) moves
+# the long strings, map nodes and buffers between 1 and 4 KB too. Code that needs internal or DMA
+# memory asks for it with heap_caps_malloc() (the USB path's objects: gw_device.cpp newInternal).
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=1024
+# Zero-initialised static variables in PSRAM: those marked EXT_RAM_BSS_ATTR, and those of the Wi-Fi
+# (net80211, pp), lwIP and wpa_supplicant libraries (~13.5 KB). It doesn't change the Wi-Fi buffers
+# (their number, size or receive window): keep those at IDF's defaults.
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 CONFIG_LWIP_MAX_SOCKETS=16
 # 802.11r fast transition (FT-PSK): mesh home networks advertise it
 CONFIG_ESP_WIFI_11R_SUPPORT=y
-# mDNS (amigadrive.local) on core 1 too
+# mDNS (amigadrive.local) on core 1 too, its task's stack in PSRAM (internal RAM is short)
 CONFIG_MDNS_TASK_AFFINITY_CPU1=y
+CONFIG_MDNS_TASK_CREATE_FROM_SPIRAM=y
 # HTTP server + WebSocket
 CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024

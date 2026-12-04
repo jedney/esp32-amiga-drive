@@ -23,6 +23,24 @@ inline void delay(uint32_t ms) {
 // Busy-waits.
 inline void delayMicroseconds(uint32_t us) { esp_rom_delay_us(us); }
 
+// The main loop's task priority (task `main`, main.cpp: LEDs, button, touch logo).
+constexpr UBaseType_t MAIN_LOOP_PRIORITY = 1;
+// A stretch of CPU-bound work at the main loop's priority: FreeRTOS then shares core 1 between the
+// two each tick, so the main loop waits at most a tick for its pass. Sleeping between pieces at a
+// worker's own priority wasn't enough (0.127): each sleep lasts only to the next tick, and the main
+// loop's passes were spread over 40-90 ms. Hold no lock the USB task needs while lowered.
+struct AtMainLoopPriority {
+  const UBaseType_t was = uxTaskPriorityGet(nullptr);
+  AtMainLoopPriority() {
+    if (was > MAIN_LOOP_PRIORITY) vTaskPrioritySet(nullptr, MAIN_LOOP_PRIORITY);
+  }
+  ~AtMainLoopPriority() {
+    if (was > MAIN_LOOP_PRIORITY) vTaskPrioritySet(nullptr, was);
+  }
+  AtMainLoopPriority(const AtMainLoopPriority &) = delete;
+  AtMainLoopPriority &operator=(const AtMainLoopPriority &) = delete;
+};
+
 namespace console {
 // Where a console command writes its output: the UART console (CONSOLE), a web response buffer
 // (the web API), ... Implementations provide write(); printf/print/println format into it.
