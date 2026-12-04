@@ -20,6 +20,7 @@ void beginUpload();    // api_upload.cpp: uploads, blank disks, downloads, resca
 void beginRfid();      // api_rfid.cpp: the reader's state, tags, simulation; provider rfid; the RFID Tags page
 void beginLabels();    // api_labels.cpp: label pictures, thumbnails, candidates, the prompt, OpenAI jobs; the Labels page
 void beginFront();     // api_touch.cpp: the touch logo and the drive light; providers touch and leds
+void beginMaint();     // api_maint.cpp: backups, restores, factory reset, firmware updates; the Maintenance page
 
 // A disk as GET /api/disks/{id} gives it (catalogue link resolved). False if there's no such disk.
 // Takes the library lock, then maps the catalogue: call it with neither held.
@@ -35,6 +36,7 @@ inline void begin() {
   beginRfid();
   beginLabels();
   beginFront();
+  beginMaint();
   beginSettings();
   beginConsole();
   beginNet();

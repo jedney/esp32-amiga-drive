@@ -194,4 +194,21 @@ void savePending();
 // The collection to insert at power-up (drive.startup), or "" for none.
 std::string startupCollection();
 
+// ---- Maintenance (main/backup.*): a restore or factory reset rewrites the library's files, so
+// nothing else may change them meanwhile. freeze() makes every library write fail with `why`
+// and stops the storage task's spare-time work (moves, scans, checks, compaction), waiting for
+// the step in progress. thaw() undoes it (a restore that failed). The drive restarts after a
+// restore or reset that went ahead, still frozen.
+void freeze(const std::string &why);
+void thaw();
+bool isFrozen();
+// The library as a fresh journal (compacted), taken under the lock. Returns its bytes.
+size_t snapshot(std::string *text);
+// Where a disk's file is: its path, or for a disk in the Trashcan, its file in the volume's
+// trash folder ("" for a system disk). Call inside read().
+std::string fileOf(const library::Disk &d);
+// The memory resource the library uses (PSRAM), for a second library (a backup being restored).
+std::pmr::memory_resource *psram();
+const char *journalPath();  // "/db/library.jsonl"
+
 }  // namespace libstore

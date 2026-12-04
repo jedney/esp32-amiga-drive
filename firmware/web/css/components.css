@@ -343,6 +343,17 @@
   .set-item[aria-disabled="true"]:hover { background: none; color: var(--muted); }
   .trash-summary { margin: 8px 0; }
 
+  /* ---------------------------------------------------------------- Maintenance */
+  .maint-parts { display: grid; gap: 6px; margin: 8px 0; }
+  .maint-parts .part-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  .secret-warning { margin: 8px 0; }
+  .backup-list { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 10px; }
+  .backup-list li { display: grid; gap: 6px; overflow-wrap: anywhere; }
+  .r-plan, .u-plan, .r-report, .m-restore ard-progress, .m-update ard-progress { margin-top: 8px; }
+  .r-plan ard-cycle { margin: 8px 0; }
+  .m-update .btn-row, .m-update ard-dropzone { margin-top: 8px; }
+  .m-system ard-cycle, .m-system ard-toggle { display: block; margin: 8px 0; }
+
   /* ---------------------------------------------------------------- Storage */
   .volumes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; }
   .volumes section + section { margin-top: 0; }

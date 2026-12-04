@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W51, W56-W59).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W62).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -1994,13 +1994,350 @@ class T:
             time.sleep(1)
             self.restore_drive()
 
+    # ------------------------------------------------------------ backup, restore, firmware updates
+    @staticmethod
+    def make_tar(entries, fmt=None):
+        """A tar in memory from [(name, bytes)], USTAR unless fmt is given."""
+        import io
+        import tarfile
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w", format=fmt or tarfile.USTAR_FORMAT) as t:
+            for name, data in entries:
+                i = tarfile.TarInfo(name)
+                i.size = len(data)
+                i.mtime = int(time.time())
+                t.addfile(i, io.BytesIO(data))
+        return buf.getvalue()
+
+    @staticmethod
+    def manifest(parts, **extra):
+        m = {"format": 1, "fw": "test", "created": None, "host": "webtest", "serial": "", "parts": parts,
+             "counts": {}, "bytes": {}, "catalogue": None, "missing": []}
+        m.update(extra)
+        return json.dumps(m).encode()
+
+    def uptime(self):
+        return self.get("/api/info").json()["uptimeS"]
+
+    def wait_restart(self, before, timeout=120, until=None):
+        """Waits for the drive to restart (its uptime goes back) and answer again: its /api/info."""
+        end = time.time() + timeout
+        time.sleep(3)
+        while time.time() < end:
+            try:
+                i = self.s.get(self.base + "/api/info", timeout=3).json()
+                if i["uptimeS"] < before or (until and until(i)):
+                    time.sleep(2)  # the library and the SD card settle
+                    return i
+            except Exception:
+                pass
+            time.sleep(2)
+        raise Fail(f"the drive didn't come back within {timeout} s")
+
+    def restore_files(self):
+        """The .restore files in /db and anything left of a restore (there must be none)."""
+        r = self.get("/api/storage/internal/files", params={"dir": "/db"})
+        check(r.status_code == 200, f"/db listing: {r.status_code}")
+        return [f["name"] for f in r.json().get("entries", []) if f["name"].endswith(".restore") or f["name"] == "restore-report.json"]
+
+    def library_view(self):
+        """The library as comparable data: disks (id, name, path, crc32), collections (id, name, disks), tags."""
+        disks = sorted((d["id"], d["name"], d["path"], d["crc32"]) for d in self.get("/api/disks").json()["disks"])
+        colls = sorted((c["id"], c["name"], tuple(c["disks"])) for c in self.get("/api/collections").json()["collections"])
+        tags = sorted((t["uid"], t["coll"], t["disk"]) for t in self.get("/api/tags").json()["tags"])
+        return disks, colls, tags
+
+    def settings_view(self):
+        return {s["key"]: s["value"] for s in self.get("/api/settings").json()["settings"] if not s.get("session")}
+
+    def uart_line(self, line, wait=1.0):
+        """Runs a console line on the UART (DTR/RTS low: no reset) and returns what it printed."""
+        if not self.uart:
+            raise Fail("needs --uart COMx")
+        import serial
+        u = serial.Serial()
+        u.port, u.baudrate, u.timeout, u.dtr, u.rts = self.uart, 115200, 0.2, False, False
+        u.open()
+        try:
+            u.reset_input_buffer()
+            u.write((line + "\n").encode())
+            end, out = time.time() + wait, b""
+            while time.time() < end:
+                out += u.read(4096)
+            return out.decode("utf-8", "replace")
+        finally:
+            u.close()
+
+    def W52(self):
+        """backup download: manifest first, counts match the library, secrets only on request"""
+        import io
+        import tarfile
+        est = self.get("/api/backup/estimate").json()
+        for k in ("settings", "library", "labels", "images-internal", "images-sd"):
+            check(k in est["bytes"], f"estimate without {k}")
+        stats = self.get("/api/library/stats").json()
+        r = self.s.get(self.base + "/api/backup", params={"parts": "settings,library,labels", "now": int(time.time() * 1000)}, timeout=120)
+        check(r.status_code == 200, f"backup: {r.status_code} {r.text[:200]}")
+        check(r.headers.get("Content-Type") == "application/x-tar", f"type {r.headers.get('Content-Type')}")
+        check("attachment" in r.headers.get("Content-Disposition", "") and ".tar" in r.headers["Content-Disposition"], "no file name")
+        t = tarfile.open(fileobj=io.BytesIO(r.content))
+        names = t.getnames()
+        check(names[0] == "manifest.json", f"first entry {names[0]}")
+        check("settings.json" in names and "library.jsonl" in names, f"entries {names[:5]}")
+        m = json.load(t.extractfile("manifest.json"))
+        check(m["format"] == 1 and m["fw"] == self.get("/api/info").json()["fw"], f"manifest {m.get('format')} {m.get('fw')}")
+        for k in ("disks", "collections", "tags"):
+            check(m["counts"][k] == stats[k], f"manifest {k} {m['counts'][k]}, library {stats[k]}")
+        s = json.load(t.extractfile("settings.json"))
+        check("wifi.pass" not in s and "labels.key" not in s, "a secret is in a backup without secrets")
+        check("wifi.ssid" in s and "drive.gapMs" in s, "settings missing from the backup")
+        lib = t.extractfile("library.jsonl").read().decode().splitlines()
+        check(json.loads(lib[0])["t"] == "meta", "library.jsonl doesn't start with its meta line")
+        check(not any(n.startswith(("internal/images", "sd/amiga/images")) for n in names), "images in a backup without them")
+        # With secrets: the Wi-Fi password is in it (its value is never printed here).
+        r2 = self.s.get(self.base + "/api/backup", params={"parts": "settings,secrets"}, timeout=60)
+        s2 = json.load(tarfile.open(fileobj=io.BytesIO(r2.content)).extractfile("settings.json"))
+        wifi_set = self.setting("wifi.pass")["value"].get("set")
+        check(("wifi.pass" in s2) == bool(wifi_set), "the Wi-Fi password isn't in a backup with secrets")
+        js = self.get("/pages/maintenance.js").text
+        check("in plain text" in js and "Keep it somewhere safe" in js, "the page lacks the secrets warning")
+        r3 = self.get("/api/backup", params={"parts": "nonsense"})
+        self.error_shape(r3, 400, "invalid")
+        return (f"{len(names)} entries, {len(r.content)} bytes; counts {m['counts']['disks']}/{m['counts']['collections']}/"
+                f"{m['counts']['tags']}; secrets only on request")
+
+    def W53(self):
+        """factory reset (library) then restore (replace) from the SD card: library and settings as before"""
+        if not self.get("/api/storage").json().get("sd", {}).get("mounted"):
+            raise Fail("needs the SD card")
+        lib0, set0 = self.library_view(), self.settings_view()
+        r = self.send("POST", "/api/backup/to-sd", {"parts": "settings,secrets,library,labels", "now": int(time.time() * 1000)})
+        check(r.status_code == 202, f"to-sd {r.status_code} {r.text[:200]}")
+        name = r.json()["name"]
+        end = time.time() + 60
+        while time.time() < end and self.get("/api/backup/job").json()["state"] == "running":
+            time.sleep(1)
+        j = self.get("/api/backup/job").json()
+        check(j["state"] == "done", f"backup job {j}")
+        try:
+            r = self.send("POST", "/api/system/factory-reset", {"confirm": "nope", "scope": "library"})
+            self.error_shape(r, 400, "confirm")
+            up = self.uptime()
+            r = self.send("POST", "/api/system/factory-reset", {"confirm": "RESET", "scope": "library"})
+            check(r.status_code == 200, f"factory reset {r.status_code} {r.text[:200]}")
+            # The drive now has no Wi-Fi settings: it starts its setup network. The UART restores.
+            time.sleep(25)
+            out = self.uart_line("library stats", 2)
+            check("disks" in out.lower(), f"no library stats on the UART: {out[-200:]}")
+            out = self.uart_line(f"restore {name} replace", 3)
+            check("Restoring" in out, f"restore didn't start: {out[-300:]}")
+            i = self.wait_restart(10 ** 9, timeout=150, until=lambda x: x["uptimeS"] < 60)
+            # The library the reset made may have moved files to its own folders before the
+            # restore; the restored library finds them again (relinks) and moves them back.
+            end = time.time() + 90
+            while True:
+                time.sleep(5)
+                lib1, set1 = self.library_view(), self.settings_view()
+                if lib1 == lib0 or time.time() > end:
+                    break
+            check(lib1 == lib0, f"library differs after the restore: {set(map(str, lib0[0])) ^ set(map(str, lib1[0]))}")
+            diff = sorted(k for k in set0 if set0[k] != set1.get(k))
+            check(not diff, f"settings differ after the restore: {diff}")
+            rep = self.get("/api/restore/report").json()["report"]
+            check(rep and rep["ok"] and rep["mode"] == "replace", f"report {rep}")
+            check(not self.restore_files(), "restore files left behind")
+            return (f"{len(lib0[0])} disks, {len(lib0[1])} collections, {len(set0)} settings identical after reset + restore "
+                    f"(firmware {i['fw']})")
+        finally:
+            self.send("DELETE", f"/api/backup/sd/{name}")  # it holds the Wi-Fi password
+
+    def W54(self):
+        """restore (merge) with clashing ids and names: counts add up, remaps reported, files in place"""
+        import zlib as z
+        lib0 = self.library_view()
+        stats0 = self.get("/api/library/stats").json()
+        ids = [d[0] for d in lib0[0]]
+        clash_coll = lib0[1][0]
+        sd = self.get("/api/storage").json().get("sd", {}).get("mounted")
+        vol, prefix = ("sd:/amiga/images/webtest-merge", "sd/amiga/images/webtest-merge") if sd else ("/images/webtest-merge", "internal/images/webtest-merge")
+        imgs = []
+        for n in (1, 2):
+            data = bytes([n]) * 512 + os.urandom(1024) + bytes(901120 - 1536)
+            imgs.append(data)
+        lines = [{"t": "meta", "v": 1, "next": {"d": 3, "c": 2}}]
+        for n in (1, 2):
+            lines.append({"t": "disk", "id": ids[n - 1], "name": f"Merge test {n}", "path": f"{vol}/mt{n}.adf",
+                          "bytes": 901120, "crc32": f"{z.crc32(imgs[n - 1]):08x}"})
+        lines.append({"t": "coll", "id": clash_coll[0], "name": clash_coll[1], "disks": [ids[0], ids[1]], "order": 0})
+        lib = ("\n".join(json.dumps(x) for x in lines) + "\n").encode()
+        tar = self.make_tar([("manifest.json", self.manifest(["library", "images-sd" if sd else "images-internal"],
+                                                              bytes={"library": len(lib), "imagesSd": 2 * 901120})),
+                             ("library.jsonl", lib), (f"{prefix}/mt1.adf", imgs[0]), (f"{prefix}/mt2.adf", imgs[1])])
+        up = self.uptime()
+        r = self.s.post(self.base + "/api/restore", params={"mode": "merge"}, data=tar, timeout=180,
+                        headers={"X-ARD": "1", "Content-Type": "application/x-tar"})
+        check(r.status_code == 200, f"restore {r.status_code} {r.text[:300]}")
+        rep = r.json()
+        check(rep["applied"]["disks"] == 2 and rep["applied"]["collections"] == 1, f"applied {rep['applied']}")
+        check(rep["applied"]["images"] == 2, f"images {rep['applied']}")
+        check(any(f"disk {ids[0]} (Merge test 1) is now" in x for x in rep["remapped"]), f"remapped {rep['remapped']}")
+        check(any(f"is now called {clash_coll[1]} (2)" in x for x in rep["renamed"]), f"renamed {rep['renamed']}")
+        self.wait_restart(up)
+        stats1 = self.get("/api/library/stats").json()
+        check(stats1["disks"] == stats0["disks"] + 2 and stats1["collections"] == stats0["collections"] + 1,
+              f"counts {stats0['disks']}/{stats0['collections']} -> {stats1['disks']}/{stats1['collections']}")
+        new = [d for d in self.get("/api/disks").json()["disks"] if d["name"].startswith("Merge test")]
+        check(len(new) == 2, f"merged disks {new}")
+        try:
+            end = time.time() + 30
+            while time.time() < end and any(d["missing"] or not d["sha1"] for d in self.get("/api/disks").json()["disks"]
+                                            if d["name"].startswith("Merge test")):
+                time.sleep(1)
+            for d in self.get("/api/disks").json()["disks"]:
+                if d["name"].startswith("Merge test"):
+                    check(not d["missing"], f"{d['name']}'s file is missing")
+                    want = f"{z.crc32(imgs[int(d['name'][-1]) - 1]):08x}"
+                    check(d["crc32"] == want, f"{d['name']} CRC {d['crc32']}, wanted {want}")
+            check(self.get("/api/restore/report").json()["report"]["mode"] == "merge", "no report after the restart")
+            # Nothing of the drive's own was lost.
+            lib1 = self.library_view()
+            check(set(lib0[0]) <= set(lib1[0]), "a disk of the drive's own changed")
+            return f"2 disks and 1 collection added under new ids ({', '.join(rep['remapped'][:2])}); files checked"
+        finally:
+            colls = [c for c in self.get("/api/collections").json()["collections"] if c["name"] == f"{clash_coll[1]} (2)"]
+            for c in colls:
+                self.send("DELETE", f"/api/collections/{c['id']}?permanent=1")
+            for d in new:
+                self.purge(d["id"])
+
+    def W55(self):
+        """a damaged backup and one with ../ in a name are refused; nothing is left behind or locked"""
+        import tarfile
+        lib = b'{"t":"meta","v":1,"next":{"d":1,"c":1}}\n'
+        good = self.make_tar([("manifest.json", self.manifest(["library"])), ("library.jsonl", lib)])
+        bad = bytearray(good)
+        bad[512 * 2 + 10] ^= 0x20  # the second header's name: its checksum no longer matches
+        up = self.uptime()
+        r = self.s.post(self.base + "/api/restore", params={"mode": "replace"}, data=bytes(bad), timeout=60,
+                        headers={"X-ARD": "1", "Content-Type": "application/x-tar"})
+        j = self.error_shape(r, 400)
+        check("damaged" in j["message"], f"message {j['message']}")
+        evil = self.make_tar([("manifest.json", self.manifest(["labels"])), ("../evil.txt", b"x")], fmt=tarfile.GNU_FORMAT)
+        r = self.s.post(self.base + "/api/restore", params={"mode": "merge"}, data=evil, timeout=60,
+                        headers={"X-ARD": "1", "Content-Type": "application/x-tar"})
+        j2 = self.error_shape(r, 400)
+        check("outside its own folders" in j2["message"], f"message {j2['message']}")
+        notbackup = self.make_tar([("readme.txt", b"hello")])
+        r = self.s.post(self.base + "/api/restore", params={"mode": "merge"}, data=notbackup, timeout=60,
+                        headers={"X-ARD": "1", "Content-Type": "application/x-tar"})
+        self.error_shape(r, 400, "not_backup")
+        newer = self.make_tar([("manifest.json", self.manifest(["library"], format=99))])
+        r = self.s.post(self.base + "/api/restore", params={"mode": "merge"}, data=newer, timeout=60,
+                        headers={"X-ARD": "1", "Content-Type": "application/x-tar"})
+        self.error_shape(r, 409, "newer_backup")
+        check(self.uptime() >= up, "the drive restarted")
+        check(not self.restore_files(), f"left behind: {self.restore_files()}")
+        # The library isn't left frozen: a change goes through.
+        d = self.get("/api/disks").json()["disks"][-1]
+        r = self.send("PATCH", f"/api/disks/{d['id']}", {"notes": d.get("notes", "")})
+        check(r.status_code == 200, f"the library refuses changes after a refused restore: {r.status_code} {r.text[:200]}")
+        return f"damaged: {j['message'][:60]}…; traversal: {j2['message'][:60]}…"
+
+    def W60(self):
+        """backup to the SD card, listed with its manifest, restored from there (merge: nothing new), deleted"""
+        if not self.get("/api/storage").json().get("sd", {}).get("mounted"):
+            raise Fail("needs the SD card")
+        stats0 = self.get("/api/library/stats").json()
+        r = self.send("POST", "/api/backup/to-sd", {"parts": "settings,library,labels,images-internal", "now": int(time.time() * 1000)})
+        check(r.status_code == 202, f"to-sd {r.status_code} {r.text[:200]}")
+        name = r.json()["name"]
+        ws = self.ws(timeout=2)
+        ws.send(json.dumps({"t": "sub", "topics": ["job"]}))
+        seen = set()
+        end = time.time() + 180
+        try:
+            while time.time() < end:
+                try:
+                    m = json.loads(ws.recv())
+                    if m.get("t") == "job" and m.get("kind") == "backup":
+                        seen.add(m["state"])
+                        if m["state"] != "running":
+                            break
+                except websocket.WebSocketTimeoutException:
+                    if self.get("/api/backup/job").json()["state"] != "running":
+                        break
+        finally:
+            ws.close()
+        j = self.get("/api/backup/job").json()
+        check(j["state"] == "done", f"backup job {j}")
+        try:
+            lst = self.get("/api/backup/list").json()
+            b = next((x for x in lst["backups"] if x["name"] == name), None)
+            check(b and b["manifest"] and b["manifest"]["format"] == 1, f"not listed with its manifest: {lst}")
+            dl = self.s.get(self.base + f"/api/backup/sd/{name}", timeout=120)
+            check(dl.status_code == 200 and len(dl.content) == b["bytes"], f"download {dl.status_code} {len(dl.content)}/{b['bytes']}")
+            up = self.uptime()
+            r = self.send("POST", "/api/restore/from-sd", {"name": name, "mode": "merge"})
+            check(r.status_code == 200, f"restore {r.status_code} {r.text[:300]}")
+            rep = r.json()
+            check(rep["applied"]["disks"] == 0 and rep["alreadyHere"]["disks"] == stats0["disks"] + stats0["trash"]["disks"],
+                  f"merge of the drive's own backup: {rep['applied']} {rep['alreadyHere']}")
+            self.wait_restart(up)
+            stats1 = self.get("/api/library/stats").json()
+            check(stats1["disks"] == stats0["disks"] and stats1["collections"] == stats0["collections"], "the library changed")
+            return f"{name}: {b['bytes']} bytes, job states {sorted(seen)}; merged back with nothing new"
+        finally:
+            r = self.send("DELETE", f"/api/backup/sd/{name}")
+            check(r.status_code == 200, f"delete {r.status_code}")
+            check(all(x["name"] != name for x in self.get("/api/backup/list").json()["backups"]), "still listed")
+
+    def W61(self):
+        """firmware update: build/esp32-amiga-drive.bin by OTA, the new version answers, confirmed after 30 s"""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "esp32-amiga-drive.bin")
+        data = open(path, "rb").read()
+        want = data[48:80].split(b"\0")[0].decode()
+        before = self.get("/api/info").json()
+        r = self.s.post(self.base + "/api/ota", data=data, timeout=180, params={"allowDowngrade": "1"},
+                        headers={"X-ARD": "1", "Content-Type": "application/octet-stream"})
+        check(r.status_code == 200, f"update {r.status_code} {r.text[:300]}")
+        check(r.json()["to"] == want, f"to {r.json()}")
+        i = self.wait_restart(before["uptimeS"])
+        check(i["fw"] == want, f"runs {i['fw']}, wanted {want}")
+        check(i["partitions"]["running"] != before["partitions"]["running"], "the same slot runs")
+        time.sleep(max(0, 36 - i["uptimeS"]))
+        o = self.get("/api/ota").json()
+        check(o["state"] == "confirmed" and o["check"] == "passed", f"not confirmed: {o}")
+        check(o["other"]["version"] == before["fw"], f"the other slot holds {o['other']}")
+        return f"{before['fw']} ({before['partitions']['running']}) -> {i['fw']} ({o['running']}), confirmed"
+
+    def W62(self):
+        """firmware update refuses a file that isn't firmware, another project's and a damaged one"""
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "esp32-amiga-drive.bin")
+        data = bytearray(open(path, "rb").read())
+        before = self.get("/api/info").json()
+        h = {"X-ARD": "1", "Content-Type": "application/octet-stream"}
+        r = self.s.post(self.base + "/api/ota", data=os.urandom(4096), headers=h, timeout=60)
+        j = self.error_shape(r, 400, "not_firmware")
+        other = bytearray(data[:4096])
+        other[80:112] = b"some-other-project".ljust(32, b"\0")
+        r = self.s.post(self.base + "/api/ota", data=bytes(other), headers=h, timeout=60)
+        self.error_shape(r, 400, "not_firmware")
+        damaged = bytearray(data)
+        damaged[len(damaged) // 2] ^= 0xFF
+        r = self.s.post(self.base + "/api/ota", data=bytes(damaged), headers=h, timeout=180, params={"allowDowngrade": "1"})
+        j3 = self.error_shape(r, 400)
+        check("damaged" in j3["message"], f"message {j3['message']}")
+        i = self.get("/api/info").json()
+        check(i["fw"] == before["fw"] and i["uptimeS"] >= before["uptimeS"], "the drive changed or restarted")
+        return f"not firmware: {j['message'][:50]}…; damaged: {j3['message'][:50]}…"
+
     @staticmethod
     def png_chunk(kind, data):
         import struct
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-ALL = [f"W{i}" for i in range(1, 52)] + [f"W{i}" for i in range(56, 60)]  # W52-W55: not yet written
+ALL = [f"W{i}" for i in range(1, 63)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 

@@ -10,6 +10,7 @@
 #include <strings.h>
 
 #include <algorithm>
+#include <set>
 #include <unordered_map>
 
 namespace library {
@@ -69,6 +70,21 @@ bool isHex(string_view s, size_t n) {
   for (char c : s)
     if (!isxdigit((unsigned char)c)) return false;
   return true;
+}
+
+// "c12" -> 12 (ids are a letter and a counter; anything else sorts last).
+unsigned long idNumber(string_view id) {
+  if (id.size() < 2) return ~0ul;
+  unsigned long n = 0;
+  for (char c : id.substr(1)) {
+    if (c < '0' || c > '9') return ~0ul;
+    n = n * 10 + (unsigned long)(c - '0');
+  }
+  return n;
+}
+bool olderId(string_view a, string_view b) {
+  const unsigned long x = idNumber(a), y = idNumber(b);
+  return x != y ? x < y : a < b;
 }
 
 // "d42" / "c7": the prefix and a number.
@@ -656,6 +672,197 @@ Result Library::putTag(const Tag &in) {
   return r;
 }
 
+// ------------------------------------------------------------------ merge (a backup added to what's here)
+
+Result Library::merge(const Library &other, MergeReport *rep, const std::function<bool(const string &)> &fileTaken,
+                      const std::function<string(const Disk &)> &fileOf) {
+  if (!locked_.empty()) return Result::fail(Err::Locked, locked_);
+  MergeReport local;
+  MergeReport &R = rep ? *rep : local;
+  auto where = [&](const Disk &d) { return fileOf ? fileOf(d) : S(d.path); };
+  std::set<string> assigned;  // file paths given out by this merge
+  // Taken: a disk here uses it (in the Trashcan too), a file is there, or this merge gave it out.
+  auto pathTaken = [&](const string &p) {
+    if (assigned.count(p)) return true;
+    for (const auto &kv : disks_)
+      if (string_view(kv.second.path) == p) return true;
+    return fileTaken && fileTaken(p);
+  };
+  auto freePath = [&](const string &p, const std::function<bool(const string &)> &taken) {
+    if (!taken(p)) return p;
+    return storepath::uniquePath(storepath::withSuffix(p, " (restored)"), taken);
+  };
+
+  // New ids come after both libraries' ids, so a renumbered record never takes an id that a later
+  // record of the other library keeps.
+  nextDisk_ = std::max(nextDisk_, other.nextDisk_);
+  nextColl_ = std::max(nextColl_, other.nextColl_);
+
+  // ---- disks
+  std::map<string, string> diskMap;  // other's id -> id here
+  for (const auto &kv : other.disks_) {
+    const Disk &o = kv.second;
+    const string oid = S(o.id), ofile = where(o);
+    const Disk *same = nullptr;
+    if (o.trashed.empty())
+      if (const Disk *x = diskByPath(o.path))
+        if (o.system || (!o.crc32.empty() && x->crc32 == o.crc32 && x->bytes == o.bytes)) same = x;
+    if (same) {
+      diskMap[oid] = S(same->id);
+      if (!o.system) R.files[ofile] = "";
+      R.sameDisks++;
+      continue;
+    }
+    Disk d(o, Alloc(std::pmr::get_default_resource()));
+    if (disk(oid)) {
+      set(d.id, newId('d'));
+      R.remapped.push_back("disk " + oid + " (" + S(o.name) + ") is now " + S(d.id));
+    } else {
+      noteId(oid);
+    }
+    if (!o.system && d.trashed.empty()) {
+      const string p = freePath(S(o.path), pathTaken);
+      if (p.empty()) {
+        R.skipped.push_back(S(o.name) + ": no free file name for " + S(o.path));
+        continue;
+      }
+      if (p != S(o.path)) R.renamed.push_back(S(o.name) + "'s file is now " + p);
+      set(d.path, p);
+    }
+    // A disk in the Trashcan may share its path with a disk in use (its file is elsewhere).
+    const string bad = d.trashed.empty() ? checkDisk(d, nullptr).message : checkPath(d.path);
+    if (!bad.empty()) {
+      R.skipped.push_back(S(o.name) + ": " + bad);
+      continue;
+    }
+    if (!write(diskLine(d))) return writeFail();
+    storeDisk(d);
+    diskMap[oid] = S(d.id);
+    if (!o.system) {
+      const string nfile = where(d);
+      assigned.insert(nfile);
+      assigned.insert(S(d.path));
+      R.files[ofile] = nfile;
+    }
+    R.disks++;
+  }
+
+  // ---- collections
+  int base = -1;
+  for (const auto &kv : colls_) base = std::max(base, kv.second.order);
+  base++;
+  std::set<string> labelsTaken;
+  for (const auto &kv : colls_)
+    if (!kv.second.label.empty()) labelsTaken.insert(S(kv.second.label));
+  auto labelTaken = [&](const string &p) { return labelsTaken.count(p) || (fileTaken && fileTaken(p)); };
+  // A label's file and its thumbnail, to their places here.
+  auto mapLabel = [&](const string &from, const string &to) {
+    R.files[from] = to;
+    R.files[storepath::labelSibling(from, "thumb")] = to.empty() ? "" : storepath::labelSibling(to, "thumb");
+  };
+  std::map<string, string> collMap;
+  std::vector<const Collection *> theirs;
+  for (const auto &kv : other.colls_) theirs.push_back(&kv.second);
+  std::sort(theirs.begin(), theirs.end(), [](const Collection *a, const Collection *b) {
+    return a->order != b->order ? a->order < b->order : olderId(a->id, b->id);
+  });
+  for (const Collection *op : theirs) {
+    const Collection &o = *op;
+    const string oid = S(o.id);
+    Collection c(o, Alloc(std::pmr::get_default_resource()));
+    c.disks.clear();
+    bool lost = false;
+    for (const Str &id : o.disks) {
+      auto it = diskMap.find(S(id));
+      if (it == diskMap.end()) lost = true;
+      else c.disks.emplace_back(it->second);
+    }
+    if (lost || c.disks.empty()) {
+      R.skipped.push_back("collection " + S(o.name) + ": not all of its disks could be added");
+      continue;
+    }
+    {
+      if (const Collection *here = collectionByName(o.name)) {
+        if (o.trashed.empty() && here->disks == c.disks) {
+          collMap[oid] = S(here->id);
+          R.sameCollections++;
+          if (!o.label.empty()) mapLabel(S(o.label), "");  // its label here stays
+          continue;
+        }
+        string n;
+        for (int i = 2; i < 1000 && n.empty(); i++) {
+          const string suffix = " (" + std::to_string(i) + ")";
+          const string cand = trim(cut(o.name, MAX_NAME - suffix.size())) + suffix;
+          if (!collectionByName(cand)) n = cand;
+        }
+        if (n.empty()) {
+          R.skipped.push_back("collection " + S(o.name) + ": no free name");
+          continue;
+        }
+        R.renamed.push_back("collection " + S(o.name) + " is now called " + n);
+        set(c.name, n);
+      }
+    }
+    if (collection(oid)) {
+      set(c.id, newId('c'));
+      R.remapped.push_back("collection " + oid + " (" + S(c.name) + ") is now " + S(c.id));
+    } else {
+      noteId(oid);
+    }
+    if (!o.label.empty()) {
+      const string p = freePath(S(o.label), labelTaken);
+      if (p.empty()) {
+        R.skipped.push_back(S(c.name) + "'s label: no free file name");
+        c.label.clear();
+      } else {
+        set(c.label, p);
+        labelsTaken.insert(p);
+        mapLabel(S(o.label), p);
+      }
+    }
+    c.order = base + o.order;
+    // The checks a new collection gets (a disk in the Trashcan may stay in one that had it).
+    Collection had(c);
+    const Result chk = checkCollection(c, &had);
+    if (!chk.ok()) {
+      R.skipped.push_back("collection " + S(o.name) + ": " + chk.message);
+      continue;
+    }
+    if (!write(collectionLine(c))) return writeFail();
+    storeCollection(c);
+    collMap[oid] = S(c.id);
+    R.collections++;
+  }
+
+  // ---- tags
+  for (const auto &kv : other.tags_) {
+    const Tag &o = kv.second;
+    if (const Tag *here = tag(o.uid)) {
+      const Collection *hc = collection(here->coll);
+      R.skipped.push_back("tag " + S(o.uid) + ": it's linked to " + (hc ? S(hc->name) : S(here->coll)) + " here");
+      continue;
+    }
+    auto it = collMap.find(S(o.coll));
+    if (it == collMap.end()) {
+      R.skipped.push_back("tag " + S(o.uid) + ": its collection wasn't added");
+      continue;
+    }
+    Tag t(o, Alloc(std::pmr::get_default_resource()));
+    set(t.coll, it->second);
+    const Collection *c = collection(t.coll);
+    if (c && t.disk > (int)c->disks.size()) t.disk = (int)c->disks.size();
+    const Result chk = checkTag(t);
+    if (!chk.ok()) {
+      R.skipped.push_back("tag " + S(o.uid) + ": " + chk.message);
+      continue;
+    }
+    if (!write(tagLine(t))) return writeFail();
+    storeTag(t);
+    R.tags++;
+  }
+  return {};
+}
+
 Result Library::touchInserted(const string &collId) {
   if (!locked_.empty()) return Result::fail(Err::Locked, locked_);
   const Collection *c = collection(collId);
@@ -916,22 +1123,6 @@ string Library::blockedReason(const Collection &c) const {
 }
 
 // ------------------------------------------------------------ where files belong
-namespace {
-// "c12" -> 12 (ids are a letter and a counter; anything else sorts last).
-unsigned long idNumber(string_view id) {
-  if (id.size() < 2) return ~0ul;
-  unsigned long n = 0;
-  for (char c : id.substr(1)) {
-    if (c < '0' || c > '9') return ~0ul;
-    n = n * 10 + (unsigned long)(c - '0');
-  }
-  return n;
-}
-bool olderId(string_view a, string_view b) {
-  const unsigned long x = idNumber(a), y = idNumber(b);
-  return x != y ? x < y : a < b;
-}
-}  // namespace
 
 const Collection *Library::homeOf(string_view diskId) const {
   const Disk *d = disk(diskId);

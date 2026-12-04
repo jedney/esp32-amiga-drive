@@ -45,9 +45,9 @@ The server is `main/web.*` (guards, routing, workers, static files), `main/web_w
 {"name": "Retro Amiga Drive", "fw": "0.54", "idf": "v6.1", "chip": "ESP32-S3 rev 0.2, 2 cores",
  "mac": "02:00:00:00:00:01", "serial": "GW020000000001", "uptimeS": 17,
  "time": "2026-11-27T03:59:40Z", "timeValid": true, "buildDate": "Nov 27 2026 16:57:33",
- "partitions": {"running": "app0", "next": "app1"}}
+ "partitions": {"running": "app0", "next": "app1"}, "ota": {…}}
 ```
-`serial` is the USB serial number. `partitions.next` is where a firmware update would go.
+`serial` is the USB serial number. `partitions.next` is where a firmware update would go. `ota`: the firmware slots, as `GET /api/ota` (§14).
 
 ### `GET /api/ui`
 The menu manifest and capabilities. A page appears only when the capability it needs is on.
@@ -532,3 +532,67 @@ For tests: replaces the sensor's reading with `delta` plus `noise` counts peak t
 
 ### `POST /api/leds/test`
 Flashes the drive light 3 times → `{"ok", "message"}`; `409 off` when `leds.front` is 0.
+
+## 14. Maintenance: backups, restores, factory reset, firmware updates
+
+DESIGN §19. `main/api_maint.cpp` (the work in `main/backup.*` and `main/ota.*`). The Maintenance page (`pages/maintenance.js`). **One maintenance job at a time** (a backup to the SD card, a restore, an update, a reset, going back to the other firmware): another gets `409 {"error":"busy"}` naming the one running. Every route that changes the drive first saves the Amiga's unsaved disk changes (up to 30 s; `409 {"error":"unsaved"}` "still saving" if that fails) and refuses while changes wait for an SD card that was taken out (`409 unsaved`: the restart afterwards would lose them).
+
+**Parts** (`parts=` / `"parts"`, comma-separated): `settings`, `secrets` (the Wi-Fi password and OpenAI key, inside `settings.json`; implies `settings`), `library`, `labels`, `images-internal`, `images-sd`, or `all`. A backup's default: `settings,library,labels`; a restore's: every part the backup holds. An unknown part: `400 invalid`.
+
+**The backup file** (a tar): `manifest.json` first (`{"format": 1, "fw", "created" | null, "host", "serial", "parts": […], "counts": {"disks", "collections", "tags", "trashDisks", "trashCollections", "labels", "images"}, "bytes": {"settings", "library", "labelsInternal", "labelsSd", "imagesInternal", "imagesSd"}, "catalogue": {"buildDate", "records"} | null, "missing": [paths]}`), then `settings.json` (`{"key": value}` as `PATCH /api/settings` takes them; session settings left out; secrets only with `secrets`), `library.jsonl` (the journal, compacted), then the files at their paths on each volume: `internal/<path>` and `sd/<path>` (`sd/amiga/labels/Lemmings/Lemmings-label.jpg`, `internal/images/filea/test_a.adf`): label pictures and thumbnails, then disk images (the Trashcan's too, under `…/trash/`). `missing`: files the library names that weren't there (an SD card that's out). The catalogue is never in a backup.
+
+### `GET /api/backup?parts=…&now=<epoch ms>` (async)
+Streams the backup (`application/x-tar`, chunked) as `Content-Disposition: attachment; filename="ard-backup-<host>-<YYYYMMDD-HHMM>.tar"` (UTC; the drive's clock, else `now` from the browser). `X-ARD-Parts`: the parts. The disk in the drive comes from its RAM copy. A failure after the reply has started closes the connection (a failed download).
+
+### `GET /api/backup/estimate[?parts=…]` (async)
+`{"bytes": {"settings", "secrets": 0, "library", "labels", "images-internal", "images-sd"}, "files": {"labels", "images-internal", "images-sd"}, "sdIn": true, "parts": "settings,library,labels", "total": 9221}`: each part's size (files measured now), and the total for `parts`.
+
+### `POST /api/backup/to-sd` `{"parts": "settings,library,labels,images-internal", "now": 1764892800000}` (async)
+Writes the backup to `<sd.root>/backups/<name>.tar` (as `.part`, renamed when complete) in a background job → `202 {"id", "name", "message"}`. `409 refused`: the card isn't in, there isn't room (the estimate plus headers, with 64 KB to spare), or the disk changes couldn't be saved. Progress: WebSocket `job` messages with `"kind": "backup"` (`state` `running` / `done` / `failed` / `cancelled`, `done`, `total`, `pct`, `msg`, `name`).
+
+### `GET /api/backup/job` · `POST /api/backup/cancel`
+The last (or running) backup job: `{"id", "kind": "backup", "state": "none" | "running" | "done" | "failed" | "cancelled", "name", "message", "done", "total"}`. Cancel stops it (the part file is deleted).
+
+### `GET /api/backup/list` (async)
+`{"sd": true, "backups": [{"name", "bytes", "manifest": {…} | null}]}`, newest first. `sd: false` with `message` when the card isn't in.
+
+### `GET /api/backup/sd/{name}` · `DELETE /api/backup/sd/{name}` (async)
+Downloads / deletes a backup on the card. `400 invalid` for a name that isn't `x.tar` (no folders), `404 not_found`, `409 no_card`.
+
+### `POST /api/restore?mode=merge|replace&parts=…` (async, raw body: the tar)
+The backup is read as it arrives and nothing changes until all of it is there (DESIGN §19). Then the disk is ejected, the files put in place, the settings applied, the report saved, and the reply sent; **the drive restarts 1 s later**.
+- **`merge`** ("Add to what's here"): the backup's disks, collections and tags are added; a disk whose file (path, size and CRC32) is already here is that disk; ids, collection names and file paths that clash get new ones (`Library::merge`); a tag linked here already is left out.
+- **`replace`** ("Replace everything here"): the library becomes the backup's; its files overwrite those at the same paths (a file here already, the same, isn't written again); settings the backup doesn't hold go back to their defaults.
+- Either way, **a backup without `secrets` leaves this drive's Wi-Fi settings (`wifi.*`) and secrets as they are**: a network name without its password would cut the drive off.
+- Files the library doesn't name, already on the drive: replaced (`replace`), or kept beside as `<name> (restored).<ext>` (`merge`). Files for an SD card that isn't in are left out and listed. Nothing is ever written in `/db` but the library.
+- → `200` the report: `{"ok": true, "message", "mode", "parts", "finished", "source": {"host", "fw", "created"}, "applied": {"settings", "disks", "collections", "tags", "labels", "images"}, "alreadyHere": {"disks", "collections", "images"}, "skipped": [{"path", "reason"}], "warnings": […], "remapped": ["disk d3 (Lemmings 1) is now d14", …], "renamed": [...]}`.
+- Refused (nothing changed, every `.restore` file deleted; the error's `detail` is the report): `400 not_backup` (not starting with `manifest.json`), `400 bad_backup` (a damaged header: "The backup file is damaged…"; a name outside its folders, `../x` or absolute: "The backup holds a file outside its own folders…"), `400 incomplete` (the upload stopped), `409 newer_backup` (a manifest `format` above 1), `409 bad_backup` (a library from newer firmware), `507 no_space` (the manifest's bytes for the chosen parts don't fit), `409 refused` (disk moves running, changes waiting).
+- WebSocket `job` messages with `"kind": "restore"` while it runs.
+
+### `POST /api/restore/from-sd` `{"name": "ard-backup-….tar", "mode": "merge", "parts": "…"}` (async)
+The same from a backup on the SD card.
+
+### `GET /api/restore/report` (async)
+`{"report": {…} | null}`: the last restore's report (saved in `/db/restore-report.json` before the restart), **once**: reading it deletes it.
+
+### `POST /api/system/factory-reset` `{"confirm": "RESET", "scope": "settings" | "library" | "everything", "eraseSd": false}` (async)
+Ejects (saving changes), erases, replies, restarts 1 s later. `settings`: every setting (NVS namespace `ard`: Wi-Fi, allowlist, keys…); `library`: also `/db` (image and label files stay, and are found again at the next start); `everything`: also formats the drive's own storage (the test disks come back); with `eraseSd`, also deletes `<sd.root>` on the card. The catalogue is never erased. `400 confirm` without `"RESET"`, `400 invalid` scope, `409 refused`.
+
+### `GET /api/ota`
+`{"running": "app0", "version": "0.174", "state": "confirmed" | "checking" | "flashed" | "new", "check": null | "waiting" | "passed" | "failed: <why>", "other": {"slot": "app1", "valid": true, "version": "0.173" | null, "state": "confirmed" | "invalid" | "aborted" | "empty" | …}, "rolledBack": {"slot", "version"} | null, "maxBytes": 3145728}`. `state`: `flashed` = written over USB (nothing to confirm); `checking` = a new update's first 30 s. `rolledBack`: the last update didn't start properly and the drive went back (until dismissed).
+
+### `POST /api/ota[?force=1][&allowDowngrade=1]` (async, raw body: the `.bin`)
+Writes the firmware to the other slot as it arrives, checks it (SHA-256, the project), makes it the one to start → `200 {"ok": true, "from", "to", "message"}`, and **restarts 1 s later**. The new firmware confirms itself after 30 s (DESIGN §19) or the drive goes back.
+- `400 not_firmware`: not an ESP32-S3 app image of project `esp32-amiga-drive` (checked from its first 288 bytes before anything is written).
+- `409 emulator`: an emulator is using the drive (DTR and a command within 5 s): "Close the emulator first — the drive restarts after the update." `force=1` goes ahead.
+- `409 downgrade` (`detail: {"from", "to"}`): an older version; `allowDowngrade=1` goes ahead.
+- `400 update_failed` "The file is damaged…" (the checksum after the whole file), `400 incomplete`, `409 update_failed` (the running firmware is still being checked), `413 update_failed` (bigger than the slot), `409 busy`.
+- WebSocket `job` messages with `"kind": "update"`.
+
+### `POST /api/ota/dismiss` (async)
+Hides `rolledBack` (remembered in NVS, until another update goes wrong) → the `GET /api/ota` reply.
+
+### `POST /api/ota/rollback` (async)
+Starts the other slot's firmware: makes it the boot slot (if it holds a valid image of this project), replies, restarts 1 s later. `409 refused` "The other firmware slot is empty."
+
+**Console:** `backup` (sizes), `backup sd [parts]`, `backup list`, `restore <name.tar> [merge|replace] [parts]` (from the SD card, in a background task; the UART's way back after a factory reset), `factory-reset <settings|library|everything> [sd]`, `ota`, `ota rollback`.

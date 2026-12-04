@@ -2,6 +2,7 @@
 import Page from './page.js';
 import { esc, formatBytes, formatDuration, requester, toast } from '../core/ui.js';
 import { showWizard } from '../core/wizard.js';
+import { href } from '../core/router.js';
 
 const REPO = 'https://github.com/jedney/esp32-amiga-drive';
 
@@ -90,6 +91,9 @@ export default class AboutPage extends Page {
         row('USB serial number', esc(i.serial)),
         row('Wi-Fi MAC address', esc(i.mac)),
         row('Firmware slot', `${esc(i.partitions?.running)} <span class="muted">(an update goes to ${esc(i.partitions?.next)})</span>`),
+        row('Other slot', i.ota?.other?.valid ? `firmware ${esc(i.ota.other.version)}` : 'empty'),
+        ...(i.ota?.rolledBack ? [row('Last update', `${esc(i.ota.rolledBack.version)} didn't start properly, so the drive went back to ${esc(i.fw)}.
+          <a href="${href('/maintenance')}" data-tip="Firmware updates, backups and restarts.">Maintenance</a>`)] : []),
       ].join('');
     } catch (e) {
       info.innerHTML = `<dd>${esc(e.message)}</dd>`;

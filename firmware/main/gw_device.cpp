@@ -309,6 +309,7 @@ gw::Device::Status status() { return dev ? dev->status() : gw::Device::Status{};
 // device "configured" but suspends the bus within 3 ms; a sleeping computer suspends it too.
 bool usbMounted() { return link && link->configured() && !busSuspended; }
 const char *usbSerial() { return serial; }
+bool usbStarted() { return started && !startFailed; }
 bool hostDtr() { return core && core->dtr(); }
 
 // FloppyBridge and the gw tools raise DTR while they have the port open. On Linux and macOS

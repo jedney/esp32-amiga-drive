@@ -56,9 +56,10 @@ idf_component_register(
          "rfid.cpp" "api_rfid.cpp"
          "label_store.cpp" "label_gen.cpp" "api_labels.cpp"
          "activity_led.cpp" "touch_logo.cpp" "api_touch.cpp" "diag.cpp" "flash_wait.cpp"
+         "backup.cpp" "ota.cpp" "api_maint.cpp"
     INCLUDE_DIRS "." "../include"
     REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia Settings LogRing IpAllowlist WebUtil AdfFormat Library
-             StoragePaths JsonAlloc AmigaDb Rc522 RfidTracker LabelPrompt TouchKey
+             StoragePaths JsonAlloc AmigaDb Rc522 RfidTracker LabelPrompt TouchKey Tar
              joltwallet__littlefs espressif__led_strip nvs_flash log
              esp_app_format esp_hw_support esp_timer esp_driver_uart esp_driver_gpio esp_rom
              esp_driver_spi esp_driver_sdmmc esp_driver_i2s esp_driver_ledc esp_driver_touch_sens fatfs sdmmc
@@ -68,6 +69,13 @@ idf_component_register(
     EMBED_TXTFILES "label_prompt_default.txt")
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_include_directories(${COMPONENT_LIB} PRIVATE ${EMBED_DIR})
+
+    # A test build whose firmware update self-check always fails (docs/TEST_PLAN.md, the rollback
+    # test): idf.py -DARD_TEST_FAIL_SELFCHECK=1 build. Never deliver it; build with =0 afterwards.
+    if(ARD_TEST_FAIL_SELFCHECK)
+        message(WARNING "ARD_TEST_FAIL_SELFCHECK is on: this firmware rolls itself back after an update")
+        target_compile_definitions(${COMPONENT_LIB} PRIVATE ARD_TEST_FAIL_SELFCHECK=1)
+    endif()
 
     # The flash chip drivers' waits and the partition reads go through main/flash_wait.cpp.
     target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=spi_flash_chip_generic_wait_idle"

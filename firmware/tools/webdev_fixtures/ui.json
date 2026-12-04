@@ -73,6 +73,14 @@
    "order": 85
   },
   {
+   "id": "maintenance",
+   "title": "Maintenance",
+   "tip": "Backup, restore, firmware update and restart.",
+   "icon": "tools",
+   "module": "pages/maintenance.js",
+   "order": 90
+  },
+  {
    "id": "about",
    "title": "About",
    "tip": "Version, health and licences.",

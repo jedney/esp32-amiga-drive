@@ -822,8 +822,159 @@ void test_parse_disk_names() {
   TEST_ASSERT_TRUE(count >= 30);
 }
 
+// ------------------------------------------------------------------ merge (a backup added to what's here)
+namespace {
+std::string withCrc(Fixture &f, const char *name, const char *path, const char *crc) {
+  const std::string id = f.addDisk(name, path);
+  Disk d(*f.lib.disk(id));
+  d.crc32 = crc;
+  d.bytes = 901120;
+  TEST_ASSERT_TRUE(f.lib.putDisk(d).ok());
+  return id;
+}
+bool has(const std::vector<std::string> &v, const std::string &part) {
+  for (const std::string &s : v)
+    if (s.find(part) != std::string::npos) return true;
+  return false;
+}
+}  // namespace
+
+void test_merge_remaps_ids_and_names() {
+  // The backup: d1, d2 in "Lemmings"; d3 alone; a tag on Lemmings disk 2; a label.
+  Fixture b;
+  const std::string b1 = withCrc(b, "Lemmings 1", "sd:/amiga/images/Lemmings/l1.adf", "11111111");
+  const std::string b2 = withCrc(b, "Lemmings 2", "sd:/amiga/images/Lemmings/l2.adf", "22222222");
+  withCrc(b, "Save disk", "/images/save.adf", "33333333");
+  const std::string bc = b.addColl("Lemmings", {b1, b2});
+  TEST_ASSERT_TRUE(b.lib.setCollectionLabel(bc, "sd:/amiga/labels/Lemmings/Lemmings-label.jpg").ok());
+  Tag t;
+  t.uid = "04A1B2C3D4E580";
+  t.coll = bc;
+  t.disk = 2;
+  TEST_ASSERT_TRUE(b.lib.putTag(t).ok());
+
+  // Here: different disks with the same ids, a collection called Lemmings with other disks, the
+  // same label path, and a stray file where the save disk would go.
+  Fixture h;
+  const std::string h1 = withCrc(h, "Other 1", "/images/o1.adf", "44444444");
+  withCrc(h, "Other 2", "sd:/amiga/images/Lemmings/l2.adf", "55555555");  // l2's path, other content
+  const std::string hc = h.addColl("Lemmings", {h1});
+  TEST_ASSERT_TRUE(h.lib.setCollectionLabel(hc, "sd:/amiga/labels/Lemmings/Lemmings-label.jpg").ok());
+  const size_t disksBefore = h.lib.diskCount(), collsBefore = h.lib.collectionCount();
+
+  MergeReport rep;
+  const Result r = h.lib.merge(b.lib, &rep, [](const std::string &p) { return p == "/images/save.adf"; });
+  TEST_ASSERT_TRUE_MESSAGE(r.ok(), r.message.c_str());
+  TEST_ASSERT_EQUAL_INT(3, rep.disks);
+  TEST_ASSERT_EQUAL_INT(1, rep.collections);
+  TEST_ASSERT_EQUAL_INT(1, rep.tags);
+  TEST_ASSERT_EQUAL_INT(0, rep.sameDisks);
+  TEST_ASSERT_EQUAL_UINT32(disksBefore + 3, h.lib.diskCount());  // the counts add up
+  TEST_ASSERT_EQUAL_UINT32(collsBefore + 1, h.lib.collectionCount());
+  TEST_ASSERT_TRUE(has(rep.remapped, "disk d1 (Lemmings 1) is now d"));
+  TEST_ASSERT_TRUE(has(rep.remapped, "disk d2 (Lemmings 2) is now d"));
+  TEST_ASSERT_TRUE(has(rep.remapped, "collection c1"));
+  // d3 was free here: kept.
+  TEST_ASSERT_NOT_NULL(h.lib.disk("d3"));
+  TEST_ASSERT_EQUAL_STRING("Save disk", h.lib.disk("d3")->name.c_str());
+  // Paths taken (by a disk here, by a file) got " (restored)".
+  TEST_ASSERT_EQUAL_STRING("/images/save (restored).adf", h.lib.disk("d3")->path.c_str());
+  TEST_ASSERT_EQUAL_STRING("/images/save (restored).adf", rep.files["/images/save.adf"].c_str());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/images/Lemmings/l2 (restored).adf",
+                           rep.files["sd:/amiga/images/Lemmings/l2.adf"].c_str());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/images/Lemmings/l1.adf", rep.files["sd:/amiga/images/Lemmings/l1.adf"].c_str());
+  // The collection: renamed, its disks the new ids, its label renamed with its thumbnail.
+  const Collection *nc = h.lib.collectionByName("Lemmings (2)");
+  TEST_ASSERT_NOT_NULL(nc);
+  TEST_ASSERT_EQUAL_UINT32(2, nc->disks.size());
+  TEST_ASSERT_EQUAL_STRING("Lemmings 1", h.lib.disk(nc->disks[0])->name.c_str());
+  TEST_ASSERT_EQUAL_STRING("Lemmings 2", h.lib.disk(nc->disks[1])->name.c_str());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/labels/Lemmings/Lemmings-label (restored).jpg", nc->label.c_str());
+  TEST_ASSERT_EQUAL_STRING("sd:/amiga/labels/Lemmings/Lemmings-label (restored)-thumb.jpg",
+                           rep.files["sd:/amiga/labels/Lemmings/Lemmings-thumb.jpg"].c_str());
+  TEST_ASSERT_TRUE(nc->order > h.lib.collection(hc)->order);
+  // The tag follows its collection.
+  const Tag *nt = h.lib.tag("04A1B2C3D4E580");
+  TEST_ASSERT_NOT_NULL(nt);
+  TEST_ASSERT_EQUAL_STRING(nc->id.c_str(), nt->coll.c_str());
+  TEST_ASSERT_EQUAL_INT(2, nt->disk);
+  // A replay of the journal gives the same library.
+  Library again;
+  TEST_ASSERT_TRUE(again.replay(reader(h.sink.text())).ok);
+  TEST_ASSERT_EQUAL_UINT32(h.lib.diskCount(), again.diskCount());
+  TEST_ASSERT_NOT_NULL(again.collectionByName("Lemmings (2)"));
+}
+
+void test_merge_same_records_and_conflicting_tags() {
+  Fixture b;
+  const std::string b1 = withCrc(b, "Lemmings 1", "/images/l1.adf", "11111111");
+  const std::string bc = b.addColl("Lemmings", {b1});
+  Tag t;
+  t.uid = "04A1B2C3";
+  t.coll = bc;
+  TEST_ASSERT_TRUE(b.lib.putTag(t).ok());
+  // The same library here, plus the tag linked elsewhere.
+  Fixture h;
+  const std::string h1 = withCrc(h, "Lemmings 1", "/images/l1.adf", "11111111");
+  h.addColl("Lemmings", {h1});
+  const std::string h2 = withCrc(h, "Other", "/images/o.adf", "22222222");
+  const std::string hc2 = h.addColl("Other", {h2});
+  Tag ht;
+  ht.uid = "04A1B2C3";
+  ht.coll = hc2;
+  TEST_ASSERT_TRUE(h.lib.putTag(ht).ok());
+  const size_t lines = h.sink.lines.size();
+  MergeReport rep;
+  TEST_ASSERT_TRUE(h.lib.merge(b.lib, &rep).ok());
+  TEST_ASSERT_EQUAL_INT(0, rep.disks);
+  TEST_ASSERT_EQUAL_INT(1, rep.sameDisks);
+  TEST_ASSERT_EQUAL_INT(1, rep.sameCollections);
+  TEST_ASSERT_EQUAL_INT(0, rep.tags);
+  TEST_ASSERT_TRUE(has(rep.skipped, "tag 04A1B2C3: it's linked to Other here"));
+  TEST_ASSERT_EQUAL_STRING("", rep.files["/images/l1.adf"].c_str());  // the file is here already
+  TEST_ASSERT_EQUAL_UINT32(lines, h.sink.lines.size());  // nothing written
+  TEST_ASSERT_EQUAL_STRING(hc2.c_str(), h.lib.tag("04A1B2C3")->coll.c_str());
+}
+
+void test_merge_trash_and_system_disks() {
+  Fixture b;
+  const std::string sys = b.addDisk("Test A", "builtin:test_a.adf");
+  const std::string tr = withCrc(b, "Old", "/images/old.adf", "77777777");
+  TEST_ASSERT_TRUE(b.lib.trash(Kind::Disk, tr).ok());
+  Fixture h;
+  h.addDisk("Test A", "builtin:test_a.adf");          // d1 here too
+  const std::string live = withCrc(h, "New", "/images/old.adf", "88888888");  // d2, the old path in use
+  (void)live;
+  MergeReport rep;
+  auto fileOf = [](const Disk &d) {
+    return d.trashed.empty() ? std::string(d.path.data(), d.path.size()) : "/trash/" + std::string(d.id.data(), d.id.size()) + "-old.adf";
+  };
+  TEST_ASSERT_TRUE(h.lib.merge(b.lib, &rep, {}, fileOf).ok());
+  TEST_ASSERT_EQUAL_INT(1, rep.sameDisks);  // the system disk, by path
+  TEST_ASSERT_EQUAL_INT(1, rep.disks);      // the trashed one, under a new id
+  TEST_ASSERT_EQUAL_UINT32(1, h.lib.diskCount(true));
+  const Disk *t = h.lib.disks(true)[0];
+  TEST_ASSERT_EQUAL_STRING("/images/old.adf", t->path.c_str());  // kept: it isn't in use while trashed
+  TEST_ASSERT_EQUAL_STRING(("/trash/" + std::string(t->id.c_str()) + "-old.adf").c_str(), rep.files["/trash/d2-old.adf"].c_str());
+  TEST_ASSERT_FALSE(rep.files.count("builtin:test_a.adf"));
+  (void)sys;
+}
+
+void test_merge_refused_while_locked() {
+  Fixture b, h;
+  b.addDisk("x", "/images/x.adf");
+  h.lib.lock("restoring");
+  MergeReport rep;
+  TEST_ASSERT_FALSE(h.lib.merge(b.lib, &rep).ok());
+  TEST_ASSERT_EQUAL_UINT32(0, h.lib.diskCount());
+}
+
 int main(int, char **) {
   UNITY_BEGIN();
+  RUN_TEST(test_merge_remaps_ids_and_names);
+  RUN_TEST(test_merge_same_records_and_conflicting_tags);
+  RUN_TEST(test_merge_trash_and_system_disks);
+  RUN_TEST(test_merge_refused_while_locked);
   RUN_TEST(test_create_and_update_disk);
   RUN_TEST(test_validation_messages);
   RUN_TEST(test_collections_unique_names_and_limits);

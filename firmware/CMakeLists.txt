@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.16)
 # disk sets, event log, built-in media reader, settings registry, log ring, IP allowlist and web
 # helpers (the captive DNS reply), image checksums, the library (disks and collections) and the
 # storage volumes' path scheme (internal and SD card), the software catalogue's reader, and the
-# RFID reader's driver (RC522) and tag tracker, the label prompt builder and the touch logo's logic.
+# RFID reader's driver (RC522) and tag tracker, the label prompt builder, the touch logo's logic and the backups' tar reader and writer.
 set(EXTRA_COMPONENT_DIRS
     ${CMAKE_CURRENT_LIST_DIR}/lib/AmigaMfm
     ${CMAKE_CURRENT_LIST_DIR}/lib/DiskSet
@@ -26,7 +26,8 @@ set(EXTRA_COMPONENT_DIRS
     ${CMAKE_CURRENT_LIST_DIR}/lib/Rc522
     ${CMAKE_CURRENT_LIST_DIR}/lib/RfidTracker
     ${CMAKE_CURRENT_LIST_DIR}/lib/LabelPrompt
-    ${CMAKE_CURRENT_LIST_DIR}/lib/TouchKey)
+    ${CMAKE_CURRENT_LIST_DIR}/lib/TouchKey
+    ${CMAKE_CURRENT_LIST_DIR}/lib/Tar)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 

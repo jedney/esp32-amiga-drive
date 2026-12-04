@@ -46,6 +46,7 @@ enum Flag : uint8_t {
 
 constexpr size_t JSON_LIMIT = 16 * 1024;  // a JSON request body, unless the route reads RAW_BODY
 constexpr uint32_t AP_IP = 0x01020304;    // 1.2.3.4
+constexpr uint32_t LOOPBACK = 0x7F000001; // 127.0.0.1: the drive asking itself (no allowlist; Host 127.0.0.1)
 
 // One request, as a handler sees it.
 class Req {

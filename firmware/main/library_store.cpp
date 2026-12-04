@@ -643,7 +643,23 @@ bool recogniseSome() {
   return true;
 }
 
+// Maintenance (a restore, a factory reset): the library refuses changes and the storage task's
+// spare-time work stops. idleMtx is held for each spare-time step, so freeze() can wait for the
+// one in progress.
+std::atomic<bool> frozen{false};
+SemaphoreHandle_t idleMtx;
+string lockedBefore;  // the library's own lock reason (newer journal) to put back on thaw
+
+void idleStep();
+
 void idleWork() {
+  if (frozen) return;
+  xSemaphoreTake(idleMtx, portMAX_DELAY);
+  if (!frozen) idleStep();
+  xSemaphoreGive(idleMtx);
+}
+
+void idleStep() {
   if (saveTouch()) return;  // first, and one a step: the main loop gets the library lock in between
   bool doCompact;
   {
@@ -933,6 +949,7 @@ void begin(bool storageOk) {
   static PsramResource psram;
   mtx = xSemaphoreCreateRecursiveMutex();
   fileMtx = xSemaphoreCreateMutex();
+  idleMtx = xSemaphoreCreateMutex();
   fsOk = storageOk;
   registerSettings();
   registerCommands();
@@ -2343,6 +2360,49 @@ void savePending() {
   while (saveTouch()) {
   }
 }
+
+// ------------------------------------------------------------------ maintenance
+void freeze(const string &why) {
+  {
+    Lock l;
+    if (!frozen) lockedBefore = lib->lockedWhy();
+    lib->lock(why);
+    frozen = true;
+  }
+  xSemaphoreTake(idleMtx, portMAX_DELAY);  // the spare-time step in progress has finished
+  xSemaphoreGive(idleMtx);
+}
+
+void thaw() {
+  Lock l;
+  if (!frozen) return;
+  lib->lock(lockedBefore);
+  lockedBefore.clear();
+  frozen = false;
+}
+
+bool isFrozen() { return frozen; }
+
+size_t snapshot(string *text) {
+  Lock l;
+  text->clear();
+  return lib->compact([&](const string &line) {
+    *text += line;
+    *text += '\n';
+  });
+}
+
+string fileOf(const Disk &d) {
+  if (d.system) return "";
+  return d.trashed.empty() ? S(d.path) : trashPathOf(d);
+}
+
+std::pmr::memory_resource *psram() {
+  static PsramResource r;
+  return &r;
+}
+
+const char *journalPath() { return JOURNAL; }
 
 string startupCollection() {
   const string mode = settings::registry().get("drive.startup");

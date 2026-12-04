@@ -214,7 +214,8 @@ esp_err_t onOpen(httpd_handle_t hd, int fd) {
   socklen_t len = sizeof a;
   if (getpeername(fd, (sockaddr *)&a, &len) != 0 || a.ss_family != AF_INET) return ESP_FAIL;  // IPv4 only
   const uint32_t ip = ntohl(((sockaddr_in *)&a)->sin_addr.s_addr);
-  if (!allowedIp(ip)) {
+  // 127.0.0.1 is the drive itself (the firmware update's self-check): never on the network.
+  if (ip != LOOPBACK && !allowedIp(ip)) {
     nRefusedConn++;
     logRefused(ip);
     return ESP_FAIL;  // closed before any request is read
@@ -586,6 +587,8 @@ bool hostOk(httpd_req_t *r) {
   if (!n || n > 255) return false;
   char v[256];
   if (httpd_req_get_hdr_value_str(r, "Host", v, sizeof v) != ESP_OK) return false;
+  // The drive asking itself (ota.cpp's self-check) on 127.0.0.1.
+  if (!strcmp(v, "127.0.0.1") && localIp(httpd_req_to_sockfd(r)) == LOOPBACK) return true;
   return webutil::hostAllowed(v, hostNames());
 }
 

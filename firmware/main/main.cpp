@@ -28,6 +28,7 @@
 #include "activity_led.h"
 #include "api.h"
 #include "app.h"
+#include "backup.h"
 #include "button.h"
 #include "catalogue.h"
 #include "console.h"
@@ -41,6 +42,7 @@
 #include "logtee.h"
 #include "media.h"
 #include "net.h"
+#include "ota.h"
 #include "pins.h"
 #include "rfid.h"
 #include "sdcard.h"
@@ -91,6 +93,8 @@ static void setup() {
   touchlogo::begin();    // the front panel's touch logo
   hwtest::begin();
   rfid::begin();  // the tag reader: its own task on core 1
+  backup::begin();  // backup, restore, factory reset (console)
+  ota::begin();     // firmware updates (console)
   net::begin();  // Wi-Fi last: the drive works without it
   api::begin();  // the web API's routes and live-state providers
   web::begin();  // the admin web page server and its WebSocket hub
@@ -103,6 +107,7 @@ static void setup() {
   const std::string startup = libstore::startupCollection();
   if (!startup.empty()) media::insert(startup, 0, nullptr);
   drivecmds::printStatus(CONSOLE);
+  ota::startSelfCheck();  // a new firmware confirms itself after 30 s, or the drive goes back
 }
 
 static void loop() {

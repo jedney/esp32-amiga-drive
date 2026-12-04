@@ -166,6 +166,13 @@ public:
   // allOrNothing = true (the web API): every value is checked first, and an unknown key is an
   //   error too; if anything fails, nothing is changed.
   Report fromJson(const std::string &json, bool allOrNothing = false);
+  // The values alone, as fromJson() takes them ({"key": value, ...}, in the schema's order), for
+  // a backup. Session settings are left out, and so are secrets unless includeSecrets (then only
+  // the ones that are set, as their text).
+  std::string valuesJson(bool includeSecrets = false) const;
+  // What fromJson(json) would do, without changing anything: `applied` lists the keys it would
+  // set, `unknown` the keys it would skip, `errors`/`invalid` the values it would refuse.
+  Report checkJson(const std::string &json) const;
 
 private:
   struct Entry {

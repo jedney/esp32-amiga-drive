@@ -165,6 +165,18 @@ struct Filter {
 // "internal" ("/..."), "sd" ("sd:/..."), "program" (builtin:/embedded:).
 const char *locationOf(std::string_view path);
 
+// What Library::merge() did. Ids that were free here are kept; the rest are listed in remapped.
+struct MergeReport {
+  int disks = 0, collections = 0, tags = 0;  // added
+  int sameDisks = 0, sameCollections = 0;    // already here: nothing added
+  std::vector<std::string> remapped;         // plain language: "disk d3 (Lemmings 1) is now d14"
+  std::vector<std::string> renamed;          // collections renamed, files given a new name
+  std::vector<std::string> skipped;          // plain language: what wasn't added, and why
+  // Each file of the other library (a disk's file, a label and its thumbnail) -> where it goes
+  // here; "" when the same file is already here (nothing to write).
+  std::map<std::string, std::string> files;
+};
+
 class Library {
 public:
   explicit Library(std::pmr::memory_resource *mr = std::pmr::get_default_resource());
@@ -198,6 +210,21 @@ public:
   // Deletes the record. A purged disk is removed from every collection that used it, and a
   // purged collection's tags are deleted.
   Result purge(Kind k, const std::string &id);
+  // Adds another library's records to this one (a backup restored with "add to what's here"):
+  //   - a disk whose file path and CRC32 match a disk here is that disk (sameDisks); a system disk
+  //     matches by path alone. Others are added, keeping their id if it's free here (else a new
+  //     one); a path a disk here uses, or that fileTaken() says holds a file, gets " (restored)"
+  //     before the extension (then " (restored) (2)", ...).
+  //   - a collection with the same name and the same disks is that collection; another one called
+  //     the same gets " (2)" (then " (3)", ...); its disks follow the disks' new ids; it goes
+  //     after the collections here, in its own order. A label path that's taken is renamed too.
+  //   - a tag whose UID is linked here already is skipped.
+  // fileOf(d): where a disk's file is (a disk in the Trashcan keeps its file under its id
+  // elsewhere); nullptr = its path. rep->files maps every file to its place here. Writes through
+  // the sink; refused (nothing written) while locked.
+  Result merge(const Library &other, MergeReport *rep,
+               const std::function<bool(const std::string &path)> &fileTaken = {},
+               const std::function<std::string(const Disk &d)> &fileOf = {});
   // Records the time a collection went into the drive (one journal line).
   Result touchInserted(const std::string &collId);
   // Records the time a tag was last on the reader (one journal line; nothing while the clock

@@ -1,0 +1,14 @@
+{
+ "running": "app0",
+ "version": "0.169",
+ "state": "confirmed",
+ "check": "passed",
+ "other": {
+  "slot": "app1",
+  "valid": true,
+  "version": "0.168",
+  "state": "valid"
+ },
+ "rolledBack": null,
+ "maxBytes": 3145728
+}

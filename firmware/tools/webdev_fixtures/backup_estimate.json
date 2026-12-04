@@ -1,0 +1,18 @@
+{
+ "bytes": {
+  "settings": 2210,
+  "secrets": 0,
+  "library": 5120,
+  "labels": 1843200,
+  "images-internal": 1802240,
+  "images-sd": 3604480
+ },
+ "files": {
+  "labels": 1,
+  "images-internal": 2,
+  "images-sd": 4
+ },
+ "sdIn": true,
+ "parts": "settings,library,labels",
+ "total": 1850530
+}

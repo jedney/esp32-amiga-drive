@@ -1,0 +1,44 @@
+{
+ "sd": true,
+ "backups": [
+  {
+   "name": "ard-backup-amigadrive-20261205-0930.tar",
+   "bytes": 5463040,
+   "manifest": {
+    "format": 1,
+    "fw": "0.169",
+    "created": "2026-12-05T09:30:00Z",
+    "host": "amigadrive",
+    "serial": "GW020000000001",
+    "parts": [
+     "settings",
+     "library",
+     "labels",
+     "images-sd"
+    ],
+    "counts": {
+     "disks": 8,
+     "collections": 3,
+     "tags": 1,
+     "trashDisks": 0,
+     "trashCollections": 0,
+     "labels": 1,
+     "images": 4
+    },
+    "bytes": {
+     "settings": 2210,
+     "library": 5120,
+     "labelsInternal": 0,
+     "labelsSd": 1843200,
+     "imagesInternal": 0,
+     "imagesSd": 3604480
+    },
+    "catalogue": {
+     "buildDate": 1764288000,
+     "records": 38846
+    },
+    "missing": []
+   }
+  }
+ ]
+}

@@ -18,6 +18,8 @@ gw::Device::Status status();
 bool usbMounted();
 // The USB serial number: "GW" + the chip MAC ("" before begin()).
 const char *usbSerial();
+// The USB controller and the protocol task started (the firmware update's self-check).
+bool usbStarted();
 // DTR raised by the program that has the port open (no effect on the protocol).
 bool hostDtr();
 // "Emulator connected": DTR raised and a command within EMULATOR_IDLE_MS.

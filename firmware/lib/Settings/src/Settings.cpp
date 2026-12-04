@@ -692,6 +692,54 @@ bool jsonText(JsonVariantConst v, std::string *text, std::string *err) {
 
 }  // namespace
 
+std::string Registry::valuesJson(bool includeSecrets) const {
+  JsonDoc doc;
+  JsonObject o = doc.to<JsonObject>();
+  {
+    std::lock_guard<std::mutex> l(mtx_);
+    std::vector<const Group *> gs;
+    std::vector<const Entry *> es;
+    sortedLocked(gs, es);
+    for (const Entry *e : es) {
+      if (e->def.session) continue;
+      if (e->def.type == Type::Secret && (!includeSecrets || e->value.empty())) continue;
+      putTyped(o[linked(e->def.key)].to<JsonVariant>(), e->def, e->value);
+    }
+    std::string out;
+    serializeJson(doc, out);
+    return out;
+  }
+}
+
+Report Registry::checkJson(const std::string &json) const {
+  Report r;
+  JsonDoc doc;
+  if (deserializeJson(doc, json) || !doc.is<JsonObjectConst>()) {
+    r.errors.push_back("The settings must be a JSON object.");
+    return r;
+  }
+  for (JsonPairConst kv : doc.as<JsonObjectConst>()) {
+    const std::string key = kv.key().c_str();
+    const Def *d = def(key);
+    if (!d) {
+      r.unknown.push_back(key);
+      continue;
+    }
+    std::string text, err;
+    if (kv.value().isNull() || (d->type == Type::Secret && kv.value().is<JsonObjectConst>())) {
+      r.applied.push_back(key);
+      continue;
+    }
+    if (!jsonText(kv.value(), &text, &err) || !validate(key, text, &err)) {
+      r.errors.push_back(key + ": " + err);
+      r.invalid.emplace_back(key, err);
+      continue;
+    }
+    r.applied.push_back(key);
+  }
+  return r;
+}
+
 Report Registry::fromJson(const std::string &json, bool allOrNothing) {
   Report r;
   JsonDoc doc;

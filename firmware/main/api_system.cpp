@@ -20,6 +20,7 @@
 #include "library_store.h"
 #include "media.h"
 #include "net.h"
+#include "ota.h"
 #include "settings_nvs.h"
 #include "web.h"
 #include "web_ws.h"
@@ -75,6 +76,7 @@ esp_err_t getInfo(web::Req &q) {
   const esp_partition_t *next = esp_ota_get_next_update_partition(nullptr);
   d["partitions"]["running"] = run ? run->label : "";
   d["partitions"]["next"] = next ? next->label : "";
+  ota::status(d["ota"].to<JsonObject>());
   return q.json(200, d);
 }
 

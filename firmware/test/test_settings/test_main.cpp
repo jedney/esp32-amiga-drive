@@ -632,8 +632,56 @@ static void test_json_writer_matches_document() {
   TEST_ASSERT_EQUAL_STRING(empty.toJsonDoc().c_str(), empty.toJson().c_str());
 }
 
+// A backup's settings: the values alone, secrets only when asked; restored with fromJson.
+static void test_values_json_round_trip() {
+  MapStore st;
+  Registry a(&st);
+  a.add(gapDef());
+  a.add(boolDef("snd.mute", "off"));
+  a.add(boolDef("test.session", "off", true));
+  a.add(secretDef());
+  a.add(listDef());
+  a.set("drive.gapMs", "2500");
+  a.set("snd.mute", "on");
+  a.set("test.session", "on");
+  a.set("label.apiKey", "sk-secret-value");
+  a.set("net.allow", "10.0.0.0/8");
+  const std::string plain = a.valuesJson(false), all = a.valuesJson(true);
+  TEST_ASSERT_TRUE(plain.find("sk-secret") == std::string::npos);
+  TEST_ASSERT_TRUE(plain.find("label.apiKey") == std::string::npos);
+  TEST_ASSERT_TRUE(plain.find("test.session") == std::string::npos);
+  TEST_ASSERT_TRUE(plain.find("\"drive.gapMs\":2500") != std::string::npos);
+  TEST_ASSERT_TRUE(plain.find("\"snd.mute\":true") != std::string::npos);
+  TEST_ASSERT_TRUE(plain.find("\"net.allow\":[\"10.0.0.0/8\"]") != std::string::npos);
+  TEST_ASSERT_TRUE(all.find("\"label.apiKey\":\"sk-secret-value\"") != std::string::npos);
+
+  MapStore st2;
+  Registry b(&st2);
+  b.add(gapDef());
+  b.add(boolDef("snd.mute", "off"));
+  b.add(secretDef());
+  b.add(listDef());
+  const Report check = b.checkJson(all + "");
+  TEST_ASSERT_TRUE(check.ok());
+  TEST_ASSERT_EQUAL(4, check.applied.size());
+  TEST_ASSERT_EQUAL_STRING("1500", b.get("drive.gapMs").c_str());  // checkJson changes nothing
+  const Report r = b.fromJson(all);
+  TEST_ASSERT_TRUE(r.ok());
+  TEST_ASSERT_EQUAL_STRING("2500", b.get("drive.gapMs").c_str());
+  TEST_ASSERT_TRUE(b.getBool("snd.mute"));
+  TEST_ASSERT_EQUAL_STRING("sk-secret-value", b.get("label.apiKey").c_str());
+  TEST_ASSERT_EQUAL_STRING("10.0.0.0/8", b.get("net.allow").c_str());
+
+  // Unknown keys are listed, not fatal; a bad value is reported.
+  const Report c2 = b.checkJson("{\"old.key\":1,\"drive.gapMs\":5}");
+  TEST_ASSERT_EQUAL(1, c2.unknown.size());
+  TEST_ASSERT_EQUAL(1, c2.errors.size());
+  TEST_ASSERT_FALSE(b.checkJson("not json").ok());
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_values_json_round_trip);
   RUN_TEST(test_big_text);
   RUN_TEST(test_defaults);
   RUN_TEST(test_validation_messages);
