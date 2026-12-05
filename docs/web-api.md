@@ -159,6 +159,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 | `catalogue` | `present`, `version`, `records`, `crcOk` (`null` until the boot-time check has run) | 1 s |
 | `touch` | The touch logo (§13, `GET /api/touch`) | 1 s; 100 ms watched |
 | `leds` | `front: {on, duty` (`leds.front`, %), `onCount` (times it came on since boot), `onMs` (time lit)`}` | 1 s; 100 ms watched |
+| `sound` | The drive sounds (§15, `GET /api/sound`) | 250 ms |
 | `rfid` | `enabled`, `reader: {found` (a reader answered since power-up), `ok`, `state` (`starting`, `ready`, `not_responding`, `off`), `version` (`"0x92"`), `chip`, `errors`, `collisions}`, `present` (`null`, or the tag on the reader: `{uid, bytes, atqa, sak, kind, sim, mapped}`; `mapped` is `null` for a tag that isn't linked, else `{coll, collName, disk, of, nickname, trashed}`), `sim` (a simulated tag is set) | 250 ms |
 
 ## 6. Drive (DF0)
@@ -509,12 +510,12 @@ Stops the running job (the request to OpenAI is closed; nothing is kept). → `{
 
 ## 13. Front panel: touch logo and drive light
 
-DESIGN §18. Settings: group `touch` (`touch.enabled`, `touch.hold` `nothing`/`eject`, and advanced `touch.thresh`, `touch.calThresh`, `touch.quality`, `touch.tapMs`, `touch.lockMs`) and `leds.front` (0–100 %). Console: `touch`, `led`.
+DESIGN §18. Settings: group `touch` (`touch.enabled`, `touch.hold` `nothing`/`eject`, and advanced `touch.thresh`, `touch.calThresh`, `touch.quality`, `touch.tapMs`, `touch.lockMs`, `touch.cycles`, `touch.calCycles`, `touch.smooth`) and `leds.front` (0–100 %). Console: `touch`, `led`.
 
 ### `GET /api/touch`
 The `touch` provider:
 `{"ok": true, "enabled": true, "calibrated": true, "delta": 3, "benchmark": 15797, "smooth": 15800, "thresh": 160, "release": 112, "touched": false, "test": false, "sim": false, "last": {"kind": "tap", "at": 123456} | null, "cal": {"step": "touch", "progress": 100, "result": {…} | null} | null}`
-- `ok`: the touch sensor started. `delta` = `smooth` − `benchmark`, raw counts, a touch positive.
+- `ok`: the touch sensor started. `delta` = `smooth` − `benchmark`, raw counts, a touch positive. `thresh`, `release`: the touch level in use and its release level, in counts at the current measurement length (`touch.thresh × touch.cycles ÷ touch.calCycles`; DESIGN §18).
 - `last`: the last event (`tap`, `hold`, `stuck`, `ignored` for one during a tag's lockout) and when, in ms since boot. Not updated during a calibration, or with `touch.enabled` off outside test mode.
 - `cal`: `null` unless a calibration is open or has a result. `step` `idle` or `touch`, `progress` 0–100. `result` (after the touch step): `{"grade": "good" | "weak" | "too_weak" | "unsteady", "usable": true, "signal": 400, "noise": 10, "quality": 40, "thresh": 160, "message": "<plain language>"}`.
 
@@ -595,4 +596,27 @@ Hides `rolledBack` (remembered in NVS, until another update goes wrong) → the 
 ### `POST /api/ota/rollback` (async)
 Starts the other slot's firmware: makes it the boot slot (if it holds a valid image of this project), replies, restarts 1 s later. `409 refused` "The other firmware slot is empty."
 
-**Console:** `backup` (sizes), `backup sd [parts]`, `backup list`, `restore <name.tar> [merge|replace] [parts]` (from the SD card, in a background task; the UART's way back after a factory reset), `factory-reset <settings|library|everything> [sd]`, `ota`, `ota rollback`.
+### `GET /api/settings/unattend.ini[?example=1]` (async)
+The drive's settings as an INI file for unattended setup (DESIGN §20): `text/plain; charset=utf-8`, CRLF, `Content-Disposition: attachment; filename="unattend.ini"`. Header comments (instructions, the warning that the card is formatted afterwards), `[secrets]` first with every secret as `key = {PASSWORD}` (commented out when not set; never a real value), then a section per settings group in the Settings page's order, each setting with its label, tip and choices in comments and written commented out while at its default. `example=1`: every setting at its default and no details of this drive (`firmware/unattend-example.ini`).
+
+### `GET /api/unattend` (async)
+`{"ignored": false, "report": {"ok": true, "message": "Set up from unattend.ini: 6 settings applied. The SD card was formatted.", "fw": "0.176", "applied": ["wifi.ssid", …], "errors": [], "formatted": true} | null}`. `ignored`: at this start a drive that is already set up found `unattend.ini` on its card and left it alone. `report`: what the last unattended setup did (or why it applied nothing: `ok: false`, `errors` with line numbers, as in `unattend.log` on the card), **once**: reading it deletes it. The web page shows both as toasts at start-up.
+
+**Console:** `unattend [report|example]` (state and the last report; print the example file), `backup` (sizes), `backup sd [parts]`, `backup list`, `restore <name.tar> [merge|replace] [parts]` (from the SD card, in a background task; the UART's way back after a factory reset), `factory-reset <settings|library|everything> [sd]`, `ota`, `ota rollback`.
+
+## 15. Drive sounds
+
+DESIGN §21. Settings: group `sound` (`sound.volume`, `sound.mute`, `sound.motor`, `sound.spinWhen` `motor`/`inserted`, `sound.spinVol`, `sound.step`, `sound.insert`, `sound.eject`). Console: `sound`, `sound test …`.
+
+### `GET /api/sound`
+The `sound` provider:
+`{"ok": true, "audible": true, "amp": false, "spin": "off", "disk": true, "motor": false, "counts": {"steps": 1840, "inserts": 3, "ejects": 2, "dropped": 0, "underruns": 0}, "lastEjectMs": 512340, "lastInsertMs": 513290}`
+- `ok`: the sound hardware (I2S) started. `audible`: `ok`, not muted and the volume above 0.
+- `amp`: the amplifier is on (it sleeps 2 s after the last sound, and at once when muted).
+- `spin`: what the spin should be now, from the disk, the motor and the settings: `off`, `idle` (a disk in, no motor, `sound.spinWhen` `inserted`) or `running`. Reported whether or not anything is audible.
+- `disk`, `motor`: the drive as the sounds see it (a disk in; any unit's motor on).
+- `counts` (since boot, test sounds included, also when silent): `steps` (head steps, the same count as `stats`), `inserts`, `ejects`, `dropped` (sounds lost to a full queue), `underruns` (times the amplifier ran out of samples).
+- `lastEjectMs`, `lastInsertMs`: ms since boot when the last eject and insert **sounds** start (the insert is delayed to at least 350 ms after the eject sound ends; DESIGN §21). 0 = none yet.
+
+### `POST /api/sound/test` `{"what": "spin" | "step" | "seek" | "insert" | "eject" | "swap", "steps": 40}`
+Plays one sound now at the current settings, whatever is in the drive: `spin` (3 s of spinning), `step` (one), `seek` (`steps` 1–80, default 40, 3 ms apart), `insert`, `eject`, `swap` (an eject, then an insert 100 ms later: the pause is the sequencer's) → `{"ok": true, "audible": true, "message": "Playing it now."}`. Muted or volume 0: `audible: false` and a plain message; the sound is still counted. `400 invalid`: another `what`, `steps` outside 1–80 or not a whole number. `503 unavailable`: the sound hardware isn't answering.

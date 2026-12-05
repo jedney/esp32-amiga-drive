@@ -36,10 +36,27 @@ constexpr uint32_t WATCH_EVERY_MS = 100;
 // absorbed into it. Used until there is a calibration.
 constexpr uint32_t DEFAULT_ACTIVE = 2000;
 
+// The measurement (DESIGN §18, "Interference"): USB traffic to the computer disturbs the reading,
+// far more in long measurements. 200 charge cycles and the strongest smoothing keep a disk being
+// read from looking like a touch; 500 cycles (before 0.181) didn't.
+constexpr uint32_t DEFAULT_CYCLES = 200;
+constexpr uint32_t OLD_CYCLES = 500;   // what a calibration without touch.calCycles was made with
+constexpr uint32_t SCAN_US = 5000;     // a measurement every 5 ms (each ends in an interrupt)
+
 // ---- settings (cached)
 std::atomic<bool> enabled{true}, holdEjects{false};
-std::atomic<int32_t> threshold{0};
+std::atomic<int32_t> threshold{0};  // the touch level in counts at the current measurement length
+std::atomic<int32_t> threshSaved{0};  // touch.thresh, in counts at the calibration's length
+std::atomic<uint32_t> cycles{DEFAULT_CYCLES}, calCycles{0}, smoothing{3};
+std::atomic<bool> restartWanted{false};  // the measurement changed: the loop task restarts the sensor
 std::atomic<uint32_t> tapMs{touchkey::DEFAULT_TAP_MIN_MS}, lockMs{2000};
+
+// A finger's change in counts grows with the measurement's length, so a touch level saved at one
+// length is scaled to the current one.
+void updateThreshold() {
+  const uint32_t base = calCycles.load() ? calCycles.load() : OLD_CYCLES;
+  threshold = (int32_t)(((int64_t)threshSaved.load() * cycles.load() + base / 2) / base);
+}
 
 // ---- the sensor (loop task only)
 touch_sensor_handle_t sensor = nullptr;
@@ -85,16 +102,17 @@ const char *message(const touchkey::Result &r) {
     case touchkey::Grade::Unsteady: return "Your finger moved. Hold it still on the logo and try again.";
     default:
       return "The logo hardly notices your finger. Check that the copper tape is pressed flat against the "
-             "inside of the case and that its wire reaches GPIO 1.";
+             "inside of the case and that its wire reaches GPIO 8.";
   }
 }
 
 // ------------------------------------------------------------------ the sensor
 bool startSensor() {
   static touch_sensor_sample_config_t sample[1] = {
-      TOUCH_SENSOR_V2_DEFAULT_SAMPLE_CONFIG(500, TOUCH_VOLT_LIM_L_0V5, TOUCH_VOLT_LIM_H_2V2)};
+      TOUCH_SENSOR_V2_DEFAULT_SAMPLE_CONFIG(DEFAULT_CYCLES, TOUCH_VOLT_LIM_L_0V5, TOUCH_VOLT_LIM_H_2V2)};
+  sample[0].charge_times = cycles.load();
   touch_sensor_config_t sc = TOUCH_SENSOR_DEFAULT_BASIC_CONFIG(1, sample);
-  sc.meas_interval_us = 5000;  // plenty for a reading every 20 ms, and few interrupts
+  sc.meas_interval_us = SCAN_US;  // plenty for a reading every 20 ms, and few interrupts
   esp_err_t e = touch_sensor_new_controller(&sc, &sensor);
   touch_channel_config_t cc = {};
   cc.active_thresh[0] = activeApplied;
@@ -106,6 +124,9 @@ bool startSensor() {
   if (e == ESP_OK && info.chan_gpio != pins::TOUCH_LOGO) e = ESP_ERR_NOT_SUPPORTED;
   touch_sensor_filter_config_t fc = TOUCH_SENSOR_DEFAULT_FILTER_CONFIG();
   fc.benchmark.filter_mode = TOUCH_BM_IIR_FILTER_16;  // slow enough that a finger isn't followed
+  // The smoothing averages the 5 ms measurements (IIR 1/8: ~40 ms), which takes out most of the
+  // USB interference. The denoise channel didn't help with it (0.180), so it stays off.
+  fc.data.smooth_filter = (touch_smooth_filter_mode_t)smoothing.load();
   if (e == ESP_OK) e = touch_sensor_config_filter(sensor, &fc);
   if (e == ESP_OK) e = touch_sensor_enable(sensor);
   // A few single scans first, so the first readings are real.
@@ -128,6 +149,22 @@ void applyActive(uint32_t active) {
   if (e == ESP_OK) e = touch_sensor_enable(sensor);
   if (e == ESP_OK) e = touch_sensor_start_continuous_scanning(sensor);
   if (e != ESP_OK) CONSOLE.printf("  ! touch logo: the sensor didn't take its new level (%s)\n", esp_err_to_name(e));
+}
+
+// A new measurement length or smoothing: the sensor is set up again (and its baseline with it).
+void restartSensor(uint32_t active) {
+  touch_sensor_stop_continuous_scanning(sensor);
+  touch_sensor_disable(sensor);
+  touch_sensor_del_channel(channel);
+  touch_sensor_del_controller(sensor);
+  channel = nullptr;
+  sensor = nullptr;
+  activeApplied = active;
+  const bool ok = startSensor();
+  std::lock_guard<std::mutex> l(mtx);
+  sh.ok = ok;
+  CONSOLE.printf("touch logo: measuring with %lu cycles; touch level %ld\n", (unsigned long)cycles.load(),
+                 (long)threshold.load());
 }
 
 void resetBaseline() {
@@ -372,12 +409,42 @@ void addSettings() {
   number("touch.lockMs", "Pause after a tag",
          "Ignore the logo for this long after a floppy's tag arrives or leaves, while your hand is at the slot.",
          "2000", 0, 5000, "ms", 7);
+  number("touch.cycles", "Measurement length",
+         "How long each reading of the logo lasts. Shorter readings are disturbed much less by the USB cable while "
+         "the computer reads a disk; 200 is recommended. The touch level follows a change by itself, but calibrate "
+         "again afterwards for the best result.",
+         "200", 50, 1000, "cycles", 8);
+  number("touch.calCycles", "Calibrated at",
+         "The measurement length the calibration was made with (0: before this was recorded, which was 500). "
+         "Calibrate sets it.",
+         "0", 0, 1000, "cycles", 9);
+  d = {};
+  d.key = "touch.smooth";
+  d.label = "Smoothing";
+  d.tip = "How much the readings are averaged. More resists interference from the USB cable while a disk is read, "
+          "and answers a touch a little later.";
+  d.type = settings::Type::Enum;
+  d.def = "8";
+  d.options = {{"none", "None", "Every reading as it is: the quickest, and the most easily disturbed."},
+               {"2", "Light", "An average over about 10 ms."},
+               {"4", "Medium", "An average over about 20 ms."},
+               {"8", "Strong", "An average over about 40 ms: keeps disk reads from looking like a touch (recommended)."}};
+  d.advanced = true;
+  d.order = 10;
+  r.add(d);
   r.onChange("touch", [](const settings::Def &d, const string &v) {
     if (d.key == "touch.enabled") enabled = v == "on";
     else if (d.key == "touch.hold") holdEjects = v == "eject";
-    else if (d.key == "touch.thresh") threshold = atoi(v.c_str());
+    else if (d.key == "touch.thresh") threshSaved = atoi(v.c_str());
+    else if (d.key == "touch.calCycles") calCycles = (uint32_t)atoi(v.c_str());
     else if (d.key == "touch.tapMs") tapMs = (uint32_t)atoi(v.c_str());
     else if (d.key == "touch.lockMs") lockMs = (uint32_t)atoi(v.c_str());
+    else if (d.key == "touch.cycles" || d.key == "touch.smooth") {
+      if (d.key == "touch.cycles") cycles = (uint32_t)atoi(v.c_str());
+      else smoothing = v == "none" ? 0 : v == "2" ? 1 : v == "4" ? 2 : 3;
+      restartWanted = true;  // the loop task restarts the sensor (a no-op before it first starts)
+    }
+    updateThreshold();
   }, true);
 }
 
@@ -465,7 +532,9 @@ bool saveCalibration(string *msg, string *err) {
   // Outside the lock: saving writes flash.
   settings::Registry &reg = settings::registry();
   string e;
-  if (!reg.set("touch.thresh", std::to_string(r.threshold), &e) ||
+  // calCycles first: the touch level that follows is in counts at the current length.
+  if (!reg.set("touch.calCycles", std::to_string(cycles.load()), &e) ||
+      !reg.set("touch.thresh", std::to_string(r.threshold), &e) ||
       !reg.set("touch.calThresh", std::to_string(r.threshold), &e) ||
       !reg.set("touch.quality", std::to_string(r.quality), &e)) {
     *err = e;
@@ -537,6 +606,10 @@ void service() {
     std::lock_guard<std::mutex> l(mtx);
     ok = sh.ok;
   }
+  if (ok && restartWanted.exchange(false)) {
+    restartSensor(active);
+    return;  // the next reading is from the restarted sensor
+  }
   if (ok && active != activeApplied) {
     applyActive(active);
     return;  // the next reading is from the restarted sensor
@@ -591,7 +664,8 @@ void service() {
 
 void begin() {
   addSettings();
-  const bool ok = startSensor();
+  const bool ok = startSensor();  // with the settings just loaded
+  restartWanted = false;
   {
     std::lock_guard<std::mutex> l(mtx);
     sh.ok = ok;

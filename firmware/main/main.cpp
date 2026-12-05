@@ -36,7 +36,6 @@
 #include "drive_cmds.h"
 #include "drive_log.h"
 #include "gw_device.h"
-#include "hwtest.h"
 #include "JsonAlloc.h"
 #include "library_store.h"
 #include "logtee.h"
@@ -51,6 +50,7 @@
 #include "status_led.h"
 #include "storage.h"
 #include "touch_logo.h"
+#include "unattend.h"
 #include "web.h"
 
 // ------------------------------------------------------------------ setup / loop
@@ -91,10 +91,10 @@ static void setup() {
   statusled::begin();
   activityled::begin();  // the front panel's red drive light
   touchlogo::begin();    // the front panel's touch logo
-  hwtest::begin();
   rfid::begin();  // the tag reader: its own task on core 1
   backup::begin();  // backup, restore, factory reset (console)
   ota::begin();     // firmware updates (console)
+  unattend::begin();  // unattend.ini: its routes and console command
   net::begin();  // Wi-Fi last: the drive works without it
   api::begin();  // the web API's routes and live-state providers
   web::begin();  // the admin web page server and its WebSocket hub
@@ -103,6 +103,9 @@ static void setup() {
   // refusal is a programming error: say which, then stop here, where the bench sees it at once.
   for (const std::string &r : settings::registry().rejected()) CONSOLE.printf("  ! settings: %s\n", r.c_str());
   assert(settings::registry().rejected().empty() && "a setting or settings group was refused");
+  // A drive that isn't set up, with unattend.ini on its card: applies it, formats the card and
+  // restarts (or, with a mistake in it, changes nothing). Every setting is registered by now.
+  unattend::atBoot();
   // The collection at power-up: the first, the last used, or none (drive.startup).
   const std::string startup = libstore::startupCollection();
   if (!startup.empty()) media::insert(startup, 0, nullptr);

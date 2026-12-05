@@ -228,6 +228,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name = path[len("/api/"):].strip("/").replace("/", "_") or "index"
         if self.command in ("GET", "HEAD") and self.label_picture(path):
             return
+        if self.command in ("GET", "HEAD") and path == "/api/settings/unattend.ini":  # the example file stands in
+            with open(os.path.join(HERE, "..", "unattend-example.ini"), "rb") as fh:
+                return self.reply(200, fh.read(), "text/plain; charset=utf-8",
+                                  {"Content-Disposition": 'attachment; filename="unattend.ini"'})
         if self.command in ("GET", "HEAD") and path == "/api/touch":
             return self.reply(200, self.mock_touch())
         if self.command in ("GET", "HEAD") and path == "/api/state":
@@ -265,6 +269,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             Handler.test = bool(req.get("on"))
         if path == "/api/leds/test":
             Handler.flash = time.time()
+        if path == "/api/sound/test":
+            if req.get("what") not in ("spin", "step", "seek", "insert", "eject", "swap"):
+                return self.error(400, "invalid", "Choose one of: spin, step, seek, insert, eject, swap.")
+            return self.reply(200, {"ok": True, "audible": True, "message": "Playing it now."})
         if path == "/api/console":
             return self.reply(200, {"ok": True, "text": f"(mock) {req.get('line', '')}\n", "truncated": False})
         if path == "/api/time":

@@ -24,7 +24,7 @@
   {
    "id": "sound",
    "title": "Sound",
-   "tip": "The drive's mechanical sounds (needs the speaker, coming later).",
+   "tip": "The drive's mechanical sounds.",
    "icon": "speaker",
    "order": 30
   },
@@ -137,12 +137,48 @@
   {
    "key": "sound.motor",
    "group": "sound",
-   "label": "Motor hum",
-   "tip": "The hum of the disk spinning.",
+   "label": "Disk spinning",
+   "tip": "The quiet sound of the disk turning.",
    "type": "bool",
    "value": true,
    "default": true,
    "order": 3
+  },
+  {
+   "key": "sound.spinWhen",
+   "group": "sound",
+   "label": "When it spins",
+   "tip": "Only while the computer is using the disk, or all the time a disk is in.",
+   "type": "enum",
+   "value": "motor",
+   "default": "motor",
+   "options": [
+    {
+     "value": "motor",
+     "label": "While the computer uses it",
+     "tip": "Like a real drive: only while the computer runs the disk's motor (recommended)."
+    },
+    {
+     "value": "inserted",
+     "label": "Whenever a disk is in",
+     "tip": "All the time a disk is in, even with no computer connected; a little quieter while it isn't used."
+    }
+   ],
+   "order": 4
+  },
+  {
+   "key": "sound.spinVol",
+   "group": "sound",
+   "label": "Spinning loudness",
+   "tip": "How loud the spinning is compared with the other sounds.",
+   "type": "int",
+   "value": 50,
+   "default": 50,
+   "min": 0,
+   "max": 100,
+   "step": 1,
+   "unit": "%",
+   "order": 5
   },
   {
    "key": "sound.step",
@@ -152,7 +188,7 @@
    "type": "bool",
    "value": true,
    "default": true,
-   "order": 4
+   "order": 6
   },
   {
    "key": "sound.insert",
@@ -162,7 +198,7 @@
    "type": "bool",
    "value": true,
    "default": true,
-   "order": 5
+   "order": 7
   },
   {
    "key": "sound.eject",
@@ -172,7 +208,7 @@
    "type": "bool",
    "value": true,
    "default": true,
-   "order": 6
+   "order": 8
   },
   {
    "key": "wifi.ssid",
@@ -674,6 +710,53 @@
    "unit": "ms",
    "advanced": true,
    "order": 7
+  },
+  {
+   "key": "touch.cycles",
+   "group": "touch",
+   "label": "Measurement length",
+   "tip": "How long each reading of the logo lasts. Shorter readings are disturbed much less by the USB cable while the computer reads a disk; 200 is recommended. The touch level follows a change by itself, but calibrate again afterwards for the best result.",
+   "type": "int",
+   "value": 200,
+   "default": 200,
+   "min": 50,
+   "max": 1000,
+   "step": 1,
+   "unit": "cycles",
+   "advanced": true,
+   "order": 8
+  },
+  {
+   "key": "touch.calCycles",
+   "group": "touch",
+   "label": "Calibrated at",
+   "tip": "The measurement length the calibration was made with (0: before this was recorded, which was 500). Calibrate sets it.",
+   "type": "int",
+   "value": 200,
+   "default": 0,
+   "min": 0,
+   "max": 1000,
+   "step": 1,
+   "unit": "cycles",
+   "advanced": true,
+   "order": 9
+  },
+  {
+   "key": "touch.smooth",
+   "group": "touch",
+   "label": "Smoothing",
+   "tip": "How much the readings are averaged. More resists interference from the USB cable while a disk is read, and answers a touch a little later.",
+   "type": "enum",
+   "value": "8",
+   "default": "8",
+   "options": [
+    {"value": "none", "label": "None", "tip": "Every reading as it is: the quickest, and the most easily disturbed."},
+    {"value": "2", "label": "Light", "tip": "An average over about 10 ms."},
+    {"value": "4", "label": "Medium", "tip": "An average over about 20 ms."},
+    {"value": "8", "label": "Strong", "tip": "An average over about 40 ms: keeps disk reads from looking like a touch (recommended)."}
+   ],
+   "advanced": true,
+   "order": 10
   },
   {
    "key": "leds.front",

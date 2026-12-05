@@ -679,8 +679,196 @@ static void test_values_json_round_trip() {
   TEST_ASSERT_FALSE(b.checkJson("not json").ok());
 }
 
+// ------------------------------------------------------------------ unattend.ini
+static Def enumDef() {
+  Def d;
+  d.key = "wifi.ipMode";
+  d.group = "wifi";
+  d.label = "Address";
+  d.tip = "Automatic or fixed.";
+  d.type = Type::Enum;
+  d.def = "dhcp";
+  d.options = {{"dhcp", "Automatic", "Your router gives it."}, {"static", "Fixed", "Use the address below."}};
+  return d;
+}
+static Def textDef() {
+  Def d;
+  d.key = "labels.brief";
+  d.group = "labels";
+  d.label = "Brief";
+  d.tip = "What to draw.";
+  d.type = Type::Text;
+  d.def = "Line one\nLine two";
+  d.maxLen = 4000;
+  return d;
+}
+static Def ssidDef() {
+  Def d;
+  d.key = "wifi.ssid";
+  d.group = "wifi";
+  d.label = "Network name";
+  d.tip = "Your Wi-Fi.";
+  d.type = Type::String;
+  d.def = "";
+  d.maxLen = 32;
+  return d;
+}
+static Def passDef() {
+  Def d = secretDef();
+  d.key = "wifi.pass";
+  d.group = "wifi";
+  d.label = "Password";
+  return d;
+}
+static void addIniSettings(Registry &r) {
+  r.addGroup({"wifi", "Wi-Fi", "Your network.", "wifi", 40});
+  r.addGroup({"drive", "Drive", "How the drive behaves.", "disk", 10});
+  r.addGroup({"labels", "Labels", "Label pictures.", "label", 37});
+  r.addGroup({"net", "Network access", "Who can open the page.", "shield", 50});
+  Def g = gapDef();
+  g.group = "drive";
+  r.add(g);
+  Def m = boolDef("drive.mute", "off");
+  m.group = "drive";
+  r.add(m);
+  Def s = boolDef("drive.sim", "off", true);
+  s.group = "drive";
+  r.add(s);
+  Def k = secretDef();
+  k.group = "labels";
+  r.add(k);
+  r.add(textDef());
+  r.add(ssidDef());
+  r.add(passDef());
+  r.add(enumDef());
+  Def l = listDef();
+  l.group = "net";
+  r.add(l);
+}
+static size_t at(const std::string &s, const std::string &part) { return s.find(part); }
+
+static void test_ini_generate() {
+  MapStore st;
+  Registry r(&st);
+  addIniSettings(r);
+  TEST_ASSERT_TRUE(r.allDefault());
+  r.set("drive.gapMs", "2500");
+  r.set("wifi.ssid", "My Net");
+  r.set("wifi.pass", "hunter2-secret");
+  r.set("labels.brief", "A \\ B\nC");
+  r.set("net.allow", "10.0.0.0/8\n172.16.0.0/12");
+  r.set("drive.sim", "on");  // a session setting: not configuration
+  TEST_ASSERT_FALSE(r.allDefault());
+  IniOptions o;
+  o.header = {"Header line", ""};
+  o.eol = "\n";
+  const std::string ini = r.toIni(o);
+  TEST_ASSERT_EQUAL(0, at(ini, "# Header line\n#\n"));
+  TEST_ASSERT_TRUE(at(ini, "hunter2") == std::string::npos);  // never a real secret
+  // Secrets first: the set one active, the unset one commented.
+  const size_t secrets = at(ini, "[secrets]");
+  TEST_ASSERT_TRUE(secrets != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "\nwifi.pass = {PASSWORD}\n") > secrets);
+  TEST_ASSERT_TRUE(at(ini, "\n# label.apiKey = {PASSWORD}\n") > secrets);
+  // Sections in group order: drive (10), labels (37), wifi (40), net (50), all after [secrets].
+  const size_t dr = at(ini, "[drive]"), lb = at(ini, "[labels]"), wf = at(ini, "[wifi]"), nt = at(ini, "[net]");
+  TEST_ASSERT_TRUE(secrets < dr && dr < lb && lb < wf && wf < nt);
+  // Changed: active, with the default noted; defaults commented; session left out.
+  TEST_ASSERT_TRUE(at(ini, "\ndrive.gapMs = 2500\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "# Default: 1500\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "\n# drive.mute = off\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "drive.sim") == std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "\nwifi.ssid = My Net\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "\nlabels.brief = A \\\\ B\\nC\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "\nnet.allow = 10.0.0.0/8, 172.16.0.0/12\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "# Default: (empty)\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "\n# wifi.ipMode = dhcp\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "#   static = Fixed. Use the address below.\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ini, "# wifi.pass: set it in [secrets] at the top.") != std::string::npos);
+  // The example: everything commented, no secret active.
+  o.example = true;
+  const std::string ex = r.toIni(o);
+  TEST_ASSERT_TRUE(at(ex, "\n# drive.gapMs = 1500\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ex, "\n# wifi.pass = {PASSWORD}\n") != std::string::npos);
+  TEST_ASSERT_TRUE(at(ex, "My Net") == std::string::npos);
+  const IniFile pf = parseIni(ex);
+  TEST_ASSERT_EQUAL(0, pf.entries.size());  // nothing active
+  TEST_ASSERT_EQUAL(0, pf.errors.size());
+}
+
+static void test_ini_round_trip() {
+  MapStore st;
+  Registry a(&st);
+  addIniSettings(a);
+  a.set("drive.gapMs", "2500");
+  a.set("drive.mute", "on");
+  a.set("wifi.ssid", " spaced name ");  // a String is trimmed: "spaced name"
+  a.set("wifi.pass", "p#ss;w=rd");
+  a.set("labels.brief", "Two\nlines \\ here");
+  a.set("wifi.ipMode", "static");
+  a.set("net.allow", "10.0.0.0/8");
+  IniOptions o;
+  std::string ini = a.toIni(o);  // CRLF
+  // The user fills in the password (with # ; and = in it) and saves with a BOM.
+  const size_t p = ini.find("wifi.pass = {PASSWORD}");
+  ini.replace(p, strlen("wifi.pass = {PASSWORD}"), "wifi.pass = p#ss;w=rd");
+  ini = "\xEF\xBB\xBF" + ini;
+  MapStore st2;
+  Registry b(&st2);
+  addIniSettings(b);
+  const IniCheck c = b.checkIni(parseIni(ini));
+  for (const std::string &e : c.errors) TEST_MESSAGE(e.c_str());
+  TEST_ASSERT_TRUE(c.ok());
+  b.applyIni(c);
+  for (const char *k : {"drive.gapMs", "drive.mute", "wifi.ssid", "wifi.pass", "labels.brief", "wifi.ipMode", "net.allow"})
+    TEST_ASSERT_EQUAL_STRING_MESSAGE(a.get(k).c_str(), b.get(k).c_str(), k);
+  TEST_ASSERT_TRUE(b.isDefault("label.apiKey"));  // its line stayed commented
+}
+
+static void test_ini_mistakes_change_nothing() {
+  MapStore st;
+  Registry r(&st);
+  addIniSettings(r);
+  const std::string text =
+      "[secrets]\n"
+      "wifi.pass = {PASSWORD}\n"   // 2: not filled in
+      "[drive]\n"
+      "gapMs = 2000\n"            // 4: a short name in its section: fine
+      "drive.gapMs = 3000\n"      // 5: twice
+      "drive.nope = 1\n"          // 6: unknown
+      "drive.mute = maybe\n"      // 7: invalid
+      "drive.sim = on\n"          // 8: session
+      "just words\n"              // 9: not a setting
+      "[wifi]\n"
+      "ssid = \"  Quoted  \"\n";  // 11: fine
+  const IniFile f = parseIni(text);
+  TEST_ASSERT_EQUAL(1, f.errors.size());
+  TEST_ASSERT_TRUE(f.errors[0].find("line 9:") == 0);
+  const IniCheck c = r.checkIni(f);
+  TEST_ASSERT_FALSE(c.ok());
+  TEST_ASSERT_EQUAL(0, c.values.size());  // all or nothing
+  std::string all;
+  for (const std::string &e : c.errors) all += e + "|";
+  for (const char *want : {"line 2: wifi.pass still says {PASSWORD}", "line 5: drive.gapMs is set twice",
+                           "line 6: there's no setting called 'drive.nope'", "line 7: drive.mute must be on or off",
+                           "line 8: drive.sim lasts only until a restart", "line 9:"})
+    TEST_ASSERT_TRUE_MESSAGE(all.find(want) != std::string::npos, want);
+  TEST_ASSERT_EQUAL(0, r.applyIni(c).size());
+  TEST_ASSERT_TRUE(r.allDefault());
+  // The fine part alone applies, the quotes keeping the inner spaces (a String is trimmed).
+  const IniCheck ok = r.checkIni(parseIni("[drive]\ngapMs = 2000\n[wifi]\nssid = \"  Quoted  \"\r\n"));
+  TEST_ASSERT_TRUE(ok.ok());
+  TEST_ASSERT_EQUAL(2, r.applyIni(ok).size());
+  TEST_ASSERT_EQUAL_STRING("2000", r.get("drive.gapMs").c_str());
+  TEST_ASSERT_EQUAL_STRING("Quoted", r.get("wifi.ssid").c_str());
+  TEST_ASSERT_FALSE(r.allDefault());
+}
+
 int main() {
   UNITY_BEGIN();
+  RUN_TEST(test_ini_generate);
+  RUN_TEST(test_ini_round_trip);
+  RUN_TEST(test_ini_mistakes_change_nothing);
   RUN_TEST(test_values_json_round_trip);
   RUN_TEST(test_big_text);
   RUN_TEST(test_defaults);

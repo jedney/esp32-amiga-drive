@@ -27,7 +27,8 @@ set(EXTRA_COMPONENT_DIRS
     ${CMAKE_CURRENT_LIST_DIR}/lib/RfidTracker
     ${CMAKE_CURRENT_LIST_DIR}/lib/LabelPrompt
     ${CMAKE_CURRENT_LIST_DIR}/lib/TouchKey
-    ${CMAKE_CURRENT_LIST_DIR}/lib/Tar)
+    ${CMAKE_CURRENT_LIST_DIR}/lib/Tar
+    ${CMAKE_CURRENT_LIST_DIR}/lib/DriveSynth)
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 

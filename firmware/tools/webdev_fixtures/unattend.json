@@ -1,0 +1,11 @@
+{
+ "ignored": false,
+ "report": {
+  "ok": true,
+  "message": "Set up from unattend.ini: 5 settings applied. The SD card was formatted.",
+  "fw": "0.176",
+  "applied": ["wifi.ssid", "wifi.pass", "drive.gapMs", "storage.images", "ui.wizardDone"],
+  "errors": [],
+  "formatted": true
+ }
+}

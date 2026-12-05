@@ -47,7 +47,7 @@ endif()
 
 idf_component_register(
     SRCS "main.cpp" "media.cpp" "button.cpp" "gw_device.cpp" "drive_log.cpp" "sound.cpp" "status_led.cpp" "pins.cpp"
-         "usb_dwc2.cpp" "uart_console.cpp" "hwtest.cpp" "console.cpp" "drive_cmds.cpp" "logtee.cpp" "settings_nvs.cpp"
+         "usb_dwc2.cpp" "uart_console.cpp" "audio_out.cpp" "api_sound.cpp" "console.cpp" "drive_cmds.cpp" "logtee.cpp" "settings_nvs.cpp"
          "net.cpp" "net_dns.cpp"
          "web.cpp" "web_ws.cpp" "webui.cpp" "api_system.cpp" "api_drive.cpp" "api_settings.cpp" "api_console.cpp" "api_net.cpp"
          "library_store.cpp" "api_library.cpp"
@@ -56,10 +56,10 @@ idf_component_register(
          "rfid.cpp" "api_rfid.cpp"
          "label_store.cpp" "label_gen.cpp" "api_labels.cpp"
          "activity_led.cpp" "touch_logo.cpp" "api_touch.cpp" "diag.cpp" "flash_wait.cpp"
-         "backup.cpp" "ota.cpp" "api_maint.cpp"
+         "backup.cpp" "ota.cpp" "api_maint.cpp" "unattend.cpp"
     INCLUDE_DIRS "." "../include"
     REQUIRES AmigaMfm DiskSet GwProtocol GwUsb EventLog BuiltinMedia Settings LogRing IpAllowlist WebUtil AdfFormat Library
-             StoragePaths JsonAlloc AmigaDb Rc522 RfidTracker LabelPrompt TouchKey Tar
+             StoragePaths JsonAlloc AmigaDb Rc522 RfidTracker LabelPrompt TouchKey Tar DriveSynth
              joltwallet__littlefs espressif__led_strip nvs_flash log
              esp_app_format esp_hw_support esp_timer esp_driver_uart esp_driver_gpio esp_rom
              esp_driver_spi esp_driver_sdmmc esp_driver_i2s esp_driver_ledc esp_driver_touch_sens fatfs sdmmc

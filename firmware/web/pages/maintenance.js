@@ -150,6 +150,13 @@ export default class MaintenancePage extends Page {
           <ard-button class="u-back" hidden danger tip="Start the firmware in the other slot instead: the version this drive ran before.">Go back to the other firmware</ard-button>
         </div>
       </section>
+      <section class="m-unattend"><h2>Set up another drive</h2>
+        <p class="muted">A setup file (unattend.ini) holds this drive's settings. A drive that hasn't been set up yet
+          reads it from its SD card when it starts, applies the settings, formats the card and restarts.</p>
+        <div class="btn-row">
+          <ard-button class="unattend" icon="file" tip="Download this drive's settings as unattend.ini, with {PASSWORD} where its passwords and keys go. You fill those in and copy the file to a fresh SD card.">Make a setup file (unattend.ini)</ard-button>
+        </div>
+      </section>
       <section class="m-system"><h2>Restart and reset</h2>
         <div class="btn-row">
           <ard-button class="restart" tip="Restart the drive. Disk changes are saved first; the emulator loses the drive for about 10 seconds.">Restart</ard-button>
@@ -183,6 +190,7 @@ export default class MaintenancePage extends Page {
     $('.u-go').addEventListener('click', () => this.update());
     $('.u-back').addEventListener('click', () => this.goBack());
     $('.restart').addEventListener('click', () => this.restart());
+    $('.unattend').addEventListener('click', () => this.unattend());
     $('.f-go').addEventListener('click', () => this.factoryReset());
     $('.sd-list').addEventListener('click', e => {
       const b = e.target.closest('[data-act]');
@@ -534,6 +542,26 @@ export default class MaintenancePage extends Page {
     const i = await waitForDrive(this.api, { until: x => x.fw === o?.other?.version, ms: 60000 });
     toast(i ? `The drive runs ${i.fw} now.` : 'The drive hasn\'t answered yet. Reload this page in a moment.', { level: i ? 'info' : 'error' });
     if (i) setTimeout(() => location.reload(), 1500);
+  }
+
+  // ------------------------------------------------------------ unattend.ini
+  async unattend() {
+    this.fetchFile('/api/settings/unattend.ini');
+    await requester({
+      title: 'Setup file', ok: 'OK', okTip: 'Close this.', cancel: null,
+      html: `<p>unattend.ini is downloading. To set up another drive with it:</p>
+        <ol>
+          <li>Open it in a text editor (Notepad, TextEdit…) and replace every <code>{PASSWORD}</code> at the top with the
+            real password or key. Change any other setting you like: lines starting with # are left at their defaults.</li>
+          <li>Save it as <strong>unattend.ini</strong> in the root folder of a <strong>freshly formatted FAT32</strong> SD card.</li>
+          <li>Put the card in a drive that hasn't been set up (a new one, or one after Factory reset → Settings only) and
+            switch it on. It applies the settings and restarts by itself.</li>
+        </ol>
+        <p><strong>Warning: after the setup runs, the drive formats the SD card. Everything on the card is erased</strong>,
+          the file and its passwords too. Use a blank card.</p>
+        <p class="muted">If something in the file is wrong, the drive changes nothing and writes what's wrong to
+          unattend.log on the card. The same instructions are at the top of the file.</p>`,
+    });
   }
 
   // ------------------------------------------------------------ restart and reset

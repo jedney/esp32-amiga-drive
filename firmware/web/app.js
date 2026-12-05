@@ -14,7 +14,7 @@ import './components/ard-led.js';
 import './components/ard-toast-stack.js';
 import './components/ard-dropzone.js';
 import './components/ard-empty.js';
-import { post } from './core/api.js';
+import { get, post } from './core/api.js';
 import * as registry from './core/registry.js';
 import * as router from './core/router.js';
 import { store } from './core/store.js';
@@ -320,6 +320,23 @@ async function main() {
 
   await router.start(show);
   offerWizard();  // first-time setup, on the setup network only
+  unattendNotes();
+}
+
+// What unattend.ini on the SD card did at start-up (shown once), and a warning if a drive that is
+// already set up found one (it may hold passwords). DESIGN §20.
+async function unattendNotes() {
+  let u;
+  try { u = await get('/api/unattend'); } catch { return; }
+  if (u.report) {
+    const r = u.report;
+    const more = r.ok ? '' : ` ${(r.errors || []).slice(0, 3).join(' ')}${(r.errors || []).length > 3 ? ' …' : ''}`;
+    toast(`${r.message}${more}`, { level: r.ok ? 'info' : 'error', timeout: 0 });
+  }
+  if (u.ignored) {
+    toast('An unattend.ini on the SD card was ignored: this drive is already set up. Delete it from the card: it may hold passwords.',
+      { level: 'error' });
+  }
 }
 
 main();

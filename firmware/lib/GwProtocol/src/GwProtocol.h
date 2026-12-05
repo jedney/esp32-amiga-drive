@@ -78,7 +78,8 @@ struct Platform {
 // Drive operations, for the event log and the sound hook.
 enum class Ev : uint8_t {
   Select, Deselect, Motor, Seek, Head, ReadFlux, WriteFlux, EraseFlux, NoClickStep, Reset,
-  BusType, Watchdog, CommsReset, Params, Abandoned
+  BusType, Watchdog, CommsReset, Params, Abandoned,
+  SeekStart  // the head is about to step (for the drive sounds; not in the event log)
 };
 // Fields per type (mirrors evlog::Type, which the firmware maps these to):
 //   Select/Deselect a=unit; Motor a=unit b=on; Seek a=from b=to c=steps d=step delay us
@@ -86,7 +87,10 @@ enum class Ev : uint8_t {
 //   WriteFlux a=cyl b=head c=status d=sectors decoded e=sectors changed (masks);
 //   EraseFlux a=cyl b=head d=ticks; NoClickStep a=cleared Disk Change; BusType a=bus;
 //   Params a=step delay us b=settle ms c=motor delay ms d=watchdog ms; CommsReset a=1 bus reset;
-//   Abandoned a=0 output, 1 WriteFlux data, 2 SinkBytes data (see STALL_US).
+//   Abandoned a=0 output, 1 WriteFlux data, 2 SinkBytes data (see STALL_US);
+//   SeekStart a=from b=to c=steps d=step delay us: sent just before the first step pulse of a
+//   seek or recalibration (Seek follows once the steps are done); none for no steps, nor for
+//   NoClickStep's ignored outward pulse.
 struct Event {
   Ev type;
   int32_t a = 0, b = 0, c = 0;

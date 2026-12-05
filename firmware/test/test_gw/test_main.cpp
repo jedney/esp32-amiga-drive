@@ -549,6 +549,96 @@ void test_seek_steps_recalibration_and_limits() {
   TEST_ASSERT_EQUAL_UINT8(0, r.pin(26));
 }
 
+// SeekStart comes before the first step pulse, Seek after the last; none without steps.
+struct StepOrder : Recorder {
+  MockDrive *d = nullptr;
+  std::vector<uint32_t> stepsAt;  // the drive's step count when each event came
+  void event(const Event &e) override {
+    Recorder::event(e);
+    stepsAt.push_back(d->steps);
+  }
+};
+
+void test_seek_start_event() {
+  Rig r(testA());
+  StepOrder so;
+  so.d = &r.d;
+  Device dev(r.t, r.d, r.p,
+             Buffers{r.tb.data(), r.tb.size(), r.sec.data(), r.sec.size(), r.fin.data(), r.fin.size(),
+                     r.pll.data(), r.pll.size()},
+             &so);
+  auto send = [&](const Bytes &c) {
+    r.t.in.insert(r.t.in.end(), c.begin(), c.end());
+    for (int i = 0; i < 2000000 && (dev.busy() || !r.t.in.empty()); i++) dev.process();
+    r.t.host.clear();
+  };
+  auto find = [&](Ev t, size_t from) {
+    for (size_t i = from; i < so.ev.size(); i++)
+      if (so.ev[i].type == t) return i;
+    return so.ev.size();
+  };
+  send({CMD_SET_BUS_TYPE, 3, BUS_IBMPC});
+  send({CMD_SELECT, 3, 0});
+  send({CMD_SET_PARAMS, 13, 0, 10, 0, 0xB8, 0x0B, 15, 0, 10, 0, 0x10, 0x27});  // 3000 us steps
+  send({CMD_MOTOR, 4, 0, 1});
+  // The first seek recalibrates from the power-up position, cylinder 0: no steps, no SeekStart.
+  size_t at = so.ev.size();
+  send({CMD_SEEK, 3, 10});
+  size_t s = find(Ev::SeekStart, at), k = find(Ev::Seek, at);
+  TEST_ASSERT_TRUE(s < k && k < so.ev.size());
+  TEST_ASSERT_EQUAL_INT32(0, so.ev[s].a);
+  TEST_ASSERT_EQUAL_INT32(10, so.ev[s].b);
+  TEST_ASSERT_EQUAL_INT32(10, so.ev[s].c);
+  TEST_ASSERT_EQUAL_UINT32(3000, so.ev[s].d);
+  TEST_ASSERT_EQUAL_UINT32(0, so.stepsAt[s]);   // before any step
+  TEST_ASSERT_EQUAL_UINT32(10, so.stepsAt[k]);  // after all of them
+  // Back out: from 10 to 3.
+  at = so.ev.size();
+  send({CMD_SEEK, 3, 3});
+  s = find(Ev::SeekStart, at);
+  TEST_ASSERT_TRUE(s < so.ev.size());
+  TEST_ASSERT_EQUAL_INT32(10, so.ev[s].a);
+  TEST_ASSERT_EQUAL_INT32(3, so.ev[s].b);
+  TEST_ASSERT_EQUAL_INT32(7, so.ev[s].c);
+  TEST_ASSERT_EQUAL_UINT32(10, so.stepsAt[s]);
+  // The same cylinder: no steps, no events.
+  at = so.ev.size();
+  send({CMD_SEEK, 3, 3});
+  TEST_ASSERT_EQUAL(so.ev.size(), find(Ev::SeekStart, at));
+  TEST_ASSERT_EQUAL(so.ev.size(), find(Ev::Seek, at));
+  // After Reset the next seek recalibrates: SeekStart 3 -> 0 first, then the seek itself.
+  send({CMD_RESET, 2});
+  send({CMD_SET_BUS_TYPE, 3, BUS_IBMPC});
+  send({CMD_SELECT, 3, 0});
+  send({CMD_MOTOR, 4, 0, 1});
+  at = so.ev.size();
+  send({CMD_SEEK, 3, 2});
+  s = find(Ev::SeekStart, at);
+  TEST_ASSERT_TRUE(s < so.ev.size());
+  TEST_ASSERT_EQUAL_INT32(3, so.ev[s].a);
+  TEST_ASSERT_EQUAL_INT32(0, so.ev[s].b);
+  TEST_ASSERT_EQUAL_INT32(3, so.ev[s].c);
+  k = find(Ev::Seek, s);
+  TEST_ASSERT_EQUAL_UINT32(so.stepsAt[s] + 3, so.stepsAt[k]);
+  size_t s2 = find(Ev::SeekStart, s + 1);
+  TEST_ASSERT_TRUE(k < s2 && s2 < so.ev.size());
+  TEST_ASSERT_EQUAL_INT32(0, so.ev[s2].a);
+  TEST_ASSERT_EQUAL_INT32(2, so.ev[s2].b);
+  // NoClickStep at cylinder 0: one ignored outward pulse, and no SeekStart for it.
+  send({CMD_SEEK, 3, 0});
+  at = so.ev.size();
+  const uint32_t steps0 = r.d.steps;
+  send({CMD_NOCLICK_STEP, 2});
+  TEST_ASSERT_EQUAL_UINT32(steps0 + 1, r.d.steps);
+  TEST_ASSERT_EQUAL(so.ev.size(), find(Ev::SeekStart, at));
+  TEST_ASSERT_TRUE(find(Ev::NoClickStep, at) < so.ev.size());
+  // Every step pulse but NoClickStep's was announced by a SeekStart.
+  uint32_t announced = 0;
+  for (const Event &e : so.ev)
+    if (e.type == Ev::SeekStart) announced += e.c;
+  TEST_ASSERT_EQUAL_UINT32(r.d.steps - 1, announced);
+}
+
 void test_motor_delay_and_watchdog() {
   Rig r(testA());
   r.ok({CMD_SET_BUS_TYPE, 3, BUS_IBMPC});
@@ -754,6 +844,7 @@ int main(int, char **) {
   RUN_TEST(test_write_protect_and_no_disk);
   RUN_TEST(test_erase_blanks_only_the_ram_copy);
   RUN_TEST(test_seek_steps_recalibration_and_limits);
+  RUN_TEST(test_seek_start_event);
   RUN_TEST(test_motor_delay_and_watchdog);
   RUN_TEST(test_comms_reset_aborts_a_stream);
   RUN_TEST(test_stall_drops_output_the_host_never_takes);

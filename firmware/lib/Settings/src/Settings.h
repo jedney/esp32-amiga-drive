@@ -96,6 +96,34 @@ constexpr size_t MAX_KEY = 15;  // NVS key limit
 // brief doesn't take internal RAM, twice.
 constexpr size_t BIG_TEXT = 4097;
 
+// ---- unattend.ini (docs/DESIGN.md §20): the settings as an INI file a person edits, and read back.
+// Every registered setting (but session ones) is in it by itself, with its label, tip and options:
+// a new setting needs nothing here, but firmware/unattend-example.ini must be made again
+// (tools/make_unattend_example.py; webtest W63 checks it).
+struct IniOptions {
+  std::vector<std::string> header;          // comment lines at the top (written after "# ")
+  bool example = false;                     // every setting as at its default (the example file)
+  std::string placeholder = "{PASSWORD}";   // written instead of every secret
+  std::string eol = "\r\n";
+};
+struct IniEntry {
+  std::string section, key, value;  // value: as written, trimmed (quotes and escapes still in it)
+  int line = 0;
+};
+struct IniFile {
+  std::vector<IniEntry> entries;
+  std::vector<std::string> errors;  // "line N: ..." (lines that aren't a section, a comment or key = value)
+};
+// Reads the text of an INI file: a UTF-8 BOM, CRLF or LF; '#' or ';' at the start of a line
+// begins a comment (no comments after a value, so passwords may hold them); "[section]"; and
+// "key = value" (everything after the first '=', trimmed).
+IniFile parseIni(const std::string &text);
+struct IniCheck {
+  std::vector<std::pair<std::string, std::string>> values;  // key, canonical text: what applyIni() sets
+  std::vector<std::string> errors;                          // "line N: ..." in plain language
+  bool ok() const { return errors.empty(); }
+};
+
 // Result of fromJson().
 struct Report {
   std::vector<std::string> applied;  // keys set
@@ -174,12 +202,29 @@ public:
   // set, `unknown` the keys it would skip, `errors`/`invalid` the values it would refuse.
   Report checkJson(const std::string &json) const;
 
+  // unattend.ini. toIni(): the header comments; a [secrets] section first with every secret as
+  // the placeholder (commented out when it isn't set); then a section per group in the Settings
+  // page's order, each setting with its label, tip and choices in comments, written commented out
+  // ("# key = value") while at its default. Session settings are left out.
+  std::string toIni(const IniOptions &o) const;
+  // Checks every entry of a parsed file (the full key, or a short name inside its own section):
+  // unknown or session keys, a key given twice, a value that isn't valid, and the placeholder
+  // left in a value are errors. Nothing is changed. Values: bool on/off, numbers, an option's
+  // value, text as typed; lists as items separated by commas; Text with \n, \t and \\ escapes;
+  // "quotes" around a value keep spaces at its ends.
+  IniCheck checkIni(const IniFile &f, const std::string &placeholder = "{PASSWORD}") const;
+  // Sets every value of a check without errors (the change callbacks run). The keys set.
+  std::vector<std::string> applyIni(const IniCheck &c);
+  // Every setting (but session ones) at its default: a drive that hasn't been set up.
+  bool allDefault() const;
+
 private:
   struct Entry {
     Def def;
     std::string value;
   };
   bool validateLocked(const Entry &e, const std::string &text, std::string *err, std::string *canonical) const;
+  bool atDefaultLocked(const Entry &e) const;  // its value is its default's canonical form
   bool apply(const std::string &key, const std::string *text, std::string *err);
   void notify(const Def &d, const std::string &value);
   // Groups by order, then settings by group order, group, order (stable): the JSON's order. mtx_ held.

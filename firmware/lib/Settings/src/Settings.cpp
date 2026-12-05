@@ -789,4 +789,270 @@ Report Registry::fromJson(const std::string &json, bool allOrNothing) {
   return r;
 }
 
+// ------------------------------------------------------------------ unattend.ini
+namespace {
+
+// Text values on one line: \ -> \\, newline -> \n, tab -> \t (a CR is dropped).
+std::string escapeText(const std::string &v) {
+  std::string o;
+  for (char c : v) {
+    if (c == '\\') o += "\\\\";
+    else if (c == '\n') o += "\\n";
+    else if (c == '\t') o += "\\t";
+    else if (c != '\r') o += c;
+  }
+  return o;
+}
+
+std::string unescapeText(const std::string &v) {
+  std::string o;
+  for (size_t i = 0; i < v.size(); i++) {
+    if (v[i] == '\\' && i + 1 < v.size()) {
+      const char n = v[++i];
+      o += n == 'n' ? '\n' : n == 't' ? '\t' : n;
+    } else {
+      o += v[i];
+    }
+  }
+  return o;
+}
+
+// Quotes keep spaces at the ends (and an empty value visible).
+std::string quoteIfNeeded(const std::string &v) {
+  if (v.empty() || v.front() == ' ' || v.back() == ' ' || v.front() == '"') return "\"" + v + "\"";
+  return v;
+}
+
+std::string unquote(const std::string &v) {
+  if (v.size() >= 2 && v.front() == '"' && v.back() == '"') return v.substr(1, v.size() - 2);
+  return v;
+}
+
+// A comment block: text wrapped at about 96 columns, each line "# ...".
+void comment(std::string &out, const std::string &text, const std::string &eol, const char *indent = "") {
+  const size_t width = 96;
+  std::string line;
+  size_t a = 0;
+  while (a < text.size()) {
+    size_t b = text.find(' ', a);
+    if (b == std::string::npos) b = text.size();
+    const std::string word = text.substr(a, b - a);
+    if (!line.empty() && line.size() + 1 + word.size() > width) {
+      out += "# " + std::string(indent) + line + eol;
+      line.clear();
+    }
+    line += (line.empty() ? "" : " ") + word;
+    a = b + 1;
+  }
+  out += "# " + std::string(indent) + line + eol;
+}
+
+}  // namespace
+
+bool Registry::atDefaultLocked(const Entry &e) const {
+  if (e.value == e.def.def) return true;
+  std::string canon;
+  return validateLocked(e, e.def.def, nullptr, &canon) && canon == e.value;
+}
+
+bool Registry::allDefault() const {
+  std::lock_guard<std::mutex> l(mtx_);
+  for (const auto &kv : entries_)
+    if (!kv.second.def.session && !atDefaultLocked(kv.second)) return false;
+  return true;
+}
+
+std::string Registry::toIni(const IniOptions &o) const {
+  const std::string &eol = o.eol;
+  std::string out;
+  out.reserve(BIG_TEXT * 8);
+  for (const std::string &h : o.header) out += h.empty() ? "#" + eol : "# " + h + eol;
+  out += eol;
+  std::lock_guard<std::mutex> l(mtx_);
+  std::vector<const Group *> gs;
+  std::vector<const Entry *> es;
+  sortedLocked(gs, es);
+  auto valueText = [&](const Entry &e, bool atDefault) {
+    const std::string &v = (o.example || atDefault) ? e.def.def : e.value;
+    std::string canon = v;
+    if (v == e.def.def) validateLocked(e, v, nullptr, &canon);  // a default as the value would be
+    switch (e.def.type) {
+      case Type::StringList: {
+        std::string s;
+        for (const std::string &item : splitList(canon)) s += (s.empty() ? "" : ", ") + item;
+        return s;
+      }
+      case Type::Text: return quoteIfNeeded(escapeText(canon));
+      case Type::String: return quoteIfNeeded(canon);
+      default: return canon;
+    }
+  };
+  // Passwords and keys first.
+  out += "[secrets]" + eol;
+  comment(out, "Passwords and keys. Replace each {PASSWORD} with the real one, exactly as it is (no quotes needed). A line "
+               "that starts with # is left out: remove the # to set that one too.", eol);
+  for (const Entry *e : es) {
+    if (e->def.session || e->def.type != Type::Secret) continue;
+    const Group *g = nullptr;
+    for (const Group *x : gs)
+      if (x->id == e->def.group) g = x;
+    out += eol;
+    comment(out, std::string(g ? g->title : e->def.group.c_str()) + " > " + labelOf(e->def) + ": " + e->def.tip, eol);
+    const bool set = !o.example && !e->value.empty();
+    out += (set ? "" : "# ") + e->def.key + " = " + o.placeholder + eol;
+  }
+  // A section per group, in the Settings page's order (settings of an unknown group last).
+  std::vector<std::string> ids;
+  for (const Group *g : gs) ids.push_back(g->id);
+  for (const Entry *e : es)
+    if (std::find(ids.begin(), ids.end(), e->def.group) == ids.end()) ids.push_back(e->def.group);
+  for (const std::string &id : ids) {
+    const Group *g = nullptr;
+    for (const Group *x : gs)
+      if (x->id == id) g = x;
+    bool any = false;
+    for (const Entry *e : es)
+      if (e->def.group == id && !e->def.session) any = true;
+    if (!any) continue;
+    out += eol + "# " + std::string(88, '-') + eol + "[" + id + "]" + eol;
+    if (g) comment(out, std::string(g->title) + ": " + g->tip, eol);
+    for (const Entry *e : es) {
+      const Def &d = e->def;
+      if (d.group != id || d.session) continue;
+      out += eol;
+      std::string head = labelOf(d) + ": " + d.tip;
+      if (d.advanced) head += " (Advanced.)";
+      if (d.restart) head += " (Takes effect after a restart.)";
+      comment(out, head, eol);
+      if (d.type == Type::Secret) {
+        out += "# " + d.key + ": set it in [secrets] at the top." + eol;
+        continue;
+      }
+      const bool atDefault = o.example || atDefaultLocked(*e);
+      switch (d.type) {
+        case Type::Bool: comment(out, "on or off.", eol); break;
+        case Type::Int:
+          comment(out, std::to_string(d.min) + " to " + std::to_string(d.max) + (d.unit.empty() ? "" : " " + d.unit) +
+                           (d.step > 1 ? ", in steps of " + std::to_string(d.step) : "") + ".",
+                  eol);
+          break;
+        case Type::Enum:
+          comment(out, "One of:", eol);
+          for (const Option &op : d.options)
+            comment(out, op.value + " = " + (blank(op.label) ? op.value : std::string(op.label)) +
+                             (blank(op.tip) ? "" : ". " + std::string(op.tip)),
+                    eol, "  ");
+          break;
+        case Type::StringList:
+          comment(out, "A list: the items separated by commas.", eol);
+          break;
+        case Type::Text:
+          comment(out, "Text on one line: write a new line as \\n (and a backslash as \\\\).", eol);
+          break;
+        default:
+          comment(out, "Text, at most " + std::to_string(d.maxLen) + " characters.", eol);
+          break;
+      }
+      if (!atDefault) {
+        const std::string dv = valueText(*e, true);
+        if (d.type != Type::Text) comment(out, "Default: " + (dv.empty() || dv == "\"\"" ? std::string("(empty)") : dv), eol);
+      }
+      out += (atDefault ? "# " : "") + d.key + " = " + valueText(*e, atDefault) + eol;
+    }
+  }
+  return out;
+}
+
+IniFile parseIni(const std::string &text) {
+  IniFile f;
+  std::string section;
+  size_t a = 0;
+  if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) a = 3;  // a UTF-8 BOM (Notepad)
+  int n = 0;
+  while (a <= text.size()) {
+    size_t b = text.find('\n', a);
+    if (b == std::string::npos) b = text.size();
+    std::string line = text.substr(a, b - a);
+    a = b + 1;
+    n++;
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const std::string t = trim(line);
+    if (t.empty() || t[0] == '#' || t[0] == ';') {
+      if (b == text.size()) break;
+      continue;
+    }
+    if (t[0] == '[') {
+      if (t.back() != ']' || t.size() < 3) f.errors.push_back("line " + std::to_string(n) + ": a section name needs [ and ].");
+      else section = trim(t.substr(1, t.size() - 2));
+    } else {
+      const size_t eq = t.find('=');
+      if (eq == std::string::npos || !eq || trim(t.substr(0, eq)).empty()) {
+        f.errors.push_back("line " + std::to_string(n) + ": not a setting (a setting is written as key = value).");
+      } else {
+        IniEntry e;
+        e.section = section;
+        e.key = trim(t.substr(0, eq));
+        e.value = trim(t.substr(eq + 1));
+        e.line = n;
+        f.entries.push_back(e);
+      }
+    }
+    if (b == text.size()) break;
+  }
+  return f;
+}
+
+IniCheck Registry::checkIni(const IniFile &f, const std::string &placeholder) const {
+  IniCheck c;
+  c.errors = f.errors;
+  std::vector<std::string> seen;
+  std::lock_guard<std::mutex> l(mtx_);
+  for (const IniEntry &e : f.entries) {
+    const std::string at = "line " + std::to_string(e.line) + ": ";
+    std::string key = e.key;
+    auto it = entries_.find(key);
+    if (it == entries_.end() && !e.section.empty()) {  // a short name inside its own section
+      it = entries_.find(e.section + "." + e.key);
+      if (it != entries_.end()) key = e.section + "." + e.key;
+    }
+    if (it == entries_.end()) {
+      c.errors.push_back(at + "there's no setting called '" + e.key + "'.");
+      continue;
+    }
+    const Def &d = it->second.def;
+    if (d.session) {
+      c.errors.push_back(at + key + " lasts only until a restart, so it can't be set here.");
+      continue;
+    }
+    if (std::find(seen.begin(), seen.end(), key) != seen.end()) {
+      c.errors.push_back(at + key + " is set twice.");
+      continue;
+    }
+    seen.push_back(key);
+    if (!placeholder.empty() && e.value.find(placeholder) != std::string::npos) {
+      c.errors.push_back(at + key + " still says " + placeholder + ": put the real " +
+                         (d.type == Type::Secret ? "password or key" : "value") + " there, or a # in front of the line.");
+      continue;
+    }
+    std::string v = unquote(e.value);
+    if (d.type == Type::Text) v = unescapeText(v);
+    std::string err, canon;
+    if (!validateLocked(it->second, v, &err, &canon)) {
+      c.errors.push_back(at + err);
+      continue;
+    }
+    c.values.emplace_back(key, canon);
+  }
+  if (!c.ok()) c.values.clear();
+  return c;
+}
+
+std::vector<std::string> Registry::applyIni(const IniCheck &c) {
+  std::vector<std::string> done;
+  if (!c.ok()) return done;
+  for (const auto &kv : c.values)
+    if (set(kv.first, kv.second)) done.push_back(kv.first);
+  return done;
+}
+
 }  // namespace settings

@@ -95,7 +95,7 @@ void post(evlog::Type type, int32_t a, int32_t b, int32_t c, uint32_t d, uint32_
   if (name) strncpy(ev.name, name, sizeof ev.name - 1);
   if (detail) strncpy(ev.detail, detail, sizeof ev.detail - 1);
 
-  soundEvent(type, a, b);  // immediately, from the task where it happened
+  soundEvent(type, a, b, c);  // immediately, from the task where it happened
   if (!mtx) return;
   Lock l;
   counters.apply(ev);

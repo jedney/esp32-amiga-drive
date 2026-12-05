@@ -15,11 +15,11 @@ void output(gpio_num_t pin, int level) {
 }  // namespace
 
 namespace {
-bool rfidClaimed = false, activityClaimed = false;
+bool rfidClaimed = false, activityClaimed = false, ampClaimed = false;
 }
 
 void idle() {
-  output(AMP_SD, 0);    // amplifier off: no hiss or pops until the sound driver runs
+  if (!ampClaimed) output(AMP_SD, 0);  // amplifier off: no hiss or pops until the sound driver runs
   if (!activityClaimed) {  // drive light off. Not output(): gpio_config reserves the pin, and LEDC
     gpio_set_level(ACTIVITY_LED, 0);  // would then warn that another driver has it
     gpio_set_direction(ACTIVITY_LED, GPIO_MODE_OUTPUT);
@@ -32,5 +32,6 @@ void idle() {
 
 void claimRfid() { rfidClaimed = true; }
 void claimActivityLed() { activityClaimed = true; }
+void claimAmp() { ampClaimed = true; }
 
 }  // namespace pins

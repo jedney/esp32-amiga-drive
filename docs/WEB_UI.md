@@ -36,7 +36,7 @@ pages/                one module per page; page.js is the base class:
                         drive.js (DF0:), library.js (Library), collections.js (Collections), library-shared.js (their requesters:
                         chooseTitle, pickCollection, pickDisks, offerCollections), labels.js (Labels: the gallery, the label editor and its three ways, bulk making, printing), rfid.js (RFID Tags: the reader, the link
                         wizard, the tag list), storage.js (Storage), console.js (Console),
-                        settings.js + settings-panels.js (Settings), trash.js (Trashcan), maintenance.js (Maintenance: backups, restores, firmware
+                        settings.js + settings-panels.js (Settings), trash.js (Trashcan), maintenance.js (Maintenance: backups, restores, the unattend.ini setup file, firmware
                         updates, factory reset; its readers of a .bin header and a backup's manifest are exported), about.js (About)
 css/                  layers.css (the order), reset, tokens, base, components, themes, print
 fonts/                Topaz Unicode (WOFF2, Latin-1 subset) and LICENSE.txt
@@ -55,9 +55,9 @@ d.tip = "How loud the drive sounds are.";   // required (a literal): the registr
 d.type = settings::Type::Int; d.def = "60"; d.min = 0; d.max = 100; d.unit = "%";
 settings::registry().add(d);
 ```
-A new group: `registry().addGroup({"sound", "Sound", "<tip>", "<icon>", order})`. Gadgets by type: bool → check gadget; int → slider + number; enum → cycle gadget (≤ 4 options) or a select; string → text field; text → text area; secret → password field with a set/not set badge and Clear; list → an editable list. `advanced` hides it behind "Show advanced settings"; `restart` and `session` show badges.
+A new group: `registry().addGroup({"sound", "Sound", "<tip>", "<icon>", order})`. The setting also appears in `unattend.ini` (DESIGN §20) with its label, tip and choices, by itself: **regenerate `firmware/unattend-example.ini`** with `tools/make_unattend_example.py --host <drive>` once the firmware is on the board (W63 checks it). Gadgets by type: bool → check gadget; int → slider + number; enum → cycle gadget (≤ 4 options) or a select; string → text field; text → text area; secret → password field with a set/not set badge and Clear; list → an editable list. `advanced` hides it behind "Show advanced settings"; `restart` and `session` show badges.
 
-A group can have a **panel** above its generic form (`pages/settings-panels.js`, `PANELS[group] = {skip, build(box, form)}`): Wi-Fi (status, scan and join, forget), Network access (an allowlist editor that shows each range's meaning and warns before this browser would be locked out), Sound (a note), Drive (a warning under eject gaps below 1000 ms), Time (the drive's clock), Touch logo (status, live meter, Calibrate wizard, sensitivity, test mode) and Lights (a lamp that mirrors the drive light, Flash the drive light). `skip` lists keys the panel draws itself, left out of the form (`<ard-settings-form skip="net.allow">`). `build()` returns `{show(page)}`, run each time the tab is shown; `form.field(key)` gives a setting's `<ard-field>` once the form fires `rendered`.
+A group can have a **panel** above its generic form (`pages/settings-panels.js`, `PANELS[group] = {skip, build(box, form)}`): Wi-Fi (status, scan and join, forget), Network access (an allowlist editor that shows each range's meaning and warns before this browser would be locked out), Sound (Try it buttons that play the spinning, one step, a long seek and a disk swap through `POST /api/sound/test`; a note when the drive is silent and why), Drive (a warning under eject gaps below 1000 ms), Time (the drive's clock), Touch logo (status, live meter, Calibrate wizard, sensitivity, test mode) and Lights (a lamp that mirrors the drive light, Flash the drive light). `skip` lists keys the panel draws itself, left out of the form (`<ard-settings-form skip="net.allow">`). `build()` returns `{show(page)}`, run each time the tab is shown; `form.field(key)` gives a setting's `<ard-field>` once the form fires `rendered`.
 
 To veto a change in the page (a warning first), register a save check:
 ```js
@@ -113,6 +113,7 @@ In the page: `this.watch('sd.freeMB', free => …)`. A live meter gives the prov
 - [ ] Fixtures in `tools/webdev_fixtures/` for every new GET endpoint (no real network names, addresses or MACs: the repository is public).
 - [ ] Endpoints and WebSocket messages documented in `docs/web-api.md`.
 - [ ] A `tools/webtest.py` check (TEST_PLAN W…).
+- [ ] A new or changed setting: `firmware/unattend-example.ini` made again (`tools/make_unattend_example.py`; W63).
 
 ## 3. Look
 

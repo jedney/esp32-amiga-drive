@@ -46,14 +46,15 @@ constexpr gpio_num_t SD_D2 = GPIO_NUM_39;
 constexpr gpio_num_t SD_DET = GPIO_NUM_38;
 
 // Puts the peripherals that have no driver yet into a defined, quiet state: amplifier shut down,
-// RC522 powered down and deselected, the drive light off. Called first
-// thing at boot, and by the bring-up tests when they finish; a driver takes its pins over when it
-// starts. TOUCH_LOGO is left alone: the touch driver sets it up, with no pull-up or pull-down. The
+// RC522 powered down and deselected, the drive light off. Called first thing at boot; a driver
+// takes its pins over when it starts. TOUCH_LOGO is left alone: the touch driver sets it up, with no pull-up or pull-down. The
 // SD card's pins are left alone too: the board's pull-ups hold them idle until sdcard.* starts.
 void idle();
 // The RFID driver (rfid.*) owns RFID_RST and RFID_SS from now on: idle() leaves them alone.
 void claimRfid();
 // The drive light (activity_led.*) owns ACTIVITY_LED from now on: idle() leaves it alone.
 void claimActivityLed();
+// The sound output (audio_out.*) owns AMP_SD from now on: idle() leaves it alone.
+void claimAmp();
 
 }  // namespace pins

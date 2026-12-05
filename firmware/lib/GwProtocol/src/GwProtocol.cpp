@@ -300,6 +300,7 @@ uint8_t Device::seek(int cyl) {
     const int steps = physCyl_;
     const uint32_t t0 = p_.micros();
     cyl_ = physCyl_;
+    if (steps) emit(Ev::SeekStart, steps, 0, steps, delays_.step_delay);
     stepTo(0);
     initialised_ = true;
     if (steps) emit(Ev::Seek, steps, 0, steps, delays_.step_delay, p_.micros() - t0);
@@ -309,6 +310,7 @@ uint8_t Device::seek(int cyl) {
   if (cyl == cyl_) return ACK_OKAY;
   const int from = cyl_, steps = cyl > cyl_ ? cyl - cyl_ : cyl_ - cyl;
   const uint32_t t0 = p_.micros();
+  emit(Ev::SeekStart, from, cyl, steps, delays_.step_delay);
   stepTo(cyl);
   emit(Ev::Seek, from, cyl, steps, delays_.step_delay, p_.micros() - t0);
   settleUntilUs_ = p_.micros() + (uint32_t)delays_.seek_settle * 1000u;

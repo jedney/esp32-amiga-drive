@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W62).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W68).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -27,6 +27,7 @@ import requests
 import websocket
 
 TIMEOUT = 10
+SECRETS = "\r\n[secrets]\r\n"  # unattend.ini's passwords section (the header names [secrets] too)
 DP2 = "dp5.2_2.adf"  # Deluxe Paint's second disk, on the SD card; its folder follows the collection's name, which the user may change
 TA = "/images/filea/test_a.adf"  # the writable test copies, in their collections' folders
 TB = "/images/savetest/test_b.adf"
@@ -1717,7 +1718,7 @@ class T:
             self.drop_label_coll(disk, coll)
 
     # ------------------------------------------------------------ front panel
-    TOUCH_KEYS = ("touch.thresh", "touch.calThresh", "touch.quality", "touch.hold", "touch.enabled", "touch.lockMs",
+    TOUCH_KEYS = ("touch.calCycles", "touch.thresh", "touch.calThresh", "touch.quality", "touch.hold", "touch.enabled", "touch.lockMs",
                   "touch.tapMs")
 
     def touch_save(self):
@@ -2331,13 +2332,343 @@ class T:
         check(i["fw"] == before["fw"] and i["uptimeS"] >= before["uptimeS"], "the drive changed or restarted")
         return f"not firmware: {j['message'][:50]}…; damaged: {j3['message'][:50]}…"
 
+    # ------------------------------------------------------------ unattend.ini
+    @staticmethod
+    def ini_lines(text):
+        """{key: (active, value, line number)} and the order of [sections] in an unattend.ini."""
+        keys, sections = {}, []
+        for n, raw in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+            line = raw.strip()
+            if line.startswith("[") and line.endswith("]"):
+                sections.append(line[1:-1])
+                continue
+            active = not line.startswith("#")
+            body = line if active else line[1:].strip()
+            if " = " not in body:
+                continue
+            k, v = body.split(" = ", 1)
+            if "." in k and " " not in k:
+                keys.setdefault(k, []).append((active, v, n))
+        return keys, sections
+
+    def W63(self):
+        """unattend.ini: secrets first as {PASSWORD}, every setting once, defaults commented, tab order; the example is current"""
+        r = self.get("/api/settings/unattend.ini")
+        check(r.status_code == 200 and 'filename="unattend.ini"' in r.headers.get("Content-Disposition", ""), f"ini {r.status_code}")
+        text = r.content.decode("utf-8")
+        check("\r\n" in text, "not CRLF")
+        check("FORMATS THE SD CARD" in text and "{PASSWORD}" in text.split(SECRETS)[0], "the header lacks the warning or instructions")
+        keys, sections = self.ini_lines(text)
+        schema = self.get("/api/settings").json()
+        groups = [g["id"] for g in sorted(schema["groups"], key=lambda g: g.get("order", 0))]
+        check(sections[0] == "secrets", f"first section {sections[0]}")
+        check(sections[1:] == [g for g in groups if any(s["group"] == g and not s.get("session") for s in schema["settings"])],
+              f"sections {sections[1:]}, groups {groups}")
+        secrets_part = text.split(SECRETS)[1].split("\n[")[0]
+        for s in schema["settings"]:
+            k = s["key"]
+            if s.get("session"):
+                check(k not in keys, f"session setting {k} in the file")
+                continue
+            check(k in keys and len(keys[k]) == 1, f"{k}: {len(keys.get(k, []))} lines")
+            active, v, _ = keys[k][0]
+            if s["type"] == "secret":
+                check(v == "{PASSWORD}" and k in secrets_part, f"{k} isn't a {{PASSWORD}} in [secrets]")
+                check(active == bool(s["value"].get("set")), f"{k}: active {active}, set {s['value']}")
+            else:
+                check(active == (s["value"] != s.get("default")), f"{k}: active {active}, value {s['value']!r}, default {s.get('default')!r}")
+        ex = self.get("/api/settings/unattend.ini", params={"example": "1"}).content.replace(b"\r\n", b"\n")
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "unattend-example.ini")
+        have = open(path, "rb").read().replace(b"\r\n", b"\n")
+        check(ex == have, "firmware/unattend-example.ini is out of date: run tools/make_unattend_example.py")
+        exkeys, _ = self.ini_lines(ex.decode())
+        check(not any(a for v in exkeys.values() for a, _, _ in v), "the example has an active line")
+        active = sum(1 for v in keys.values() if v[0][0])
+        return f"{len(keys)} settings, {active} set on this drive, {len(sections) - 1} sections; the example is current"
+
+    def W64(self):
+        """unattended setup: ignored on a set-up drive; a mistake changes nothing (unattend.log); applied, card formatted"""
+        import io
+        import tarfile
+        if not self.get("/api/storage").json().get("sd", {}).get("mounted"):
+            raise Fail("needs the SD card")
+        set0 = self.settings_view()
+        ssid = set0.get("wifi.ssid")
+        check(ssid, "the drive isn't on Wi-Fi")
+        # Passwords from a backup with secrets: kept in memory only, never printed or written to disk.
+        sec = json.load(tarfile.open(fileobj=io.BytesIO(self.s.get(self.base + "/api/backup", params={"parts": "settings,secrets"},
+                                                                    timeout=60).content)).extractfile("settings.json"))
+        check("wifi.pass" in sec, "no Wi-Fi password in the backup")
+        # The card's disk images, to put back afterwards (the setup formats the card).
+        sd_images = [(d["path"], self.s.get(self.base + f"/api/disks/{d['id']}/image", timeout=60).content)
+                     for d in self.get("/api/disks").json()["disks"] if d["location"] == "sd" and not d["missing"]]
+        ini = self.get("/api/settings/unattend.ini").content.decode("utf-8")
+        for k in ("wifi.pass", "labels.key"):
+            if f"\n{k} = {{PASSWORD}}" in ini:
+                ini = ini.replace(f"\n{k} = {{PASSWORD}}", f"\n{k} = {sec[k]}")
+        check(not any(not ln.startswith("#") and "{PASSWORD}" in ln for ln in ini.split(SECRETS)[1].split("\r\n")),
+              "a password not filled in")
+        bad = ini + "drive.bogus = 1\r\n"
+        bad_line = bad.count("\n")
+        H = {"X-ARD": "1", "Content-Type": "application/octet-stream"}
+
+        def put_ini(text):
+            self.send("DELETE", "/api/storage/sd/files?path=/unattend.ini")
+            r = self.s.put(self.base + "/api/storage/sd/file", params={"path": "/unattend.ini"}, data=text.encode(), headers=H, timeout=30)
+            check(r.status_code == 201, f"put unattend.ini {r.status_code} {r.text[:200]}")
+
+        def back_online(timeout=180):
+            end = time.time() + timeout
+            while time.time() < end:
+                try:
+                    return self.s.get(self.base + "/api/info", timeout=3).json()
+                except Exception:
+                    time.sleep(3)
+            raise Fail("the drive didn't come back on the network")
+
+        def sd_root():
+            return [e["name"] for e in self.get("/api/storage/sd/files", params={"dir": "/"}).json()["entries"]]
+
+        try:
+            # (a) A drive that is set up ignores it, and warns.
+            put_ini(bad)
+            up = self.uptime()
+            check(self.send("POST", "/api/system/restart").status_code == 200, "restart")
+            self.wait_restart(up)
+            u = self.get("/api/unattend").json()
+            check(u["ignored"] is True, f"not ignored: {u}")
+            check("unattend.ini" in sd_root() and "unattend.log" not in sd_root(), f"the card changed: {sd_root()}")
+            # (b) Not set up, with a mistake: nothing changes; unattend.log says why.
+            r = self.send("POST", "/api/system/factory-reset", {"confirm": "RESET", "scope": "settings"})
+            check(r.status_code == 200, f"factory reset {r.status_code}")
+            time.sleep(30)
+            out = self.uart_line("unattend", 2)
+            check("not set up yet" in out and "drive.bogus" in out and f"line {bad_line}" in out, f"unattend on the UART: {out[-400:]}")
+            out = self.uart_line("ls sd:/", 2)
+            check("unattend.log" in out and "unattend.ini" in out, f"ls sd:/ {out[-300:]}")
+            self.uart_line(f"wifi join {ssid} {sec['wifi.pass']}", 1)
+            back_online()
+            time.sleep(3)
+            log = self.get("/api/storage/sd/file", params={"path": "/unattend.log"}).text
+            check("NOT applied" in log and f"line {bad_line}: there's no setting called 'drive.bogus'" in log, f"unattend.log: {log[:300]}")
+            rep = self.get("/api/unattend").json()["report"]
+            check(rep and rep["ok"] is False and not rep["applied"], f"failed report {rep}")
+            # (c) Not set up, the file right: applied, the card formatted, restarted with every setting as before.
+            put_ini(ini)
+            r = self.send("POST", "/api/system/factory-reset", {"confirm": "RESET", "scope": "settings"})
+            check(r.status_code == 200, f"factory reset {r.status_code}")
+            time.sleep(20)
+            i = back_online(240)
+            time.sleep(8)
+            set1 = self.settings_view()
+            diff = sorted(k for k in set0 if set0[k] != set1.get(k))
+            check(not diff, f"settings differ after the setup: {diff}")
+            rep = self.get("/api/unattend").json()
+            check(rep["report"] and rep["report"]["ok"] and rep["report"]["formatted"] and not rep["ignored"], f"report {rep}")
+            check(self.get("/api/unattend").json()["report"] is None, "the report shown twice")
+            root = sd_root()
+            check("unattend.ini" not in root and "unattend.log" not in root and "amiga" in root, f"the card after: {root}")
+            return f"ignored when set up; line {bad_line} refused with nothing changed; applied {len(rep['report']['applied'])} settings, card formatted (firmware {i['fw']})"
+        finally:
+            # (d) The card's images back, then a rescan finds them.
+            try:
+                if "unattend.ini" in sd_root():
+                    self.send("DELETE", "/api/storage/sd/files?path=/unattend.ini")
+                for p, data in sd_images:
+                    rel = p[len("sd:"):]
+                    self.s.put(self.base + "/api/storage/sd/file", params={"path": rel}, data=data, headers=H, timeout=60)
+                self.send("POST", "/api/storage/rescan")
+                time.sleep(10)
+                self.console("library rescan")
+                time.sleep(5)
+            except Exception as e:
+                print(f"  (W64 cleanup: {e})")
+
+    # ------------------------------------------------------------ drive sounds
+    SOUND_KEYS = ("sound.volume", "sound.mute", "sound.motor", "sound.spinWhen", "sound.spinVol", "sound.step",
+                  "sound.insert", "sound.eject")
+
+    def sound(self):
+        r = self.get("/api/sound")
+        check(r.status_code == 200, f"GET /api/sound {r.status_code}")
+        return r.json()
+
+    def sound_save(self):
+        return {k: self.setting(k)["value"] for k in self.SOUND_KEYS}
+
+    def sound_defaults(self):
+        self.patch({"sound.volume": 60, "sound.mute": False, "sound.motor": True, "sound.spinWhen": "motor",
+                    "sound.spinVol": 50, "sound.step": True, "sound.insert": True, "sound.eject": True})
+
+    def wait_sound(self, cond, timeout=5, why="sound state"):
+        end = time.time() + timeout
+        while True:
+            s = self.sound()
+            if cond(s):
+                return s
+            if time.time() > end:
+                raise Fail(f"{why} never came: {s}")
+            time.sleep(0.1)
+
+    def W65(self):
+        """drive sounds API: each test sound counted; muted or volume 0 keeps the amplifier asleep; bad input"""
+        before = self.sound_save()
+        try:
+            self.sound_defaults()
+            s = self.sound()
+            check(s["ok"], f"no sound hardware: {s}")
+            check(s["audible"], f"not audible at the defaults: {s}")
+            plays = [({"what": "step"}, {"steps": 1}), ({"what": "seek", "steps": 10}, {"steps": 10}),
+                     ({"what": "insert"}, {"inserts": 1}), ({"what": "eject"}, {"ejects": 1}),
+                     ({"what": "swap"}, {"ejects": 1, "inserts": 1})]
+            for body, rise in plays:
+                a = self.sound()["counts"]
+                r = self.send("POST", "/api/sound/test", body)
+                check(r.status_code == 200 and r.json()["ok"] and r.json()["audible"], f"{body}: {r.status_code} {r.text[:200]}")
+                b = self.wait_sound(lambda x: all(x["counts"][k] - a[k] >= n for k, n in rise.items()), why=f"{body} counted")["counts"]
+                check(all(b[k] - a[k] == rise.get(k, 0) for k in ("steps", "inserts", "ejects")), f"{body}: {a} -> {b}")
+            self.wait_sound(lambda x: x["amp"], why="the amplifier on")
+            check(self.send("POST", "/api/sound/test", {"what": "spin"}).status_code == 200, "spin")
+            self.wait_sound(lambda x: x["spin"] == "running", why="the test spin")
+            self.wait_sound(lambda x: x["spin"] != "running", timeout=6, why="the test spin's end")
+            # Muted, then volume 0: the amplifier goes to sleep at once, and a test plays nothing.
+            for change in ({"sound.mute": True}, {"sound.volume": 0}):
+                self.patch(change)
+                self.wait_sound(lambda x: not x["amp"] and not x["audible"], timeout=2, why=f"{change}: the amplifier asleep")
+                a = self.sound()["counts"]
+                r = self.send("POST", "/api/sound/test", {"what": "seek", "steps": 5})
+                check(r.status_code == 200 and not r.json()["audible"], f"{change}: {r.text[:200]}")
+                end = time.time() + 1.5
+                while time.time() < end:
+                    check(not self.sound()["amp"], f"{change}: the amplifier woke up")
+                    time.sleep(0.1)
+                check(self.sound()["counts"]["steps"] - a["steps"] == 5, f"{change}: not counted")
+                self.sound_defaults()
+            j = self.error_shape(self.send("POST", "/api/sound/test", {"what": "bogus"}), 400, "invalid")
+            self.error_shape(self.send("POST", "/api/sound/test", {"what": "seek", "steps": 99}), 400, "invalid")
+            self.error_shape(self.send("POST", "/api/sound/test", {"what": "seek", "steps": "x"}), 400, "invalid")
+            d = self.sound()["counts"]
+            check(d["dropped"] == 0, f"sounds dropped: {d}")
+            return f"step, seek 10, insert, eject, swap and spin counted; muted and volume 0 silent; '{j['message']}'"
+        finally:
+            self.patch(before)
+
+    def sound_disk_set(self):
+        for s in self.get("/api/sets").json()["sets"]:
+            if len(s["disks"]) >= 2 and not s["blocked"]:
+                return s["name"]
+        raise Fail("needs a collection of two or more disks that are all there (Deluxe Paint on the SD card)")
+
+    def W66(self):
+        """drive sounds: next disk = eject, pause (at least the eject gap, or the eject sound + 350 ms), insert; remove = eject only"""
+        before, gap = self.sound_save(), self.setting("drive.gapMs")["value"]
+        name = self.sound_disk_set()
+        try:
+            self.sound_defaults()
+            self.insert(name, 0)
+            self.wait_drive(lambda d: d["set"] == name and d["present"], timeout=20)
+            time.sleep(1.5)
+            out = []
+            for g, least in ((1500, 1500), (300, 600 + 350)):
+                self.patch({"drive.gapMs": g})
+                a = self.sound()
+                check(self.send("POST", "/api/drive/next").status_code == 200, "next")
+                self.wait_drive(lambda d: d["present"] and d["disk"] == 2, timeout=20)
+                b = self.wait_sound(lambda x: x["counts"]["inserts"] > a["counts"]["inserts"], why="the insert")
+                check(b["counts"]["ejects"] - a["counts"]["ejects"] == 1, f"gap {g}: ejects {a['counts']} -> {b['counts']}")
+                check(b["counts"]["inserts"] - a["counts"]["inserts"] == 1, f"gap {g}: inserts {a['counts']} -> {b['counts']}")
+                pause = b["lastInsertMs"] - b["lastEjectMs"]
+                check(pause >= least, f"gap {g}: the insert sound came {pause} ms after the eject (at least {least})")
+                out.append(f"gap {g}: {pause} ms")
+                self.insert(name, 0)
+                self.wait_drive(lambda d: d["set"] == name and d["disk"] == 1 and d["present"], timeout=20)
+                time.sleep(2)
+            a = self.sound()["counts"]
+            check(self.send("POST", "/api/drive/eject").status_code == 200, "eject")
+            self.wait_drive(lambda d: not d["present"])
+            time.sleep(2.5)
+            b = self.sound()["counts"]
+            check(b["ejects"] - a["ejects"] == 1 and b["inserts"] == a["inserts"], f"remove: {a} -> {b}")
+            return "; ".join(out) + "; remove: one eject, no insert"
+        finally:
+            self.patch(before)
+            self.patch({"drive.gapMs": gap})
+            self.restore_drive()
+
+    def gw_read_in_background(self, tracks):
+        out = os.path.join(tempfile.mkdtemp(), "sound.adf")
+        result = {}
+
+        def go():
+            try:
+                self.run_gw(f'read --format amiga.amigados --tracks "{tracks}" "{out}"')
+            except Exception as e:
+                result["error"] = e
+
+        t = threading.Thread(target=go)
+        t.start()
+        return t, result
+
+    def W67(self):
+        """drive sounds: every head step gw makes is a step sound (the controller's step count), none dropped"""
+        if not self.gw:
+            raise Fail("needs --gw \"<command that runs gw>\" (the Greaseweazle tools) and the emulator closed")
+        before = self.sound_save()
+        try:
+            self.sound_defaults()
+            self.restore_drive()
+            a, sa = self.get("/api/drive/stats").json(), self.sound()["counts"]
+            self.run_gw('read --format amiga.amigados --tracks "c=0-9" "' + os.path.join(tempfile.mkdtemp(), "w67.adf") + '"')
+            self.run_gw('read --format amiga.amigados --tracks "c=40-45" "' + os.path.join(tempfile.mkdtemp(), "w67b.adf") + '"')
+            time.sleep(0.5)
+            b, sb = self.get("/api/drive/stats").json(), self.sound()["counts"]
+            steps, heard = b["steps"] - a["steps"], sb["steps"] - sa["steps"]
+            check(steps >= 30, f"gw moved the head only {steps} steps")
+            check(heard == steps, f"{steps} steps, {heard} step sounds")
+            check(sb["dropped"] == sa["dropped"], f"dropped {sa['dropped']} -> {sb['dropped']}")
+            check(sb["underruns"] == sa["underruns"], f"underruns {sa['underruns']} -> {sb['underruns']}")
+            return f"{steps} steps, {heard} step sounds; NoClickSteps {b['noClickSteps'] - a['noClickSteps']} (silent); none dropped"
+        finally:
+            self.patch(before)
+
+    def W68(self):
+        """drive sounds: the spin runs with the motor (off with only a disk in); 'whenever a disk is in' idles; no disk, no spin"""
+        if not self.gw:
+            raise Fail("needs --gw \"<command that runs gw>\" (the Greaseweazle tools) and the emulator closed")
+        before = self.sound_save()
+        try:
+            self.sound_defaults()
+            self.restore_drive()
+            time.sleep(1)
+            s = self.sound()
+            check(s["disk"] and s["spin"] == "off", f"a disk in, no motor: {s}")
+            t, res = self.gw_read_in_background("c=0-20")
+            seen = set()
+            while t.is_alive():
+                x = self.sound()
+                seen.add((x["spin"], x["motor"]))
+                time.sleep(0.1)
+            t.join()
+            if "error" in res:
+                raise res["error"]
+            check(("running", True) in seen, f"the spin never ran with the motor: {seen}")
+            self.wait_sound(lambda x: x["spin"] == "off" and not x["motor"], timeout=3, why="the spin off after gw")
+            self.patch({"sound.spinWhen": "inserted"})
+            self.wait_sound(lambda x: x["spin"] == "idle", timeout=2, why="idle with a disk in")
+            check(self.send("POST", "/api/drive/eject").status_code == 200, "eject")
+            self.wait_sound(lambda x: x["spin"] == "off" and not x["disk"], timeout=3, why="off with no disk")
+            return f"motor: running ({len(seen)} states seen), off after; whenever in: idle, off when ejected"
+        finally:
+            self.patch(before)
+            self.restore_drive()
+
     @staticmethod
     def png_chunk(kind, data):
         import struct
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-ALL = [f"W{i}" for i in range(1, 63)]
+ALL = [f"W{i}" for i in range(1, 69)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 
@@ -2365,7 +2696,7 @@ def main():
     ap.add_argument("--uart", default="COM15", help="the UART console port, for W8")
     ap.add_argument("--loop", type=float, help="repeat W1-W7 for this many seconds")
     ap.add_argument("--fake-port", type=int, default=8089, help="the port of the pretend OpenAI server the label checks start (W47-W49)")
-    ap.add_argument("--gw", help='the command that runs the Greaseweazle tools, for W41 and W59 (e.g. "python gw.py")')
+    ap.add_argument("--gw", help='the command that runs the Greaseweazle tools, for W41, W59, W67 and W68 (e.g. "python gw.py")')
     a = ap.parse_args()
     host = a.host
     if host.endswith(".local"):  # resolve once: Windows mDNS lookups are slow

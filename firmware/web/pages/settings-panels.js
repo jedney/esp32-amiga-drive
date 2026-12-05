@@ -3,7 +3,7 @@
 // show() runs every time the tab is shown; watches made with page.watch() end when it's hidden.
 //   wifi   status, scan and join, forget the network
 //   net    this browser's address and an allowlist editor that warns before a lockout
-//   sound  a note that the speaker isn't fitted yet
+//   sound  Try it buttons (spinning, a step, a long seek, a disk swap); a note when it's silent
 //   drive  a warning under eject gaps FloppyBridge can miss
 //   time   the drive's clock and whether it's set
 //   touch  the touch logo: status, live meter, calibration wizard, sensitivity, test mode
@@ -203,10 +203,37 @@ const net = {
 };
 
 // ---------------------------------------------------------------- Sound, Drive, Time
+const SOUND_TESTS = [
+  ['spin', 'Spinning', 'Plays the disk spinning for 3 seconds, at the volume and loudness set below'],
+  ['step', 'One step', 'Plays one click of the head moving to the next track'],
+  ['seek', 'Long seek', 'Plays the head moving across 40 tracks, as when the computer jumps to another part of the disk'],
+  ['swap', 'Disk swap', 'Plays a disk coming out, the pause, and the next disk going in'],
+];
 const sound = {
   build(box) {
-    box.innerHTML = `<p class="note">The speaker isn't fitted yet: these settings are saved for when it is.</p>`;
-    return { show() {} };
+    box.innerHTML = `
+      <p class="snd-state note" hidden></p>
+      <h2>Try it</h2>
+      <div class="btn-row">${SOUND_TESTS.map(([w, label, tip]) =>
+        `<ard-button class="snd-test" data-what="${w}" tip="${esc(tip)}">${esc(label)}</ard-button>`).join('')}</div>
+      <h2 class="form-head">Settings</h2>`;
+    box.querySelectorAll('.snd-test').forEach(b => b.addEventListener('click', async () => {
+      try {
+        const r = await post('/api/sound/test', { what: b.dataset.what });
+        if (!r.audible) toast(r.message);
+      } catch (e) { toast(e.message, { level: 'error' }); }
+    }));
+    return {
+      show(page) {
+        page.watch('sound', s => {
+          if (!s) return;
+          const p = box.querySelector('.snd-state');
+          p.hidden = s.ok && s.audible;
+          p.textContent = !s.ok ? "The sound hardware isn't answering, so the drive is silent. Check the amplifier's wiring."
+            : 'The sound is muted or its volume is 0, so the drive is silent.';
+        });
+      },
+    };
   },
 };
 

@@ -24,6 +24,7 @@
 #include "settings_nvs.h"
 #include "drive_log.h"
 #include "media.h"
+#include "sound.h"
 #include "usb_dwc2.h"
 
 namespace gwdev {
@@ -82,7 +83,8 @@ struct MediaDrive : gw::Drive {
   }
 };
 
-// Drive operations -> the event log (which calls the sound hook and prints from the loop task).
+// Drive operations -> the event log (which calls the sound hook and prints from the loop task);
+// SeekStart straight to the sounds.
 struct Logger : gw::EventSink {
   void event(const gw::Event &e) override {
     using T = evlog::Type;
@@ -107,6 +109,8 @@ struct Logger : gw::EventSink {
       case gw::Ev::CommsReset: eventlog::post(T::CommsReset, e.a); break;
       case gw::Ev::Abandoned: eventlog::post(T::Abandoned, e.a); break;
       case gw::Ev::Params: eventlog::post(T::Params, e.a, e.b, e.c, e.d); break;
+      // Not logged: only the head-step sound needs it, as the steps start (a zero-wait post).
+      case gw::Ev::SeekStart: sound::seek(e.a, e.b, e.d); break;
     }
   }
 };
