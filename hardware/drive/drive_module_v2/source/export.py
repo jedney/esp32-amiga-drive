@@ -25,6 +25,7 @@ items = {
     'mod_rc522_tray': on_bed(rc522_tray()),
     'bench_fascia': face_down(fascia()),
     'bench_foot_x4': on_bed(bench_foot()),
+    'fit_coupon_holder': on_bed(coupon_holder()),   # floor down, as the holder
     'fit_coupon': on_bed(coupon()),
 }
 for name, man in items.items():

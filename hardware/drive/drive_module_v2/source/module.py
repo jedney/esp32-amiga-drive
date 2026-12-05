@@ -17,6 +17,9 @@ from cadlib import *
 # Fine coupon results, 2 Dec 2026 (PETG). Holes are sized by how they lie on the print bed:
 D_PRESS_V = 3.30    # pressed 3 mm pin, hole vertical when printed (coupon: good grip; 3.25 too tight, 3.35 wobbly)
 D_PRESS_H = 3.10    # pressed 3 mm pin, hole horizontal when printed, teardrop (coupon: good grip; 3.05 / 3.15 no)
+D_PRESS_H_SHORT = 3.03   # the same in a short hole (holder: 3 mm side walls, 4 mm rear wall): 3.10 was loose there;
+                         # 3.03 chosen from the holder hole coupon (6 Dec 2026)
+                         # (5 Dec 2026). The coupon's 6 mm wall gripped at 3.10; too tight can be reamed with a 3 mm drill
 D_RUN = 3.35        # a 3 mm pin turns in it (all running holes print vertical): one step over the press size
 SLOT_W = 3.10       # cam slot / guide slot width for 3 mm pins (coupon: runs freely)
 
@@ -231,10 +234,10 @@ def holder():
     # cam pin holes (press) through the side walls, along X
     for y in CAM_PIN_Y:
         for x0, x1 in ((HX0 - 0.1, HXI0 + 0.1), (HXI1 - 0.1, HX1 + 0.1)):
-            cuts.append(hole_x(y, CAM_PIN_ZL, D_PRESS_H / 2, x0, x1))   # teardrop, as on the coupon
+            cuts.append(hole_x(y, CAM_PIN_ZL, D_PRESS_H_SHORT / 2, x0, x1))   # teardrop, as on the coupon
     # guide pin holes (press) through the rear wall, along Y
     for x in GUIDE_PIN_X:
-        cuts.append(hole_y(x, GUIDE_PIN_ZL, D_PRESS_H / 2, H_RW0 - 0.1, H_RW1 + 0.1))
+        cuts.append(hole_y(x, GUIDE_PIN_ZL, D_PRESS_H_SHORT / 2, H_RW0 - 0.1, H_RW1 + 0.1))
     # arm pivot pin: press in the floor
     cuts.append(cyl_z(PIV[0], PIV[1], D_PRESS_V / 2, -1, H_FLOOR + 0.5))
     return h - union(cuts)
@@ -753,4 +756,30 @@ def coupon():
                 cuts.append(hole_y(x + dx, zw + 6.0, 0.6, PY - 1, PY + 0.6, tear=False))
     # orientation chamfer at the front-left corner
     cuts.append(prism_xy([(-1, -1), (5, -1), (-1, 5)], -1, WH + 1))
+    return c - union(cuts)
+
+# Holder hole coupon (5 Dec 2026): the holder's two horizontal press holes, as printed (floor down, teardrops up).
+# Wall A = a cam-pin wall (3 thick, holes 4.0 up, 9.5 tall), wall B = the rear wall (4 thick, holes 5.0 up, 9.0 tall),
+# on the holder's 2 mm floor. Five sizes in each, small -> large from the chamfered corner, marked 1-5 dots on top.
+CPN_H_SIZES = [3.03, 3.04, 3.05, 3.06, 3.07]
+
+
+def coupon_holder():
+    pitch, x0 = 6.5, 5.0
+    L = x0 * 2 + pitch * (len(CPN_H_SIZES) - 1)
+    ya0, ya1 = 0.0, 3.0                        # wall A (cam wall)
+    yb0, yb1 = 16.0, 20.0                      # wall B (rear wall): 13 apart, room for a 12 mm pin either side
+    c = union([box(0, L, ya0, yb1, 0, H_FLOOR),
+               box(0, L, ya0, ya1, 0, CAM_PIN_ZL + 1.5 + 4.0),
+               box(0, L, yb0, yb1, 0, H_RW_TOP)])
+    cuts = []
+    for i, d in enumerate(CPN_H_SIZES):
+        x = x0 + i * pitch
+        cuts.append(hole_y(x, CAM_PIN_ZL, d / 2, ya0 - 0.1, ya1 + 0.1))
+        cuts.append(hole_y(x, GUIDE_PIN_ZL, d / 2, yb0 - 0.1, yb1 + 0.1))
+        for k in range(i + 1):                 # dots on both wall tops
+            dx = (k - i / 2) * 1.1
+            for yc, top in (((ya0 + ya1) / 2, CAM_PIN_ZL + 5.5), ((yb0 + yb1) / 2, H_RW_TOP)):
+                cuts.append(cyl_z(x + dx, yc, 0.4, top - 0.4, top + 1))
+    cuts.append(prism_xy([(-1, -1), (3, -1), (-1, 3)], -1, 20))   # orientation chamfer: smallest hole this end
     return c - union(cuts)
