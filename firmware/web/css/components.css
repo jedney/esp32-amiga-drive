@@ -4,7 +4,8 @@
   ard-window {
     display: flex; flex-direction: column;
     background: var(--window);
-    box-shadow: var(--bevel-out), 4px 4px 0 rgb(0 0 0 / 0.25);
+    box-shadow: var(--bevel-out), var(--window-shadow);
+    border-radius: var(--radius);
     padding: var(--bw);
     min-width: 0;
     opacity: 1; translate: 0 0;
@@ -13,15 +14,17 @@
     @media (prefers-reduced-motion: reduce) { transition: none; }
 
     & > .win-titlebar {
+      flex: none;
       display: flex; align-items: center; gap: 6px;
       min-height: 24px; padding: 0 2px;
-      background: var(--pen-fill); color: var(--fill-text);
+      background: var(--titlebar-bg); color: var(--titlebar-text);
+      border-radius: var(--radius) var(--radius) 0 0;
     }
     & .win-title { flex: 0 1 auto; padding: 0 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     & .win-drag { flex: 1 1 auto; align-self: stretch; margin: 5px 0; }
     & .gadget {
       flex: none; width: 22px; height: 20px; position: relative;
-      background: var(--window); box-shadow: var(--bevel-out);
+      background: var(--gadget-bg); box-shadow: var(--bevel-out); border-radius: var(--radius);
     }
     & .gadget:active { box-shadow: var(--bevel-in); }
     & .gadget.close::after {  /* the close gadget: a dot in a box */
@@ -32,22 +35,23 @@
     }
     & .gadget.depth::before { left: 3px; top: 3px; background: var(--window); }
     & .gadget.depth::after { right: 3px; bottom: 3px; background: var(--pen-shine); }
-    & > .win-toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 8px 0; }
+    & .gadget.zoom { display: none; }  /* Workbench 2.0 and AmigaOS 4.1 (themes.css) */
+    & > .win-toolbar { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 8px 0; }
     & > .win-toolbar:empty { display: none; }
-    & > .win-body { padding: 12px; overflow: auto; min-width: 0; }
+    & > .win-body { flex: 1 1 auto; min-height: 0; min-width: 0; padding: 12px; overflow: auto; overscroll-behavior: contain; }
   }
 
   /* ---------------------------------------------------------------- buttons */
   .btn, ard-button > button {
     display: inline-flex; align-items: center; justify-content: center; gap: 6px;
     min-height: 28px; padding: 2px 12px;
-    background: var(--window); color: var(--pen-text);
-    box-shadow: var(--bevel-out);
+    background: var(--button-bg); color: var(--pen-text);
+    box-shadow: var(--bevel-out); border-radius: var(--radius);
     white-space: nowrap; user-select: none;
     -webkit-touch-callout: none;
   }
   .btn:active, ard-button > button:active:not([aria-disabled="true"]) {
-    box-shadow: var(--bevel-in); background: var(--pen-fill); color: var(--fill-text);
+    box-shadow: var(--bevel-in); background: var(--button-active-bg); color: var(--button-active-text);
   }
   ard-button { display: inline-flex; }
   ard-button[danger] > button { background: var(--danger); color: var(--danger-text); }
@@ -71,7 +75,7 @@
   input:user-invalid, textarea:user-invalid, .invalid :is(input, select, textarea) {
     outline: 2px solid var(--danger); outline-offset: 0;
   }
-  select { appearance: none; padding-right: 28px; box-shadow: var(--bevel-out); background: var(--window); cursor: pointer; }
+  select { appearance: none; padding-right: 28px; box-shadow: var(--bevel-out); background: var(--button-bg); cursor: pointer; }
   .select-wrap { position: relative; display: inline-flex; max-width: 100%; }
   .select-wrap::after { content: "▼"; position: absolute; right: 6px; top: 50%; translate: 0 -50%; pointer-events: none; font-size: 0.75em; }
   select option { background: var(--window); color: var(--pen-text); }
@@ -81,7 +85,7 @@
   ard-cycle > button {
     display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
     min-height: 28px; padding: 2px 12px 2px 6px;
-    background: var(--window); color: var(--pen-text); box-shadow: var(--bevel-out);
+    background: var(--button-bg); color: var(--pen-text); box-shadow: var(--bevel-out); border-radius: var(--radius);
     text-align: left;
   }
   ard-cycle > button:active { box-shadow: var(--bevel-in); }
@@ -94,7 +98,7 @@
   ard-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px; }
   ard-toggle .check {
     display: grid; place-items: center; flex: none;
-    width: 26px; height: 22px; background: var(--field); box-shadow: var(--bevel-out);
+    width: 26px; height: 22px; background: var(--field); box-shadow: var(--bevel-out); border-radius: var(--radius);
   }
   ard-toggle .check svg { width: 16px; height: 16px; visibility: hidden; color: var(--pen-text); }
   ard-toggle input:checked + .check svg { visibility: visible; }
@@ -104,6 +108,7 @@
   /* ---------------------------------------------------------------- sliders (proportional gadgets) */
   ard-slider { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
   ard-slider input[type="range"] { flex: 1 1 10rem; min-width: 8rem; }
+  ard-slider .slider-num { display: inline-flex; align-items: center; gap: 8px; flex: none; }   /* the number keeps its unit */
   ard-slider input[type="number"] { width: 6.5em; }
   input[type="range"] {
     appearance: none; -webkit-appearance: none; height: 22px; margin: 0; padding: 0 2px;
@@ -147,7 +152,7 @@
 
   /* ---------------------------------------------------------------- settings form */
   ard-settings-form { display: block; }
-  ard-settings-form .advanced-toggle { margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--pen-shadow); }
+  ard-settings-form .advanced { margin-top: 16px; }
   ard-settings-form .empty { padding: 8px 0; }
   .banner {
     display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap;
@@ -160,7 +165,8 @@
   .tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; border-bottom: var(--bw) solid var(--pen-shadow); }
   .tabs [role="tab"] {
     display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; margin-bottom: calc(-1 * var(--bw));
-    background: var(--window); box-shadow: var(--bevel-out); text-decoration: none;
+    background: var(--button-bg); box-shadow: var(--bevel-out); text-decoration: none;
+    border-radius: var(--radius) var(--radius) 0 0;
   }
   .tabs [role="tab"][aria-selected="true"] { background: var(--pen-fill); color: var(--fill-text); }
   .tabs [role="tab"] .icon { width: 16px; height: 16px; }
@@ -228,7 +234,8 @@
   .toast {
     pointer-events: auto; display: flex; align-items: flex-start; gap: 8px;
     padding: 8px 8px 8px 12px; width: 100%;
-    background: var(--window); box-shadow: var(--bevel-out), 3px 3px 0 rgb(0 0 0 / 0.3);
+    background: var(--window); box-shadow: var(--bevel-out), var(--window-shadow);
+    border-radius: var(--radius);
     border-left: 6px solid var(--pen-fill);
     opacity: 1; translate: 0 0; transition: opacity 200ms, translate 200ms;
     @starting-style { opacity: 0; translate: 0 8px; }
@@ -240,17 +247,21 @@
   /* ---------------------------------------------------------------- requesters */
   dialog.requester {
     max-width: min(32rem, calc(100vw - 2 * var(--gutter)));
+    max-height: calc(100dvh - 2 * var(--gutter));
     background: var(--window); color: var(--pen-text);
-    box-shadow: var(--bevel-out), 6px 6px 0 rgb(0 0 0 / 0.35);
+    box-shadow: var(--bevel-out), var(--window-shadow);
+    border-radius: var(--radius);
     padding: var(--bw);
     opacity: 1; scale: 1;
     transition: opacity 140ms, scale 140ms, overlay 140ms allow-discrete, display 140ms allow-discrete;
     @starting-style { opacity: 0; scale: 0.96; }
     @media (prefers-reduced-motion: reduce) { transition: none; }
   }
+  dialog.requester[open] { display: flex; flex-direction: column; }  /* title and buttons stay; the body scrolls */
+  dialog.requester .req-title, dialog.requester .req-buttons { flex: none; }
   dialog.requester::backdrop { background: var(--backdrop); }
-  dialog.requester .req-title { min-height: 24px; padding: 2px 8px; background: var(--pen-fill); color: var(--fill-text); }
-  dialog.requester .req-body { padding: 16px; display: grid; gap: 12px; text-wrap: pretty; }
+  dialog.requester .req-title { min-height: 24px; padding: 2px 8px; background: var(--titlebar-bg); color: var(--titlebar-text); border-radius: var(--radius) var(--radius) 0 0; }
+  dialog.requester .req-body { padding: 16px; display: grid; gap: 12px; text-wrap: pretty; min-height: 0; overflow: auto; overscroll-behavior: contain; }
   dialog.requester .req-body textarea { min-height: 6lh; }
   dialog.requester .req-buttons { display: flex; justify-content: space-between; gap: 12px; padding: 0 16px 16px; flex-wrap: wrap; }
   dialog.requester .req-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr)); gap: 8px; }
@@ -551,7 +562,6 @@
 
   /* ---------------------------------------------------------------- the setup wizard */
   dialog.wizard { width: min(36rem, calc(100vw - 2 * var(--gutter))); }
-  dialog.wizard .req-body { max-height: 70vh; overflow: auto; }
 
   /* ---------------------------------------------------------------- RFID Tags */
   .rfid-reader, .rfid-tags { display: grid; gap: 8px; margin-bottom: 16px; }

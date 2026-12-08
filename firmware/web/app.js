@@ -14,14 +14,15 @@ import './components/ard-led.js';
 import './components/ard-toast-stack.js';
 import './components/ard-dropzone.js';
 import './components/ard-empty.js';
-import { get, post } from './core/api.js';
+import { get, patch, post } from './core/api.js';
 import * as registry from './core/registry.js';
 import * as router from './core/router.js';
 import { store } from './core/store.js';
 import * as tips from './core/tips.js';
 import * as ws from './core/ws.js';
+import { iconHref } from './core/theme.js';
 import { offerWizard } from './core/wizard.js';
-import { busy, esc, formatBytes, icon, requester, toast } from './core/ui.js';
+import { busy, debounce, esc, formatBytes, icon, requester, toast } from './core/ui.js';
 
 const $ = s => document.querySelector(s);
 let current = null;      // the page instance on screen
@@ -36,6 +37,21 @@ function renderMenu() {
   nav.querySelector('.more').addEventListener('click', showMore);
   markCurrent(current?.id);
   updateChipTargets();
+  drawDf0Icon(store.get('drive'));
+}
+
+// The DF0 icon on the desktop, as on Workbench: a disk captioned with its AmigaDOS volume name
+// while one is in ("DF0:NDOS" for a disk that isn't AmigaDOS), the drive captioned "DF0:" when
+// it's empty. The window keeps the title DF0:.
+function drawDf0Icon(d) {
+  const a = $('#menu .menu-item[data-id="drive"]');
+  if (!a) return;
+  const p = registry.page('drive');
+  const inDrive = d?.present && !d.loading;
+  const name = inDrive ? (d.volume || 'DF0:NDOS') : 'DF0:';
+  a.querySelector('span').textContent = name;
+  a.querySelector('use')?.setAttribute('href', iconHref(inDrive ? 'disk' : 'drive'));
+  a.dataset.tip = `${p?.tip || ''}${inDrive ? ` It holds ${d.volume ? `the disk ${d.volume}` : "a disk that isn't AmigaDOS"}.` : d?.loading ? ' A disk is going in.' : ' It is empty.'}`;
 }
 
 function markCurrent(id) {
@@ -73,6 +89,7 @@ function renderChips() {
     if (c) router.navigate(c.dataset.href);
   });
   store.watch('drive', drawDf0);
+  store.watch('drive', drawDf0Icon);
   store.watch('drive.usb', drawUsb);
   store.watch('net', drawWifi);
   store.watch('sd', drawSd);
@@ -81,7 +98,8 @@ function renderChips() {
 
 function updateChipTargets() {
   for (const c of document.querySelectorAll('#chips .chip')) {
-    const path = CHIP_TARGETS[c.dataset.chip];
+    let path = CHIP_TARGETS[c.dataset.chip];
+    if (path === '/settings/wifi' && !registry.atLeast('setup')) path = null;  // no Wi-Fi tab at the Clean level
     if (path && registry.page(path.split('/')[1])) c.dataset.href = path;
     else delete c.dataset.href;
   }
@@ -137,7 +155,7 @@ function drawUsb(u) {
   c.dataset.state = state;
   c.hidden = state === 'none';
   if (state === 'none') return;
-  c.querySelector('use').setAttribute('href', `/img/icons.svg#${state === 'emulator' ? 'computer' : 'plug'}`);
+  c.querySelector('use').setAttribute('href', iconHref(state === 'emulator' ? 'computer' : 'plug'));
   chipTip(c, state === 'emulator'
     ? 'An emulator (WinUAE or Amiberry) is using the drive over USB.'
     : 'Connected to a computer over USB, but no emulator is using the drive. Start WinUAE or Amiberry with its floppy bridge set to Greaseweazle.');
@@ -191,6 +209,69 @@ function drawRfid(r) {
   chipTip(c, tip);
 }
 
+// ---------------------------------------------------------------- volume
+// The speaker button in the screen bar and its popup (as the volume button by a Windows clock):
+// a mute button, a slider and the level. It shows while the drive has working sound (the sound
+// provider's ok), and saves sound.volume and sound.mute as settings.
+let volDragUntil = 0;
+const volIcon = (vol, muted) => muted || vol <= 0 ? 'speakermute' : vol <= 33 ? 'speaker0' : vol <= 66 ? 'speaker1' : 'speaker';
+
+function renderVolume() {
+  const btn = $('#volume'), pop = $('#volume-pop');
+  pop.innerHTML = `<div class="vp-title">Volume</div>
+    <div class="vp-row">
+      <button type="button" class="vp-mute" aria-pressed="false" data-tip="Mute every drive sound, or bring them back.">${icon('speaker', 'icon')}</button>
+      <input type="range" class="vp-range" min="0" max="100" step="1" aria-label="Volume" data-tip="How loud the drive sounds are. Drag, or use the arrow keys.">
+      <span class="vp-pct" aria-hidden="true"></span>
+    </div>`;
+  btn.innerHTML = icon('speaker', 'icon small');
+  const range = pop.querySelector('.vp-range'), mute = pop.querySelector('.vp-mute');
+  const save = debounce(v => patch('/api/settings', { 'sound.volume': v }).catch(e => toast(e.message, { level: 'error' })), 250);
+  range.addEventListener('input', () => {
+    volDragUntil = Date.now() + 1500;
+    const v = +range.value;
+    drawVolumeLevel(v, false);
+    save(v);
+  });
+  mute.addEventListener('click', async () => {
+    const on = mute.getAttribute('aria-pressed') !== 'true';
+    drawVolumeLevel(+range.value, on);
+    try { await patch('/api/settings', { 'sound.mute': on }); } catch (e) { toast(e.message, { level: 'error' }); }
+  });
+  // Under the button, right-aligned to it, kept on screen.
+  pop.addEventListener('beforetoggle', e => {
+    if (e.newState !== 'open') return;
+    const r = btn.getBoundingClientRect();
+    pop.style.top = `${Math.round(r.bottom + 4)}px`;
+    pop.style.right = `${Math.max(8, Math.round(innerWidth - r.right))}px`;
+  });
+  pop.addEventListener('toggle', e => btn.setAttribute('aria-expanded', String(e.newState === 'open')));
+  store.watch('sound', drawVolume);
+}
+
+// The button's and the popup's look for a level (while the user drags, before the drive answers).
+function drawVolumeLevel(vol, muted) {
+  const pop = $('#volume-pop');
+  const id = volIcon(vol, muted);
+  $('#volume use')?.setAttribute('href', iconHref(id));
+  pop.querySelector('.vp-mute use')?.setAttribute('href', iconHref(id));
+  pop.querySelector('.vp-mute').setAttribute('aria-pressed', String(!!muted));
+  pop.querySelector('.vp-mute').setAttribute('aria-label', muted ? 'Unmute' : 'Mute');
+  pop.querySelector('.vp-pct').textContent = muted ? 'Muted' : `${vol}%`;
+  pop.classList.toggle('muted-now', !!muted);
+}
+
+function drawVolume(s) {
+  const btn = $('#volume');
+  btn.hidden = !(s?.ok && typeof s.volume === 'number');
+  if (btn.hidden) { $('#volume-pop').hidePopover?.(); return; }
+  if (Date.now() < volDragUntil) return;  // the user is moving the slider: don't fight it
+  $('#volume-pop .vp-range').value = s.volume;
+  drawVolumeLevel(s.volume, s.muted);
+  btn.dataset.tip = s.muted ? 'The drive sounds are muted. Click to change the volume or unmute them.'
+    : `The drive's sound volume: ${s.volume}%. Click to change it or to mute the sounds.`;
+}
+
 // A tag the drive doesn't know: offer to link it (unless the RFID page is showing, which does).
 function onRfidMessage(m) {
   if (!m.unknown || current?.id === 'rfid') return;
@@ -216,6 +297,18 @@ function notFound(id) {
   document.title = 'Retro Amiga Drive';
 }
 
+// A page the UI level (Settings > Appearance, on the drive) leaves out.
+function levelHidden(p) {
+  hideCurrent();
+  const prefs = registry.page('settings');
+  $('#page').innerHTML = `<ard-window title="${esc(p.title)}"><ard-empty icon="info" text="${esc(p.title)} is part of the ${esc(p.level === 'advanced' ? 'Advanced' : 'Setup')} level."
+    hint="The drive shows only the day-to-day pages at its current UI level. Change the UI level under Settings, Appearance."
+    ${prefs ? `action="Open Appearance" action-tip="Open the Appearance settings, where the UI level is chosen."` : ''}></ard-empty></ard-window>`;
+  $('#page ard-empty').addEventListener('action', () => router.navigate('/settings/appearance'));
+  markCurrent(null);
+  document.title = 'Retro Amiga Drive';
+}
+
 // The Workbench desktop: no window, only the menu's icons (after the last window is closed).
 function showDesktop() {
   hideCurrent();
@@ -229,14 +322,18 @@ async function show(url) {
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
   if (!parts.length) {
     // Opening the drive's address shows the default page; closing the last window leaves a
-    // history entry marked as the desktop (router.back()), which stays the desktop on reload.
+    // history entry marked as the desktop (router.closeToDesktop()), which stays the desktop on reload.
     const d = registry.defaultPage();
     if (d && !router.entryState().desktop) router.navigate('/' + d.id, { replace: true });
     else showDesktop();
     return;
   }
   const [id, ...rest] = parts;
-  if (!registry.page(id)) { notFound(id); return; }
+  if (!registry.page(id)) {
+    const hidden = registry.hiddenPage(id);
+    if (hidden) levelHidden(hidden); else notFound(id);
+    return;
+  }
   let inst;
   try {
     inst = await busy(registry.instance(id));
@@ -283,8 +380,11 @@ async function show(url) {
 async function refreshMenu() {
   try { await registry.loadManifest(); } catch { return; }
   renderMenu();
+  document.documentElement.dataset.level = registry.level();
   const id = currentUrl?.pathname.split('/').filter(Boolean)[0];
-  if (id && !registry.page(id)) show(currentUrl);
+  // A page that just appeared or went (a capability, or the UI level) is drawn again, as is
+  // Settings, whose tabs follow the level.
+  if (id && (!registry.page(id) || id === 'settings' || current?.levelAware)) show(currentUrl);
 }
 
 // ---------------------------------------------------------------- start
@@ -294,6 +394,7 @@ async function main() {
   // Settings > Appearance can start touch screens in help mode.
   try { if (localStorage.getItem('ard.helpStart') === 'touch' && matchMedia('(pointer: coarse)').matches) tips.helpMode.value = true; } catch { /* private mode */ }
   renderChips();
+  renderVolume();
   ws.start();
 
   // No clock on the setup network (no internet): give the drive this browser's, once.
@@ -306,6 +407,7 @@ async function main() {
     try { await registry.loadManifest(); break; } catch { await new Promise(r => setTimeout(r, wait)); }
   }
   renderMenu();
+  document.documentElement.dataset.level = registry.level();
 
   let seenUiRev;
   store.watch('rev.ui', v => {

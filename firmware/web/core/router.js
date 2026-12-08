@@ -14,6 +14,9 @@ function render(url) {
   const run = () => onRoute(url);
   if (document.startViewTransition && !reduced.matches) {
     const t = document.startViewTransition(run);
+    // A navigation during a transition skips it: its animation promises reject, which is expected.
+    t.ready.catch(() => {});
+    t.finished.catch(() => {});
     return t.updateCallbackDone;
   }
   return run();
@@ -30,7 +33,7 @@ export function navigate(path, { replace = false, state } = {}) {
     window.navigation.navigate(target.href, { history: replace ? 'replace' : 'auto', state });
     return;
   }
-  const s = { ...nextState(replace), ...state };
+  const s = { ...state };
   if (target.href !== location.href) history[replace ? 'replaceState' : 'pushState'](s, '', target.href);
   else if (state) history.replaceState(s, '', target.href);
   render(target);
@@ -39,25 +42,10 @@ export function navigate(path, { replace = false, state } = {}) {
 /** The state navigate() kept with the current history entry, if any. */
 export const entryState = () => (window.navigation?.currentEntry ? navigation.currentEntry.getState() : history.state) || {};
 
-// Without the Navigation API, each entry the app pushes counts how many app entries lie behind it.
-const depth = () => history.state?.ardDepth || 0;
-const nextState = (replace = false) => ({ ardDepth: replace ? depth() : depth() + 1 });
-
-/** True when going back stays in the app (the entry behind this one is one of its pages). */
-function canGoBackInApp() {
-  if (window.navigation?.entries) {
-    const i = navigation.currentEntry?.index ?? 0;
-    const prev = i > 0 ? navigation.entries()[i - 1] : null;
-    return !!prev?.url && isAppUrl(new URL(prev.url));
-  }
-  return depth() > 0;
-}
-
-/** The window close gadget: back to the previous window, or to the desktop (/) when there's none,
- *  rather than leaving the app. */
-export function back() {
-  if (canGoBackInApp()) history.back();
-  else navigate('/', { replace: true, state: { desktop: true } });
+/** The window close gadget: close the window and show the desktop (/). A new history entry, so the
+ *  browser's Back opens the window again; marked as the desktop so a reload keeps it closed. */
+export function closeToDesktop() {
+  navigate('/', { state: { desktop: true } });
 }
 
 /** Starts routing: fn(url) is called for the current URL and on every navigation. */
@@ -79,7 +67,7 @@ export function start(fn) {
       const url = new URL(a.href, location.href);
       if (!isAppUrl(url)) return;
       e.preventDefault();
-      if (url.href !== location.href) history.pushState(nextState(), '', url.href);
+      if (url.href !== location.href) history.pushState({}, '', url.href);
       render(url);
     });
     addEventListener('popstate', () => render(new URL(location.href)));

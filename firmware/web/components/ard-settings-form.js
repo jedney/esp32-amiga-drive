@@ -4,12 +4,14 @@
 // switches, sliders and cycle gadgets 500 ms after the last change; text, password and list
 // fields when you press Enter or leave the field (saving half a Wi-Fi name would make the drive
 // try to join it). "Saved ✓" confirms; an error shows under the field and the old value comes
-// back. Advanced settings hide behind "Show advanced settings". skip: keys a page panel draws
-// itself. Fires 'rendered' after drawing its fields (a panel can then add to them).
+// back. Advanced settings appear, under their own heading, only at the Advanced UI level
+// (ui.level). skip: keys a page panel draws itself; only: draw just these keys. Fires 'rendered'
+// after drawing its fields (a panel can then add to them).
 //
 // Other modules can veto a save: addSaveCheck(key, async (value, def) => true to go ahead),
 // e.g. a warning before an allowlist change would lock this browser out.
 import { get, patch, post } from '../core/api.js';
+import { atLeast } from '../core/registry.js';
 import { store } from '../core/store.js';
 import { debounce, esc, requester, toast } from '../core/ui.js';
 
@@ -29,10 +31,6 @@ export function loadSettings(force = false) {
 
 const checks = new Map();
 export function addSaveCheck(key, fn) { checks.set(key, fn); }
-
-const ADV_KEY = 'ard.advanced';
-const readAdv = () => { try { return localStorage.getItem(ADV_KEY) === '1'; } catch { return false; } };
-const writeAdv = on => { try { localStorage.setItem(ADV_KEY, on ? '1' : '0'); } catch { /* private mode */ } };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -173,14 +171,8 @@ class ArdSettingsForm extends HTMLElement {
         </div>
         <p class="loading muted">Loading settings…</p>
         <div class="fields"></div>
-        <div class="advanced" hidden>
-          <ard-toggle class="advanced-toggle" label="Show advanced settings" tip="Show the settings most people never need to change."></ard-toggle>
-          <div class="adv-fields" hidden></div>
-        </div>`;
+        <section class="advanced" hidden><h2>Advanced</h2><div class="adv-fields"></div></section>`;
       this.querySelector('.restart').addEventListener('click', () => this._restart());
-      const adv = this.querySelector('.advanced-toggle');
-      adv.checked = readAdv();
-      adv.addEventListener('change', () => { writeAdv(adv.checked); this.querySelector('.adv-fields').hidden = !adv.checked; });
       this._load();
     }
     this._unwatch = store.watch('rev.settings', () => this._refresh(), { now: false });
@@ -206,18 +198,20 @@ class ArdSettingsForm extends HTMLElement {
     this._keys = defs.map(d => d.key).join();
     this._fields = new Map(defs.map(d => [d.key, makeField({ ...d }, this)]));
     if (!defs.length) this.querySelector('.fields').innerHTML = '<p class="empty muted">There are no settings in this group yet.</p>';
-    const hasAdv = defs.some(d => d.advanced);
-    this.querySelector('.advanced').hidden = !hasAdv;
-    this.querySelector('.adv-fields').hidden = !this.querySelector('.advanced-toggle').checked;
+    this.querySelector('.advanced').hidden = !defs.some(d => d.advanced);
     this.querySelector('.restart-banner').hidden = !schema.restartNeeded;
     this.dispatchEvent(new CustomEvent('rendered'));
   }
 
-  /** This group's settings, in order, without the skipped keys. */
+  /** This group's settings, in order: without the skipped keys, only the `only` keys if given,
+   *  and the advanced ones only at the Advanced UI level. */
   _defs(schema) {
     const group = this.getAttribute('group');
-    const skip = new Set((this.getAttribute('skip') || '').split(',').map(k => k.trim()).filter(Boolean));
-    return schema.settings.filter(s => s.group === group && !skip.has(s.key)).sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const keys = a => new Set((this.getAttribute(a) || '').split(',').map(k => k.trim()).filter(Boolean));
+    const skip = keys('skip'), only = keys('only');
+    const adv = atLeast('advanced');
+    return schema.settings.filter(s => s.group === group && !skip.has(s.key) && (!only.size || only.has(s.key)) && (adv || !s.advanced))
+      .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
   }
 
   /** The gadget of one setting (after 'rendered'), e.g. to add a warning under it. */

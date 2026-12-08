@@ -9,7 +9,8 @@ const REPO = 'https://github.com/jedney/esp32-amiga-drive';
 // What the firmware and this page are built from. Features that add a component add it here.
 const LICENCES = [
   { name: 'Greaseweazle firmware', what: 'the USB stack and the protocol the drive speaks', by: 'Keir Fraser', licence: 'Unlicense', url: 'https://github.com/keirf/greaseweazle-firmware' },
-  { name: 'Topaz Unicode', what: 'the font on this page, made from the Amiga Kickstart 1.3 Topaz font', by: 'Screwtape', licence: 'ISC', url: 'https://gitlab.com/Screwtapello/topaz-unicode' },
+  { name: 'Topaz Unicode', what: 'the font of the Workbench themes, made from the Amiga Kickstart 1.3 Topaz font', by: 'Screwtape', licence: 'ISC', url: 'https://gitlab.com/Screwtapello/topaz-unicode' },
+  { name: 'DejaVu Sans', what: 'the font of the AmigaOS 4.1 theme', by: 'the DejaVu fonts team; Bitstream; Tavmjong Bah', licence: 'Bitstream Vera and Arev licences', url: 'https://dejavu-fonts.github.io' },
   { name: 'ESP-IDF', what: 'the operating system and drivers', by: 'Espressif Systems', licence: 'Apache-2.0', url: 'https://github.com/espressif/esp-idf' },
   { name: 'ArduinoJson', what: 'reading and writing settings', by: 'Benoît Blanchon', licence: 'MIT', url: 'https://arduinojson.org' },
   { name: 'esp_littlefs and LittleFS', what: 'the drive\'s internal storage', by: 'Brian Pugh; Arm Limited', licence: 'MIT; BSD-3-Clause', url: 'https://github.com/joltwallet/esp_littlefs' },

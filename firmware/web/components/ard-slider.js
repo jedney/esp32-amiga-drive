@@ -10,8 +10,7 @@ class ArdSlider extends HTMLElement {
     const a = n => esc(this.getAttribute(n) ?? '');
     const label = this.getAttribute('label') || 'Value';
     this.innerHTML = `<input type="range" data-tip-ok min="${a('min')}" max="${a('max')}" step="${a('step') || 1}" aria-label="${esc(label)}">
-      <input type="number" data-tip-ok min="${a('min')}" max="${a('max')}" step="${a('step') || 1}" inputmode="numeric" aria-label="${esc(label)}${this.getAttribute('unit') ? ' in ' + a('unit') : ''}">
-      ${this.getAttribute('unit') ? `<span class="unit">${a('unit')}</span>` : ''}`;
+      <span class="slider-num"><input type="number" data-tip-ok min="${a('min')}" max="${a('max')}" step="${a('step') || 1}" inputmode="numeric" aria-label="${esc(label)}${this.getAttribute('unit') ? ' in ' + a('unit') : ''}">${this.getAttribute('unit') ? `<span class="unit">${a('unit')}</span>` : ''}</span>`;
     const [range, num] = this.querySelectorAll('input');
     this._range = range;
     this._num = num;

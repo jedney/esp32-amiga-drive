@@ -43,6 +43,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     cal = None       # the mock touch calibration: (step, when it began)
     test = False     # the mock's test mode
     flash = 0.0      # when the mock's flash test began
+    saved = {}       # settings changed with PATCH /api/settings (kept until the dev server stops)
+    changes = 0      # how many: bumps rev.settings and rev.ui in the mock state
 
     def log_message(self, fmt, *args):
         sys.stderr.write("%s %s\n" % (self.command, fmt % args))
@@ -235,7 +237,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.command in ("GET", "HEAD") and path == "/api/touch":
             return self.reply(200, self.mock_touch())
         if self.command in ("GET", "HEAD") and path == "/api/state":
-            return self.reply(200, dict(self.load("state"), touch=self.mock_touch(), leds=self.mock_leds()))
+            st = dict(self.load("state"), touch=self.mock_touch(), leds=self.mock_leds())
+            st["rev"] = {k: v + Handler.changes for k, v in st["rev"].items()}
+            st["sound"] = dict(st["sound"], volume=Handler.saved.get("sound.volume", st["sound"]["volume"]),
+                               muted=Handler.saved.get("sound.mute", st["sound"]["muted"]))
+            return self.reply(200, st)
+        if self.command in ("GET", "HEAD") and path == "/api/settings":
+            s = self.load("settings")
+            for d in s["settings"]:
+                if d["key"] in Handler.saved:
+                    d["value"] = Handler.saved[d["key"]]
+            return self.reply(200, s)
+        if self.command in ("GET", "HEAD") and path == "/api/ui":
+            return self.reply(200, dict(self.load("ui"), level=Handler.saved.get("ui.level", "clean")))
         if self.command in ("GET", "HEAD"):
             f = os.path.join(FIXTURES, name + ".json")
             if not os.path.isfile(f):
@@ -259,6 +273,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except ValueError:
             return self.error(400, "bad_json", "The dev server couldn't read that request (it isn't a JSON object).")
         if path == "/api/settings" and self.command == "PATCH":
+            defaults = {d["key"]: d.get("default") for d in self.load("settings")["settings"]}
+            for k, v in req.items():
+                Handler.saved[k] = defaults.get(k) if v is None else v
+            Handler.changes += 1
             return self.reply(200, {"changed": list(req), "restart": False, "restartNeeded": False})
         if path == "/api/touch/calibrate":
             Handler.cal = None if req.get("step") == "cancel" else (req.get("step"), time.time())

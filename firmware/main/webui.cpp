@@ -17,6 +17,7 @@ namespace {
 std::mutex mtx;
 std::vector<Page> pages;
 std::map<std::string, bool> caps;
+std::string level = "clean";
 std::atomic<uint32_t> revision{1};
 }  // namespace
 
@@ -42,8 +43,18 @@ void setCapability(const char *name, bool on) {
   revision++;
 }
 
+void setLevel(const char *l) {
+  {
+    std::lock_guard<std::mutex> g(mtx);
+    if (level == l) return;
+    level = l;
+  }
+  revision++;
+}
+
 void manifest(JsonObject out) {
   std::lock_guard<std::mutex> l(mtx);
+  out["level"] = level;
   std::vector<Page> sorted = pages;
   std::stable_sort(sorted.begin(), sorted.end(), [](const Page &a, const Page &b) { return a.order < b.order; });
   JsonArray arr = out["pages"].to<JsonArray>();
@@ -59,6 +70,7 @@ void manifest(JsonObject out) {
     o["icon"] = p.icon;
     o["module"] = p.module;
     o["order"] = p.order;
+    o["level"] = p.level ? p.level : "clean";
   }
   JsonObject c = out["capabilities"].to<JsonObject>();
   for (const auto &kv : caps) c[kv.first] = kv.second;

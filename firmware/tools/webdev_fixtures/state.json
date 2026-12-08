@@ -1,7 +1,7 @@
 {
  "touch": {"ok": true, "enabled": true, "calibrated": true, "delta": 3, "benchmark": 15797, "smooth": 15800, "thresh": 160, "release": 112, "touched": false, "test": false, "sim": false, "last": null, "cal": null},
  "leds": {"front": {"on": false, "duty": 100, "onCount": 12, "onMs": 3400}},
- "sound": {"ok": true, "audible": true, "amp": false, "spin": "off", "disk": true, "motor": false, "counts": {"steps": 1840, "inserts": 3, "ejects": 2, "dropped": 0, "underruns": 0}, "lastEjectMs": 512340, "lastInsertMs": 513290},
+ "sound": {"ok": true, "audible": true, "volume": 35, "muted": false, "amp": false, "spin": "off", "disk": true, "motor": false, "counts": {"steps": 1840, "inserts": 3, "ejects": 2, "dropped": 0, "underruns": 0}, "lastEjectMs": 512340, "lastInsertMs": 513290},
  "rfid": {"enabled": true, "reader": {"found": true, "ok": true, "state": "ready", "version": "0x92", "chip": "MFRC522 v2.0", "errors": 0, "collisions": 0}, "sim": false, "present": {"uid": "04A1B2C3D4E580", "bytes": 7, "atqa": 68, "sak": 0, "sim": false, "kind": "NTAG / MIFARE Ultralight", "mapped": {"coll": "c5", "collName": "fourdisk", "disk": 2, "of": 4, "nickname": "fourdisk disk 2", "trashed": false}}},
  "sd": {"present": true, "mounted": true, "ejected": false, "type": "SDHC", "name": "SL16G", "fs": "FAT32",
         "sizeMB": 15176, "freeMB": 15171, "cardMB": 15193, "mhz": 40, "bits": 4, "error": ""},

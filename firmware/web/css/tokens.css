@@ -1,7 +1,45 @@
-/* Theme tokens. The theme is data-theme on <html> (kept in localStorage by the Appearance
-   settings): wb13 (Workbench 1.3, the default), wb31 (Workbench 3.1), contrast. Pages and
-   components use these properties only, never colours of their own. docs/WEB_UI.md lists them. */
+/* Theme tokens. The theme is data-theme on <html> (chosen per browser under Settings >
+   Appearance, core/theme.js): wb13 (Workbench 1.3, the default), wb20 (Workbench 2.0), os4
+   (AmigaOS 4.1), contrast. Pages and components use these properties only, never colours of their
+   own. docs/WEB_UI.md §3 lists them. What differs beyond tokens (gadget shapes) is in themes.css. */
 @layer tokens {
+  /* Shared values and the defaults of the theme structure, first: a theme block below overrides
+     them (same specificity, later wins). */
+  :root {
+    /* Drive status, as the drive's LED. */
+    --read: #00CC00;
+    --write: #DD0000;
+    --idle: #0066FF;
+    /* Icon pens (img/icons*.svg). */
+    --ic-k: var(--pen-shadow);
+    --ic-w: var(--pen-shine);
+    --ic-o: var(--pen-fill);
+    --ic-b: var(--screen);
+    --ic-r: var(--danger);
+    /* Bevels: light top-left, dark bottom-right (out); the reverse (in). */
+    --bw: 2px;
+    --bevel-out: inset var(--bw) var(--bw) 0 var(--pen-shine), inset calc(-1 * var(--bw)) calc(-1 * var(--bw)) 0 var(--pen-shadow);
+    --bevel-in: inset var(--bw) var(--bw) 0 var(--pen-shadow), inset calc(-1 * var(--bw)) calc(-1 * var(--bw)) 0 var(--pen-shine);
+    --font: "Topaz Unicode", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+    --font-size: 16px;   /* Topaz is drawn on an 8 x 16 grid: crisp at 16 px */
+    --line: 20px;
+    --gutter: 16px;
+    --radius: 0;
+    /* Theme structure: the themes below may set these; these defaults are the Workbench look. */
+    --desktop-bg: var(--screen);             /* the desktop behind the windows (may be a gradient) */
+    --titlebar-bg: var(--pen-fill);          /* the active window's title bar */
+    --titlebar-text: var(--fill-text);
+    --button-bg: var(--window);              /* buttons, cycle gadgets, tabs */
+    --button-active-bg: var(--pen-fill);     /* a button held down */
+    --button-active-text: var(--fill-text);
+    --desktop-text: var(--pen-text);         /* icon captions on the desktop */
+    --desktop-text-shadow: none;
+    --gadget-bg: var(--window);              /* the window gadgets */
+    --window-shadow: 4px 4px 0 rgb(0 0 0 / 0.25);
+    --scroll-thumb: var(--pen-fill);
+    --scroll-track: var(--window);
+    --busy-cursor: url("/img/busy.svg") 4 2;
+  }
   :root, [data-theme="wb13"] {
     --screen: #0055AA;       /* background */
     --pen-text: #FFFFFF;
@@ -20,7 +58,8 @@
     --danger-text: #FFFFFF;
     --backdrop: rgb(0 0 34 / 0.35);
   }
-  [data-theme="wb31"] {
+  /* Workbench 2.0's four pens (grey, black, white, blue). A saved "wb31" is shown as wb20. */
+  [data-theme="wb20"], [data-theme="wb31"] {
     --screen: #AAAAAA;
     --pen-text: #000000;
     --pen-shine: #FFFFFF;
@@ -37,6 +76,47 @@
     --danger: #BB0000;
     --danger-text: #FFFFFF;
     --backdrop: rgb(0 0 0 / 0.25);
+    --titlebar-text: #000000;
+    --busy-cursor: url("/img/busy-wb20.svg") 8 8;
+  }
+  /* AmigaOS 4.1: light windows, gradient title bars and gadgets, soft shadows, an anti-aliased font. */
+  [data-theme="os4"] {
+    --screen: #2F558A;
+    --pen-text: #1A1D22;
+    --pen-shine: #FFFFFF;
+    --pen-shadow: #5D6878;
+    --pen-fill: #3F6DB5;
+    --window: #DCE0E6;
+    --fill-text: #FFFFFF;
+    --bar: #E8EBF0;
+    --bar-text: #1A1D22;
+    --muted: #475163;
+    --field: #FFFFFF;
+    --tip-bg: #FFFFF0;
+    --tip-text: #1A1D22;
+    --danger: #C62828;
+    --danger-text: #FFFFFF;
+    --backdrop: rgb(10 20 40 / 0.35);
+    --desktop-bg: linear-gradient(165deg, #142B4F 0%, #2F558A 45%, #6F95C6 85%, #A9C2E2 100%);
+    --titlebar-bg: linear-gradient(to bottom, #93B4E4 0%, #5682C6 50%, #3F6DB5 51%, #4A79C0 100%);
+    --titlebar-text: #FFFFFF;
+    --button-bg: linear-gradient(to bottom, #FFFFFF 0%, #EDF0F4 45%, #D5DBE4 55%, #E4E8EE 100%);
+    --button-active-bg: linear-gradient(to bottom, #B9CBE6 0%, #9DB5DA 50%, #AFC3E2 100%);
+    --button-active-text: #1A1D22;
+    --desktop-text: #FFFFFF;
+    --desktop-text-shadow: 0 1px 2px rgb(0 0 0 / 0.8);
+    --gadget-bg: linear-gradient(to bottom, #E6EEFA 0%, #B4C8E8 50%, #9DB6DE 51%, #C2D3EE 100%);
+    --window-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+    --radius: 4px;
+    --bw: 1px;
+    --bevel-out: inset 0 1px 0 rgb(255 255 255 / 0.85), 0 0 0 1px #7C8697;
+    --bevel-in: inset 0 1px 2px rgb(0 0 0 / 0.22), 0 0 0 1px #8B95A6;
+    --scroll-thumb: #9AA7BA;
+    --scroll-track: #E3E6EB;
+    --font: "DejaVu Sans", "Segoe UI", system-ui, sans-serif;
+    --font-size: 14px;
+    --line: 20px;
+    --busy-cursor: url("/img/busy-os4.svg") 16 16;
   }
   [data-theme="contrast"] {
     --screen: #000000;
@@ -55,27 +135,6 @@
     --danger: #FF4444;
     --danger-text: #000000;
     --backdrop: rgb(0 0 0 / 0.6);
-  }
-  :root {
-    /* Drive status, as the drive's LED. */
-    --read: #00CC00;
-    --write: #DD0000;
-    --idle: #0066FF;
-    /* Icon pens (img/icons.svg). */
-    --ic-k: var(--pen-shadow);
-    --ic-w: var(--pen-shine);
-    --ic-o: var(--pen-fill);
-    --ic-b: var(--screen);
-    --ic-r: var(--danger);
-    /* Bevels: light top-left, dark bottom-right (out); the reverse (in). */
-    --bw: 2px;
-    --bevel-out: inset var(--bw) var(--bw) 0 var(--pen-shine), inset calc(-1 * var(--bw)) calc(-1 * var(--bw)) 0 var(--pen-shadow);
-    --bevel-in: inset var(--bw) var(--bw) 0 var(--pen-shadow), inset calc(-1 * var(--bw)) calc(-1 * var(--bw)) 0 var(--pen-shine);
-    --font: "Topaz Unicode", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
-    --font-size: 16px;   /* Topaz is drawn on an 8 x 16 grid: crisp at 16 px */
-    --line: 20px;
-    --gutter: 16px;
-    --radius: 0;
   }
   [data-font="plain"] {
     --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

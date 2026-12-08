@@ -65,6 +65,11 @@ CONFIG_LITTLEFS_MALLOC_STRATEGY_SPIRAM_PREFER=y
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
+# The SPI master's interrupt code out of IRAM (~7.9 KB of internal RAM): its only user is the RC522
+# on SPI3, which polls (spi_device_polling_transmit, no DMA) and never takes the interrupt. The SD
+# card is on the SDMMC host, not SPI. With code in PSRAM (XIP) the cache is rarely off, and an
+# interrupt then only waits. Turn this back on before queueing interrupt-driven SPI transfers.
+# CONFIG_SPI_MASTER_ISR_IN_IRAM is not set
 # WebSocket guards: Host/Origin checked before the handshake, the client limit after it
 CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
 CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y

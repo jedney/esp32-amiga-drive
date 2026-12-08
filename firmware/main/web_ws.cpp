@@ -391,12 +391,25 @@ void pumpLog() {
 
 void pumpState() {
   static std::map<std::string, std::string> last;  // hub task only
+  // With nobody subscribed to state, build nothing: the providers take locks (the media lock the
+  // USB task uses among them) and their JSON costs CPU every 250 ms. A client that subscribes asks
+  // for the full state, and then every provider runs first, so it never gets old data.
+  bool anyone = false, fresh = false;
+  {
+    std::lock_guard<std::mutex> l(mtx);
+    for (const Client &c : cl)
+      if (c.fd >= 0 && (c.topics & STATE)) {
+        anyone = true;
+        fresh |= c.wantState;
+      }
+  }
+  if (!anyone) return;
   const uint32_t now = millis();
   std::vector<std::pair<std::string, state::Provider>> due;
   {
     std::lock_guard<std::mutex> l(state::provMtx);
     for (state::Entry &e : state::providers)
-      if (!e.ran || now - e.lastRun >= e.periodMs) {
+      if (fresh || !e.ran || now - e.lastRun >= e.periodMs) {
         e.ran = true;
         e.lastRun = now;
         due.emplace_back(e.name, e.fn);
@@ -418,6 +431,7 @@ void pumpState() {
   std::lock_guard<std::mutex> l(mtx);
   for (Client &c : cl) {
     if (c.fd < 0 || !(c.topics & STATE)) continue;
+    if (c.wantState && !fresh) continue;  // subscribed since the check above: next tick, with every provider run
     if (c.wantState) {
       if (full.empty()) {
         for (const auto &kv : last) full += (full.empty() ? "" : ",") + std::string("\"") + kv.first + "\":" + kv.second;

@@ -4,8 +4,14 @@ import { get } from './api.js';
 import { store } from './store.js';
 
 const local = new Map();      // id -> page entry registered in JS
-let pages = [];               // the menu, sorted by order
+let every = [];               // every page, sorted by order
+let pages = [];               // the menu at the current UI level
 let capabilities = {};
+let uiLevel = 'clean';
+
+// The UI levels (setting ui.level, on the drive): each shows what the ones before it show, and more.
+export const LEVELS = ['clean', 'setup', 'advanced'];
+const rank = l => Math.max(0, LEVELS.indexOf(l || 'clean'));
 const modules = new Map();    // id -> Promise(page instance)
 
 /**
@@ -22,7 +28,9 @@ export function registerPage(p) {
 function rebuild(manifest) {
   const byId = new Map(local);
   for (const p of manifest?.pages || []) byId.set(p.id, { ...local.get(p.id), ...p });
-  pages = [...byId.values()].sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
+  every = [...byId.values()].sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
+  uiLevel = LEVELS.includes(manifest?.level) ? manifest.level : 'clean';
+  pages = every.filter(p => rank(p.level) <= rank(uiLevel));
   capabilities = manifest?.capabilities || {};
 }
 
@@ -36,6 +44,12 @@ export async function loadManifest() {
 
 export const allPages = () => pages;
 export const page = id => pages.find(p => p.id === id);
+/** A page that exists but isn't shown at the current UI level (or undefined). */
+export const hiddenPage = id => page(id) ? undefined : every.find(p => p.id === id);
+/** The UI level: 'clean', 'setup' or 'advanced'. */
+export const level = () => uiLevel;
+/** True when the UI level is at least `l`. */
+export const atLeast = l => rank(uiLevel) >= rank(l);
 export const hasCapability = name => !!capabilities[name];
 /** The page "/" opens: DF0 when there is one, else the first in the menu. */
 export const defaultPage = () => page('drive') || pages[0];

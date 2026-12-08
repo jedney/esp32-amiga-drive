@@ -83,7 +83,7 @@ void beginConsole() {
   web::on(HTTP_POST, "/api/console", postConsole, web::ASYNC);
   web::on(HTTP_GET, "/api/log", getLog);
   webui::addPage({"console", "Console", "Live messages from the drive, and a command line for advanced use.", "console",
-                  "pages/console.js", 70, "console"});
+                  "pages/console.js", 70, "console", "setup"});
 }
 
 }  // namespace api

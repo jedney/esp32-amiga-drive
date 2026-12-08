@@ -400,6 +400,8 @@ bool test(const std::string &what, int steps, std::string *err) {
 void state(JsonObject out) {
   out["ok"] = hwOk;
   out["audible"] = audible();
+  out["volume"] = volume.load();
+  out["muted"] = mute.load();
   out["amp"] = ampOn.load();
   out["spin"] = spinName(spinNow);
   out["disk"] = diskIn.load();

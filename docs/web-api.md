@@ -50,15 +50,16 @@ The server is `main/web.*` (guards, routing, workers, static files), `main/web_w
 `serial` is the USB serial number. `partitions.next` is where a firmware update would go. `ota`: the firmware slots, as `GET /api/ota` (§14).
 
 ### `GET /api/ui`
-The menu manifest and capabilities. A page appears only when the capability it needs is on.
+The menu manifest, the UI level and capabilities. A page appears only when the capability it needs is on.
 ```json
-{"pages": [{"id": "settings", "title": "Settings", "tip": "Wi-Fi, sound, drive behaviour and network access.",
-            "icon": "prefs", "module": "pages/settings.js", "order": 80},
-           {"id": "about", "title": "About", "tip": "Version, health and licences.",
-            "icon": "info", "module": "pages/about.js", "order": 99}],
+{"level": "clean",
+ "pages": [{"id": "settings", "title": "Settings", "tip": "Wi-Fi, sound, drive behaviour and network access.",
+            "icon": "prefs", "module": "pages/settings.js", "order": 80, "level": "clean"},
+           {"id": "console", "title": "Console", "tip": "Live messages from the drive, and a command line for advanced use.",
+            "icon": "console", "module": "pages/console.js", "order": 70, "level": "setup"}],
  "capabilities": {"console": true, "wifi": true}}
 ```
-Sorted by `order`. `icon` names a symbol in `img/icons.svg`; `module` is the page's ES module, relative to the site root. Firmware: `webui::addPage({...})` in the owning module's `begin()` (a tip is required); `webui::setCapability(name, on)`. Pages are added by the features that own them; see [WEB_UI.md](WEB_UI.md).
+Sorted by `order`. `level`: the setting `ui.level` (`clean`, `setup` or `advanced`), the same for every browser; a page's `level` is the lowest UI level that shows it (`clean` or `setup`). The manifest lists every page whatever the level: the page filters the menu, and explains a hidden page opened by its address ([WEB_UI.md](WEB_UI.md) §6). A change of `ui.level` moves `rev.ui`, so open pages rebuild their menu. `icon` names a symbol in the theme's icon sheet (`img/icons*.svg`); `module` is the page's ES module, relative to the site root. Firmware: `webui::addPage({...})` in the owning module's `begin()` (a tip is required; the last field, `level`, is `"setup"` for a page the Clean level leaves out); `webui::setCapability(name, on)`. Pages are added by the features that own them; see [WEB_UI.md](WEB_UI.md).
 
 ### `GET /api/state`
 Every state provider at once (as the WebSocket's `state` message, §5), for clients without a WebSocket.
@@ -144,7 +145,7 @@ At most 4 clients; another is closed at once with close code **1013** ("Too many
 
 **Liveness (the web UI).** `sys` changes every 2 s, so a subscribed client always hears from the drive within 2 s. The web UI sends `ping` after 2 s of silence, shows the Guru Meditation band after 3 s, and drops the socket and reconnects after 4.5 s: a restarting drive never closes its sockets, and TCP alone takes minutes to notice. When contact returns after the band, the page reloads itself: the drive may have new firmware with a new web UI.
 
-**State providers** (`state::provide(name, fn, periodMs, watchedMs)` in the owning module; a new feature gets live data this way with no hub changes):
+**State providers** (`state::provide(name, fn, periodMs, watchedMs)` in the owning module; a new feature gets live data this way with no hub changes). They run only while a WebSocket client subscribes to `state` (and for `GET /api/state`), so a provider must only read state, with no side effects:
 
 | Provider | Fields | Checked |
 |---|---|---|
@@ -610,8 +611,8 @@ DESIGN §21. Settings: group `sound` (`sound.volume`, `sound.mute`, `sound.motor
 
 ### `GET /api/sound`
 The `sound` provider:
-`{"ok": true, "audible": true, "amp": false, "spin": "off", "disk": true, "motor": false, "counts": {"steps": 1840, "inserts": 3, "ejects": 2, "dropped": 0, "underruns": 0}, "lastEjectMs": 512340, "lastInsertMs": 513290}`
-- `ok`: the sound hardware (I2S) started. `audible`: `ok`, not muted and the volume above 0.
+`{"ok": true, "audible": true, "volume": 60, "muted": false, "amp": false, "spin": "off", "disk": true, "motor": false, "counts": {"steps": 1840, "inserts": 3, "ejects": 2, "dropped": 0, "underruns": 0}, "lastEjectMs": 512340, "lastInsertMs": 513290}`
+- `ok`: the sound hardware (I2S) started. `audible`: `ok`, not muted and the volume above 0. `volume` (0–100) and `muted`: the settings `sound.volume` and `sound.mute` (for the screen bar's volume button).
 - `amp`: the amplifier is on (it sleeps 2 s after the last sound, and at once when muted).
 - `spin`: what the spin should be now, from the disk, the motor and the settings: `off`, `idle` (a disk in, no motor, `sound.spinWhen` `inserted`) or `running`. Reported whether or not anything is audible.
 - `disk`, `motor`: the drive as the sounds see it (a disk in; any unit's motor on).

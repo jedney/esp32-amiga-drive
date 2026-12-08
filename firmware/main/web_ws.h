@@ -20,7 +20,8 @@
 namespace state {
 
 // Fills `out` with the provider's current state. Runs in the hub task (and for GET /api/state
-// in the server task): quick, no I/O, no printing.
+// in the server task): quick, no I/O, no printing, and no side effects: it runs only while a
+// client subscribes to state.
 using Provider = std::function<void(JsonObject out)>;
 
 // Registers a provider: its state is sent to subscribers whenever it changes (checked every

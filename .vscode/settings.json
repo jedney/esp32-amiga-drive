@@ -19,6 +19,7 @@
   "python.analysis.extraPaths": [
     "firmware/tools"
   ],
-  "idf.currentSetup": "C:\\esp\\v6.1.1\\esp-idf",
-  "cmake.sourceDirectory": "C:/repo/esp32-amiga-drive/firmware"
+  "idf.currentSetup": "C:\\esp\\v6.1\\esp-idf",
+  "cmake.sourceDirectory": "${workspaceFolder}/firmware",
+  "cmake.configureOnOpen": false
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W68).
+"""Checks the drive's web server and JSON API on the real board (docs/TEST_PLAN.md, W1-W69).
 
     py -V:3.13 -m venv .venv && .venv\\Scripts\\pip install -r tools/requirements-dev.txt
     .venv\\Scripts\\python tools/webtest.py --host amigadrive.local [--only W3,W4] [--uart COM15]
@@ -2662,13 +2662,39 @@ class T:
             self.patch(before)
             self.restore_drive()
 
+    def W69(self):
+        """UI level and volume: ui.level changes /api/ui's level and rev.ui; Console and Maintenance are Setup pages; the sound provider has volume and muted"""
+        before = self.setting("ui.level")
+        check(before["type"] == "enum" and before["default"] == "clean" and not before.get("advanced"), f"ui.level {before}")
+        check([o["value"] for o in before["options"]] == ["clean", "setup", "advanced"], f"ui.level options {before['options']}")
+        ui = self.get("/api/ui").json()
+        levels = {p["id"]: p.get("level") for p in ui["pages"]}
+        check(ui.get("level") == before["value"], f"/api/ui level {ui.get('level')}, setting {before['value']}")
+        check(levels.get("console") == "setup" and levels.get("maintenance") == "setup", f"page levels {levels}")
+        check(all(levels[i] == "clean" for i in ("drive", "library", "settings", "about") if i in levels), f"page levels {levels}")
+        try:
+            for want in ("setup", "advanced", "clean"):
+                rev = self.get("/api/state").json()["rev"]["ui"]
+                self.patch({"ui.level": want})
+                ui = self.get("/api/ui").json()
+                check(ui["level"] == want, f"after setting {want}: /api/ui level {ui['level']}")
+                check(self.get("/api/state").json()["rev"]["ui"] != rev, f"rev.ui didn't change for {want}")
+            r = self.send("PATCH", "/api/settings", {"ui.level": "expert"})
+            check(r.status_code == 400, f"ui.level expert: {r.status_code}")
+        finally:
+            self.patch({"ui.level": before["value"]})
+        snd = self.sound()
+        vol, mute = self.setting("sound.volume")["value"], self.setting("sound.mute")["value"]
+        check(snd.get("volume") == vol and snd.get("muted") == mute, f"sound provider {snd.get('volume')}/{snd.get('muted')}, settings {vol}/{mute}")
+        return f"levels clean/setup/advanced round trip; restored {before['value']}; volume {vol}% muted {mute}"
+
     @staticmethod
     def png_chunk(kind, data):
         import struct
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
 
-ALL = [f"W{i}" for i in range(1, 69)]
+ALL = [f"W{i}" for i in range(1, 70)]
 LOOP = [f"W{i}" for i in range(1, 8)]
 
 

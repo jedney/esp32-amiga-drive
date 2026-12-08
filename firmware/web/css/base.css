@@ -12,20 +12,36 @@
     font-display: swap;
   }
 
+  /* The AmigaOS 4.1 theme's font (fonts/LICENSE.txt); a browser fetches it only when it's used. */
+  @font-face {
+    font-family: "DejaVu Sans";
+    src: url("/fonts/dejavu-sans.woff2") format("woff2");
+    font-weight: 400;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "DejaVu Sans";
+    src: url("/fonts/dejavu-sans-bold.woff2") format("woff2");
+    font-weight: 700;
+    font-display: swap;
+  }
+
   html {
     background: var(--screen);
     color: var(--pen-text);
     font: var(--font-size)/var(--line) var(--font);
-    scrollbar-color: var(--pen-fill) var(--window);
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
   }
   html:not([data-font="plain"]) {
     -webkit-font-smoothing: none;  /* keep the pixel font crisp (macOS) */
     font-smooth: never;
     font-synthesis: none;
   }
+  /* The screen never scrolls: windows and requesters scroll inside themselves (§1 of the plan in
+     docs/WEB_UI.md "Look"), and the desktop icons wrap into more columns. */
+  html, body { height: 100%; overflow: hidden; }
   body {
-    min-height: 100dvh;
-    background: var(--screen);
+    background: var(--desktop-bg, var(--screen));
     container: shell / inline-size;
   }
   h1, h2, h3 { font-size: 1em; font-weight: 700; text-wrap: balance; }
@@ -43,12 +59,12 @@
   /* ---------------------------------------------------------------- the shell */
   #shell {
     display: grid;
-    grid-template: "bar bar" auto "menu page" 1fr / 11rem minmax(0, 1fr);
-    min-height: 100dvh;
+    grid-template: "bar bar" auto "menu page" minmax(0, 1fr) / auto minmax(0, 1fr);
+    height: 100dvh;
   }
   #screenbar {
     grid-area: bar;
-    position: sticky; top: 0; z-index: 10;
+    position: relative; z-index: 10;
     display: flex; align-items: center; gap: 4px 12px; flex-wrap: wrap;
     min-height: 28px;
     padding: 2px 8px;
@@ -73,6 +89,28 @@
   .bars i:nth-child(3) { height: 10px; } .bars i:nth-child(4) { height: 14px; }
   .bars[data-n="1"] i:nth-child(-n+1), .bars[data-n="2"] i:nth-child(-n+2),
   .bars[data-n="3"] i:nth-child(-n+3), .bars[data-n="4"] i { opacity: 1; }
+  /* The volume button and its popup (app.js renderVolume) */
+  #volume {
+    display: inline-grid; place-items: center; width: 28px; height: 24px; color: inherit;
+  }
+  #volume[hidden] { display: none; }
+  #volume:hover, #volume[aria-expanded="true"] { background: var(--pen-fill); color: var(--fill-text); }
+  #volume-pop {
+    position: fixed; inset: auto; margin: 0;
+    width: min(18rem, calc(100vw - 16px));
+    padding: var(--bw);
+    background: var(--window); color: var(--pen-text);
+    border: 0; border-radius: var(--radius);
+    box-shadow: var(--bevel-out), var(--window-shadow, 4px 4px 0 rgb(0 0 0 / 0.3));
+  }
+  #volume-pop .vp-title { padding: 0 8px; background: var(--titlebar-bg, var(--pen-fill)); color: var(--titlebar-text, var(--fill-text)); }
+  #volume-pop .vp-row { display: flex; align-items: center; gap: 8px; padding: 12px 10px; }
+  #volume-pop .vp-mute { display: grid; place-items: center; width: 40px; height: 36px; flex: none; box-shadow: var(--bevel-out); background: var(--button-bg, var(--window)); border-radius: var(--radius); }
+  #volume-pop .vp-mute[aria-pressed="true"] { box-shadow: var(--bevel-in); }
+  #volume-pop .vp-range { flex: 1 1 auto; min-width: 0; }
+  #volume-pop .vp-pct { flex: none; width: 5ch; text-align: right; }
+  #volume-pop.muted-now .vp-range { opacity: 0.55; }
+
   #help-toggle {
     width: 24px; height: 24px; font-weight: 700;
     box-shadow: var(--bevel-out);
@@ -80,46 +118,69 @@
   }
   #help-toggle[aria-pressed="true"] { box-shadow: var(--bevel-in); background: var(--pen-fill); color: var(--fill-text); }
 
+  /* The desktop icons: a column of fixed cells that wraps into another column when the screen
+     isn't tall enough. A flexbox in vertical writing mode: its lines are columns and its width
+     comes from how many there are (a column-flow grid or a column-wrapping flexbox measures its
+     width before it knows its height, and takes the whole screen). */
   #menu {
     grid-area: menu;
-    display: flex; flex-direction: column; gap: 4px;
+    --icon-cell-w: 9.5rem;
+    --icon-cell-h: calc(32px + 2 * var(--line) + 18px);
+    writing-mode: vertical-lr;
+    display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px;
+    min-height: 0; height: 100%; overflow: hidden;
     padding: var(--gutter) 8px;
-    align-self: start;
-    position: sticky; top: 32px;
+    color: var(--desktop-text); text-shadow: var(--desktop-text-shadow);
   }
+  #page > p { color: var(--desktop-text); text-shadow: var(--desktop-text-shadow); }  /* "Connecting…" on the desktop */
+  #page > ard-window { text-shadow: none; }
   .menu-item {
     display: flex; flex-direction: column; align-items: center; gap: 2px;
     padding: 6px 4px; text-align: center; text-decoration: none;
+    min-width: 0;
+    writing-mode: horizontal-tb;
     -webkit-touch-callout: none;
   }
-  .menu-item span { padding: 0 4px; }
+  .menu-item span {  /* the caption: at most two lines (a long volume name); the tip has it all */
+    padding: 0 4px; max-width: 100%;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+    overflow: hidden; overflow-wrap: anywhere;
+  }
   .menu-item:hover { color: inherit; }
   .menu-item:hover span { outline: 1px dotted currentColor; }
-  .menu-item[aria-current="page"] span { background: var(--pen-fill); color: var(--fill-text); }
+  .menu-item[aria-current="page"] span { background: var(--pen-fill); color: var(--fill-text); border-radius: var(--radius); }
   .menu-item[aria-current="page"] .icon { filter: drop-shadow(2px 2px 0 var(--pen-shadow)); }
+  #menu > .menu-item { flex: none; width: var(--icon-cell-w); height: var(--icon-cell-h); }
   #menu .more { display: none; }
 
-  #page { grid-area: page; min-width: 0; padding: var(--gutter); }
-  #page > ard-window { max-width: 64rem; }
+  #page {
+    grid-area: page; min-width: 0; min-height: 0; padding: var(--gutter);
+    display: flex; flex-direction: column; align-items: stretch; overflow: hidden;
+  }
+  #page > ard-window { max-width: 64rem; flex: 0 1 auto; min-height: 0; max-height: 100%; }
 
   /* Narrow screens: the menu becomes a bottom bar; pages past the fourth go into "More". */
   @container shell (width < 640px) {
-    #shell { grid-template: "bar" auto "page" 1fr "menu" auto / minmax(0, 1fr); }
+    #shell { grid-template: "bar" auto "page" minmax(0, 1fr) "menu" auto / minmax(0, 1fr); }
     #screenbar .brand { display: none; }
     #chips { margin-right: auto; }
     #menu {
-      position: sticky; bottom: 0; top: auto; z-index: 10;
+      writing-mode: horizontal-tb; flex-wrap: nowrap;
+      display: flex; height: auto; overflow: visible; z-index: 10;
       flex-direction: row; justify-content: space-around; gap: 0;
       padding: 4px 4px max(4px, env(safe-area-inset-bottom));
-      background: var(--window);
+      background: var(--window); color: var(--pen-text); text-shadow: none;
       box-shadow: inset 0 var(--bw) 0 var(--pen-shine);
     }
-    #menu .menu-item { flex: 1 1 0; min-width: 0; padding: 2px; }
-    #menu .menu-item span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #menu .menu-item { flex: 1 1 0; min-width: 0; width: auto; height: auto; padding: 2px; }
+    #menu .menu-item span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #menu:has(.menu-item:nth-child(6 of .menu-item)) .menu-item[data-id]:nth-child(n+5 of .menu-item[data-id]) { display: none; }  /* five or more pages: four, then More */
     #menu:has(.menu-item:nth-child(6 of .menu-item)) .more { display: flex; }
     #page { padding: 8px; }
   }
+
+  /* ---------------------------------------------------------------- UI levels (ui.level on the drive) */
+  html[data-level="clean"] .setup-only { display: none !important; }
 
   /* ---------------------------------------------------------------- Guru Meditation */
   #guru {
@@ -135,7 +196,7 @@
   @media (prefers-reduced-motion: reduce) { #guru { animation: none; } }
 
   /* ---------------------------------------------------------------- busy pointer */
-  html.busy, html.busy * { cursor: url("/img/busy.svg") 4 2, progress !important; }
+  html.busy, html.busy * { cursor: var(--busy-cursor), progress !important; }
 
   /* ---------------------------------------------------------------- help mode */
   html[data-help="on"] :is([data-tip], [tip]):not(#help-toggle) {

@@ -1,9 +1,12 @@
 // Storage: the drive's own memory and the SD card (space, the card's state, Safely remove,
 // Format, speed test), where new files go, moving disk images between the two, changes waiting
 // for an SD card that was taken out, and a file browser for both. docs/web-api.md §9.
+// At the Clean UI level only the space and state show (and the changes waiting for a card):
+// the rest is marked setup-only (css/base.css).
 import Page from './page.js';
 import { on } from '../core/ws.js';
 import { href } from '../core/router.js';
+import { atLeast } from '../core/registry.js';
 import { esc, formatBytes, icon, requester, timeAgo, toast } from '../core/ui.js';
 
 const MB = 1048576;
@@ -31,7 +34,7 @@ export default class StoragePage extends Page {
         <section class="vol vol-sd" data-tip="The microSD card in the drive: disk images and label pictures can live here.">
           <h2>${icon('sd')} SD card</h2>
           <div class="sd-body"></div>
-          <div class="btn-row sd-actions">
+          <div class="btn-row sd-actions setup-only">
             <ard-button class="eject" icon="sd" tip="Save everything on the card, then stop using it, so you can take it out safely.">Safely remove card</ard-button>
             <ard-button class="mount" hidden tip="Use the card again without taking it out.">Use the card again</ard-button>
             <ard-button class="format" danger tip="Erase the card and format it as FAT32 for the drive.">Format card</ard-button>
@@ -39,7 +42,7 @@ export default class StoragePage extends Page {
           </div>
         </section>
       </div>
-      <section>
+      <section class="setup-only">
         <h2>Where new files go</h2>
         <ard-field label="Disk images" tip="Where new disk images are saved. Auto uses the SD card when it's in, otherwise the drive's own memory.">
           <ard-cycle class="t-images" data-tip-ok label="New disk images go to"></ard-cycle></ard-field>
@@ -47,7 +50,7 @@ export default class StoragePage extends Page {
           <ard-cycle class="t-labels" data-tip-ok label="New label pictures go to"></ard-cycle></ard-field>
         <p class="muted target-now" aria-live="polite"></p>
       </section>
-      <section>
+      <section class="setup-only">
         <h2>Move disk images</h2>
         <p class="muted">Each image is copied, checked against the original, and only then is the original deleted.
           Disks in the drive (and the rest of their collection) stay where they are.</p>
@@ -61,7 +64,7 @@ export default class StoragePage extends Page {
         </div>
         <div class="moves" aria-live="polite"></div>
       </section>
-      <section class="files-sec">
+      <section class="files-sec setup-only">
         <h2>Files</h2>
         <div class="btn-row files-nav">
           <ard-cycle class="vol-pick" label="Show the files on" tip="Which storage to look at."></ard-cycle>
@@ -116,6 +119,8 @@ export default class StoragePage extends Page {
     t.addEventListener('select', () => this.drawFileButtons());
     t.addEventListener('activate', e => this.open(e.detail.row));
   }
+
+  levelAware = true;  // drawn again when the UI level changes (the file list loads from Setup on)
 
   onShow() {
     this.watch('sd', () => this.load(), { now: false });
@@ -371,6 +376,7 @@ export default class StoragePage extends Page {
   path(name) { return this.dir === '/' ? `/${name}` : `${this.dir}/${name}`; }
 
   async loadFiles() {
+    if (!atLeast('setup')) return;  // the file browser is hidden at the Clean level
     const seq = (this.fseq = (this.fseq || 0) + 1);
     const t = this.$('.files');
     this.$('.vol-pick').value = this.vol;

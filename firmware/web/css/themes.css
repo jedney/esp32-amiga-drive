@@ -1,14 +1,63 @@
-/* What differs between the themes beyond their colour tokens (tokens.css). */
+/* What differs between the themes beyond their tokens (tokens.css): gadget shapes, fonts drawn
+   smooth or crisp, the extra gadgets. All original drawings in the style of each system. */
 @layer themes {
-  /* Workbench 2.0+: the drag bar of the active window has stripes. */
-  [data-theme="wb31"] ard-window .win-drag {
-    background: repeating-linear-gradient(to bottom, var(--pen-shadow) 0 2px, transparent 2px 4px);
-    opacity: 0.45;
+  /* ---------------------------------------------------------------- Workbench 2.0 */
+  :is([data-theme="wb20"], [data-theme="wb31"]) {
+    & #screenbar { border-bottom-color: var(--pen-shadow); }
+    & .menu-item[aria-current="page"] span { color: #000; }
+    & ard-window .gadget.zoom { display: block; }
+    /* Close: a small white square in a black frame. */
+    & ard-window .gadget.close::after { inset: 6px 7px; background: var(--pen-shine); box-shadow: 0 0 0 2px var(--pen-shadow); }
+    /* Depth: a black window behind a white one. */
+    & ard-window .gadget.depth::before { background: var(--pen-shadow); }
+    & ard-window .gadget.depth::after { background: var(--pen-shine); }
+    /* Zoom: a window with a smaller one in its corner. */
+    & ard-window .gadget.zoom::before, & ard-window .gadget.zoom::after { content: ""; position: absolute; border: 2px solid var(--pen-shadow); }
+    & ard-window .gadget.zoom::before { inset: 3px 4px; }
+    & ard-window .gadget.zoom::after { left: 4px; top: 3px; width: 7px; height: 6px; background: var(--pen-shine); }
   }
-  [data-theme="wb31"] #screenbar { border-bottom-color: var(--pen-shadow); }
-  [data-theme="wb31"] .menu-item[aria-current="page"] span { color: #000; }
 
-  /* High contrast: no shadows that blur edges, thicker outlines, underlined everything clickable. */
+  /* ---------------------------------------------------------------- AmigaOS 4.1 */
+  [data-theme="os4"] {
+    & ard-window .gadget.zoom { display: block; }
+    & ard-window > .win-titlebar { min-height: 26px; padding: 0 3px; gap: 4px; }
+    & ard-window .win-title { font-weight: 700; text-shadow: 0 1px 1px rgb(0 0 0 / 0.45); }
+    & ard-window .gadget { width: 20px; height: 18px; box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 0 0 1px #2E4A78; }
+    & ard-window .gadget:active { filter: brightness(0.9); }
+    /* Close: a cross. */
+    & ard-window .gadget.close::before, & ard-window .gadget.close::after {
+      content: ""; position: absolute; inset: auto; left: 4px; top: 8px; width: 12px; height: 2px;
+      background: #233A60; box-shadow: none; border-radius: 1px;
+    }
+    & ard-window .gadget.close::before { rotate: 45deg; }
+    & ard-window .gadget.close::after { rotate: -45deg; }
+    /* Depth: two rounded windows. */
+    & ard-window .gadget.depth::before, & ard-window .gadget.depth::after { width: 8px; height: 6px; border: 1.5px solid #233A60; border-radius: 2px; }
+    & ard-window .gadget.depth::before { left: 3px; top: 3px; background: #8FA9D3; }
+    & ard-window .gadget.depth::after { right: 3px; bottom: 3px; background: #FFFFFF; }
+    /* Zoom: a window outline with a thick top. */
+    & ard-window .gadget.zoom::before { content: ""; position: absolute; inset: 4px 4px; border: 1.5px solid #233A60; border-top-width: 3px; border-radius: 2px; }
+    & .btn:hover, & ard-button > button:hover:not([aria-disabled="true"]), & ard-cycle > button:hover, & .tabs [role="tab"]:hover { filter: brightness(1.05); }
+    & ard-cycle .cycle-glyph { border-right: 1px solid #9AA4B4; box-shadow: none; }
+    & input:not([type="checkbox"], [type="range"], [type="file"]), & textarea { border-radius: 3px; }
+    & ard-toggle .check { background: #FFFFFF; box-shadow: var(--bevel-in); }
+    & ard-toggle .check svg { color: var(--pen-fill); }
+    & input[type="range"] { border-radius: 9px; background: #C9D0DA; }
+    & input[type="range"]::-webkit-slider-thumb { background: var(--gadget-bg); box-shadow: var(--bevel-out); border-radius: 8px; }
+    & input[type="range"]::-moz-range-thumb { background: var(--gadget-bg); box-shadow: var(--bevel-out); border-radius: 8px; }
+    & .menu-item:hover span { outline: 0; background: rgb(255 255 255 / 0.18); border-radius: var(--radius); }
+    & #screenbar { background: linear-gradient(to bottom, #F7F8FA, #DDE1E8); border-bottom: 1px solid #7C8697; }
+    & #help-toggle { background: var(--button-bg); border-radius: var(--radius); }
+    & #tip { border: 1px solid #7C8697; border-radius: var(--radius); box-shadow: 0 3px 8px rgb(0 0 0 / 0.3); }
+    & .banner { border-radius: var(--radius); }
+    & ard-gauge .gauge, & ard-progress .bar { border-radius: var(--radius); overflow: hidden; }
+    & ard-gauge .gauge-fill, & ard-progress .bar i { background: linear-gradient(to bottom, #8EB0E2, #3F6DB5); }
+  }
+  /* The OS 4.1 font is drawn smooth; the Workbench font stays crisp (base.css). */
+  html[data-theme="os4"] { -webkit-font-smoothing: auto; font-smooth: auto; }
+
+  /* ---------------------------------------------------------------- High contrast */
+  /* No shadows that blur edges, thicker outlines, underlined everything clickable. */
   [data-theme="contrast"] {
     --bw: 2px;
     --ic-w: #000000;  /* icons as white line art on black, not white blobs */

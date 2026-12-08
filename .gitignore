@@ -5,6 +5,7 @@ managed_components/
 .pio/
 sdkconfig
 sdkconfig.old
+plan/
 
 # --- Python
 __pycache__/

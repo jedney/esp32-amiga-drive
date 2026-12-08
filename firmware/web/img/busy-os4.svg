@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><defs>
+  <linearGradient id="os4-blue" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#A9C9F4"/><stop offset=".5" stop-color="#5486CC"/><stop offset="1" stop-color="#2A5498"/></linearGradient>
+  <linearGradient id="os4-grey" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".5" stop-color="#DDE1E7"/><stop offset="1" stop-color="#AEB5C0"/></linearGradient>
+  <linearGradient id="os4-paper" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#DCE1E8"/></linearGradient>
+  <linearGradient id="os4-dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7B8696"/><stop offset="1" stop-color="#2C333D"/></linearGradient>
+  <linearGradient id="os4-orange" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFD98A"/><stop offset="1" stop-color="#E58A10"/></linearGradient>
+  <linearGradient id="os4-yellow" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFF0B0"/><stop offset="1" stop-color="#F0B53A"/></linearGradient>
+  <linearGradient id="os4-green" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#B6E88C"/><stop offset="1" stop-color="#3A962A"/></linearGradient>
+  <linearGradient id="os4-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF9A8A"/><stop offset="1" stop-color="#C02626"/></linearGradient>
+</defs>
+  <circle cx="16" cy="16" r="11" fill="none" stroke="#FFFFFF" stroke-width="8"/>
+  <circle cx="16" cy="16" r="11" fill="none" stroke="#2F5FA8" stroke-width="5" stroke-dasharray="7.5 4"/>
+  <circle cx="16" cy="16" r="11" fill="none" stroke="#1A1D22" stroke-width="1" stroke-opacity=".5"/>
+</svg>

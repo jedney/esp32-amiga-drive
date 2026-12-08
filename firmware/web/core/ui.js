@@ -1,14 +1,15 @@
 // ui.js - requesters, toasts, the busy pointer, the Guru Meditation band, copying text, and
 // small formatters shared by every page.
+import { iconHref } from './theme.js';
 
 /** Escapes text for use inside HTML markup (template strings). */
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
-/** An icon from img/icons.svg (tools/icons.txt). */
+/** An icon from the theme's icon sheet (img/icons*.svg, made by tools/make_icons.py). */
 export function icon(id, cls = 'icon') {
-  return `<svg class="${cls}" aria-hidden="true" focusable="false"><use href="/img/icons.svg#${esc(id)}"></use></svg>`;
+  return `<svg class="${cls}" aria-hidden="true" focusable="false"><use href="${esc(iconHref(id))}"></use></svg>`;
 }
 
 /**

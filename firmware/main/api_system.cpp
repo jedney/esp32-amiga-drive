@@ -164,6 +164,19 @@ void beginSystem() {
   d.def = "off";
   d.advanced = true;
   r.add(d);
+  d = settings::Def();
+  d.key = "ui.level";
+  d.label = "UI level";
+  d.tip = "How much the admin page shows, in every browser: only the day-to-day pages, everything for setting the drive up, or every setting there is.";
+  d.type = settings::Type::Enum;
+  d.def = "clean";
+  d.options = {{"clean", "Clean", "Day-to-day use: disks, collections, tags, labels and free space. Settings has only the look and the volume."},
+               {"setup", "Setup", "Every page and the usual settings, for setting the drive up."},
+               {"advanced", "Advanced", "Everything, including the settings most people never need to change."}};
+  r.add(d);
+  r.onChange("ui.level", [](const settings::Def &, const std::string &v) {
+    webui::setLevel(v == "setup" ? "setup" : v == "advanced" ? "advanced" : "clean");
+  }, true);
 
   web::on(HTTP_GET, "/api/info", getInfo);
   web::on(HTTP_GET, "/api/ui", getUi);

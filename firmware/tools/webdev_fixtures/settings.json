@@ -606,6 +606,33 @@
    "order": 0
   },
   {
+   "key": "ui.level",
+   "group": "ui",
+   "label": "UI level",
+   "tip": "How much the admin page shows, in every browser: only the day-to-day pages, everything for setting the drive up, or every setting there is.",
+   "type": "enum",
+   "value": "clean",
+   "default": "clean",
+   "options": [
+    {
+     "value": "clean",
+     "label": "Clean",
+     "tip": "Day-to-day use: disks, collections, tags, labels and free space. Settings has only the look and the volume."
+    },
+    {
+     "value": "setup",
+     "label": "Setup",
+     "tip": "Every page and the usual settings, for setting the drive up."
+    },
+    {
+     "value": "advanced",
+     "label": "Advanced",
+     "tip": "Everything, including the settings most people never need to change."
+    }
+   ],
+   "order": 0
+  },
+  {
    "key": "touch.enabled",
    "group": "touch",
    "label": "Change disks by touch",
@@ -750,10 +777,26 @@
    "value": "8",
    "default": "8",
    "options": [
-    {"value": "none", "label": "None", "tip": "Every reading as it is: the quickest, and the most easily disturbed."},
-    {"value": "2", "label": "Light", "tip": "An average over about 10 ms."},
-    {"value": "4", "label": "Medium", "tip": "An average over about 20 ms."},
-    {"value": "8", "label": "Strong", "tip": "An average over about 40 ms: keeps disk reads from looking like a touch (recommended)."}
+    {
+     "value": "none",
+     "label": "None",
+     "tip": "Every reading as it is: the quickest, and the most easily disturbed."
+    },
+    {
+     "value": "2",
+     "label": "Light",
+     "tip": "An average over about 10 ms."
+    },
+    {
+     "value": "4",
+     "label": "Medium",
+     "tip": "An average over about 20 ms."
+    },
+    {
+     "value": "8",
+     "label": "Strong",
+     "tip": "An average over about 40 ms: keeps disk reads from looking like a touch (recommended)."
+    }
    ],
    "advanced": true,
    "order": 10

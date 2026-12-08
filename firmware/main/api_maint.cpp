@@ -475,7 +475,7 @@ void beginMaint() {
   web::on(HTTP_POST, "/api/ota/dismiss", postDismiss, web::ASYNC);  // an NVS write
   web::on(HTTP_POST, "/api/ota/rollback", postRollback, web::ASYNC);
   webui::addPage({"maintenance", "Maintenance", "Backup, restore, firmware update and restart.", "tools",
-                  "pages/maintenance.js", 90, nullptr});
+                  "pages/maintenance.js", 90, nullptr, "setup"});
 }
 
 }  // namespace api

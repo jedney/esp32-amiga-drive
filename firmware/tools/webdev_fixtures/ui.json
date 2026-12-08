@@ -1,4 +1,5 @@
 {
+ "level": "clean",
  "pages": [
   {
    "id": "drive",
@@ -6,7 +7,8 @@
    "tip": "See what's in the drive right now, change disks, or eject.",
    "icon": "drive",
    "module": "pages/drive.js",
-   "order": 10
+   "order": 10,
+   "level": "clean"
   },
   {
    "id": "library",
@@ -14,7 +16,8 @@
    "tip": "All your disk images. Add new ones by dragging them here.",
    "icon": "disk",
    "module": "pages/library.js",
-   "order": 20
+   "order": 20,
+   "level": "clean"
   },
   {
    "id": "collections",
@@ -22,7 +25,8 @@
    "tip": "Groups of disks that belong together, like the disks of one game or program.",
    "icon": "drawer",
    "module": "pages/collections.js",
-   "order": 30
+   "order": 30,
+   "level": "clean"
   },
   {
    "id": "rfid",
@@ -30,7 +34,8 @@
    "tip": "Link the tag in a printed floppy to a collection.",
    "icon": "tag",
    "module": "pages/rfid.js",
-   "order": 40
+   "order": 40,
+   "level": "clean"
   },
   {
    "id": "labels",
@@ -38,7 +43,8 @@
    "tip": "Make, preview and print the labels for your printed floppies: one per collection.",
    "icon": "label",
    "module": "pages/labels.js",
-   "order": 50
+   "order": 50,
+   "level": "clean"
   },
   {
    "id": "storage",
@@ -46,7 +52,8 @@
    "tip": "Space on the drive and the SD card, and where new files go.",
    "icon": "sd",
    "module": "pages/storage.js",
-   "order": 60
+   "order": 60,
+   "level": "clean"
   },
   {
    "id": "console",
@@ -54,7 +61,8 @@
    "tip": "Live messages from the drive, and a command line for advanced use.",
    "icon": "console",
    "module": "pages/console.js",
-   "order": 70
+   "order": 70,
+   "level": "setup"
   },
   {
    "id": "settings",
@@ -62,7 +70,8 @@
    "tip": "Wi-Fi, sound, drive behaviour and network access.",
    "icon": "prefs",
    "module": "pages/settings.js",
-   "order": 80
+   "order": 80,
+   "level": "clean"
   },
   {
    "id": "trash",
@@ -70,7 +79,8 @@
    "tip": "Disks and collections you deleted. Put them back, or empty it to free space.",
    "icon": "trashcan",
    "module": "pages/trash.js",
-   "order": 85
+   "order": 85,
+   "level": "clean"
   },
   {
    "id": "maintenance",
@@ -78,7 +88,8 @@
    "tip": "Backup, restore, firmware update and restart.",
    "icon": "tools",
    "module": "pages/maintenance.js",
-   "order": 90
+   "order": 90,
+   "level": "setup"
   },
   {
    "id": "about",
@@ -86,7 +97,8 @@
    "tip": "Version, health and licences.",
    "icon": "info",
    "module": "pages/about.js",
-   "order": 99
+   "order": 99,
+   "level": "clean"
   }
  ],
  "capabilities": {
