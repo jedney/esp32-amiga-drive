@@ -101,7 +101,7 @@ def deco(c, doc):
         c.drawString(15 * mm, A4[1] - 10 * mm, 'Retro Amiga Drive  ·  Mechanism module v2  ·  Bench assembly guide')
         c.setStrokeColor(RULE); c.setLineWidth(0.5); c.line(15 * mm, A4[1] - 11.5 * mm, A4[0] - 15 * mm, A4[1] - 11.5 * mm)
     c.drawRightString(A4[0] - 15 * mm, 8 * mm, f'{doc.page}')
-    c.drawString(15 * mm, 8 * mm, 'Renders from the module CAD (hardware/drive/drive_module_v2), 4 Dec 2026')
+    c.drawString(15 * mm, 8 * mm, 'Renders from the module CAD (hardware/drive/drive_module_v2), 8 Dec 2026')
     c.restoreState()
 
 
@@ -141,8 +141,9 @@ story += [P('Before you start', 'h1'),
           PageBreak(), P('Printed parts', 'h1')]
 printed = [
     ('fit_coupon', 'fit_coupon.stl', '1', 'as is', 'Print first: 12 fine fit tests, marked by dots (step 0)'),
+    ('fit_dovetail', 'fit_dovetail.stl', '1', 'as is', 'Print before the slider: the ridge and three groove gaps (0.35 / 0.45 / 0.55, 1–3 dots); the slider is at 0.45'),
     ('mod_chassis', 'mod_chassis.stl', '1', 'base down', 'Base, dovetail ridge, rear posts, latch bracket'),
-    ('mod_front_frame', 'mod_front_frame.stl', '1', 'front face down', 'Lip wall + uprights'),
+    ('mod_front_frame', 'mod_front_frame.stl', '1', 'front face down', 'Lip wall + uprights; notch in the middle for a fingertip'),
     ('mod_slider', 'mod_slider.stl', '1', 'floor down', 'Cam slider with the latch catch tab'),
     ('mod_eject_cap', 'mod_eject_cap.stl', '1', 'back face down', 'Eject button, shaped as the Chinon FZ-354\'s; the pocket in its back takes the tongue'),
     ('mod_eject_cap_tongue', 'mod_eject_cap_tongue.stl', '1', 'flat', 'Eject button tongue: glued into the button, screwed to the slider'),
@@ -153,7 +154,7 @@ printed = [
     ('mod_hook_sleeve', 'mod_hook_sleeve.stl', '1', 'flat', 'Lifts the front spring hook'),
     ('mod_latch_spring_spacer', 'mod_latch_spring_spacer.stl', '1', 'flat', 'Only with the 4.57 × 19 latch spring'),
     ('mod_rc522_tray', 'mod_rc522_tray.stl', '1', 'flat', 'Holds the RC522 MINI under the base'),
-    ('bench_fascia', 'bench_fascia.stl', '1', 'front face down', 'Bench only: stand-in for the case front'),
+    ('bench_fascia', 'bench_fascia.stl', '1', 'front face down', 'Bench only: stand-in for the case front, with a finger scoop under the slot'),
     ('bench_foot_x4', 'bench_foot_x4.stl', '4', 'as is', 'Bench only: stand-ins for the case bosses'),
 ]
 rows = [[P('<b>Part</b>', 'cell'), '', P('<b>Qty</b>', 'cell'), P('<b>Print</b>', 'cell'), P('<b>What it is</b>', 'cell')]]
@@ -300,10 +301,11 @@ story += step(10, 'Latch', 'latch lever B (●●), compression spring 4.19 × 2
               ['s10.png', 's10b.png'],
               ['Drop the compression spring into the pocket in the spring post (the block just behind the lever). '
                'If you use the 4.57 × 19 spring instead, put the printed spacer in the pocket first.',
-               'Press the 3 × 20 pin into the lever\'s finger hole from the <b>hub face</b> (the side with the round hub) until it is flush with that face. '
-               'The 12.6 mm sticking out of the other face is the finger. Move the pin over if you swap lever variants.',
-               'Fit lever <b>B</b>: its finger goes in through the slider\'s window, the hub sits beside the bracket and its back rests on the spring.',
-               'Press a 3 × 12 pin in from the bracket\'s <b>outer face</b>, through the bracket and the lever hub.'],
+               'On the bench, press the 3 × 20 pin into the lever\'s finger hole from the <b>flat inboard face</b> until it bottoms. '
+               '16.4 mm stands out: that is the finger, and it reaches past the disk\'s 45° corner.',
+               'Hold the eject cap pressed in (slider back) and lower lever <b>B</b> straight down: the finger drops through the open top of the slider\'s window and the holder\'s notch, '
+               'the hub goes between the thrust cheek and the bracket (0.15 each side), and the spring\'s end goes over the peg on its back.',
+               'Press a 3 × 12 pin in from the <b>boss face</b> (the outside), through the bracket and the lever hub, flush with the boss. Its tip ends in the cheek\'s pocket without touching it.'],
               check='Push the cap until the holder is up: the lever\'s tooth drops into the notch and holds the slider back. '
                     'Push the lever\'s finger (where the disk will touch it) and the slider snaps forward.')
 

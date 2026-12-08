@@ -11,7 +11,7 @@ def pins_static():
     p = []
     for fx, fz in FASCIA_PIN:
         p.append(('fascia_pin', hole_y(fx, fz, PIN_R, CASE_FRONT_Y, CASE_FRONT_Y + 12.0, tear=False)))
-    p.append(('lever_pin', hole_x(LV_PIV[0], LV_PIV[1], PIN_R, LV_BRACKET_X[1] - 12.0, LV_BRACKET_X[1], tear=False)))
+    p.append(('lever_pin', hole_x(LV_PIV[0], LV_PIV[1], PIN_R, LV_PIN_X[0], LV_PIN_X[1], tear=False)))
     p.append(('tray', rc522_tray()))
     for fx, fy in FRAME_PINS:
         p.append(('frame_pin', cyl_z(fx, fy, PIN_R, 0.0, 12.0)))
@@ -78,7 +78,7 @@ def state(name, s, hz, edge, phi, theta):
 if __name__ == '__main__':
     import sys
     lift_ride = lever_theta_ride()
-    print('lever ride', round(lift_ride, 2), 'trip', round(lever_theta_finger(99.0), 2), 'over', round(lever_theta_finger(OVERTRAVEL_Y), 2))
+    print('lever ride', round(lift_ride, 2), 'trip', round(lever_theta_finger(TRIP_CHECK_EDGE - 0.3), 2), 'over', round(lever_theta_finger(OVERTRAVEL_Y), 2))
     lo, hi = 97.0, 99.5
     for _ in range(50):
         mid = (lo + hi) / 2
@@ -87,21 +87,21 @@ if __name__ == '__main__':
         else:
             hi = mid
     print('latch releases at disk edge', round(hi, 2), '; arm phi there', round(arm_phi_for_edge(hi), 1))
-    print('tooth bottom at trip', round(tooth_bottom(lever_theta_finger(99.3)), 2), '(tab top', TAB_TOP, ')')
+    print('tooth bottom at trip', round(tooth_bottom(lever_theta_finger(TRIP_CHECK_EDGE)), 2), '(tab top', TAB_TOP, ')')
     state('ejected, latched, empty', STROKE, HZ_HI, None, PHI_REST, 0.0)
     state('ejected, disk at arm', STROKE, HZ_HI, 77.0, PHI_REST, 0.0)
     state('insert, disk at 90', STROKE, HZ_HI, 90.0, arm_phi_for_edge(90.0), 0.0)
-    state('insert, trip (edge 99.3)', STROKE, HZ_HI, 99.3, PHI_TRIP, lever_theta_finger(99.3))
-    state('overtravel (edge 100)', STROKE, HZ_HI, OVERTRAVEL_Y, PHI_OVER, lever_theta_finger(OVERTRAVEL_Y))
-    state('loaded (edge 97)', 0.0, HZ_LO, 97.0, arm_phi_for_edge(97.0), lift_ride)
+    state(f'insert, trip (edge {TRIP_CHECK_EDGE})', STROKE, HZ_HI, TRIP_CHECK_EDGE, PHI_TRIP, lever_theta_finger(TRIP_CHECK_EDGE))
+    state(f'overtravel (edge {OVERTRAVEL_Y})', STROKE, HZ_HI, OVERTRAVEL_Y, PHI_OVER, lever_theta_finger(OVERTRAVEL_Y))
+    state(f'loaded (edge {DISK_REST_EDGE:.1f})', 0.0, HZ_LO, DISK_REST_EDGE, arm_phi_for_edge(DISK_REST_EDGE), lift_ride)
     def hz_at(s):
         if s <= RAMP_S0: return HZ_LO
         if s >= RAMP_S1: return HZ_HI
         return HZ_LO + (s - RAMP_S0) / (RAMP_S1 - RAMP_S0) * (HZ_HI - HZ_LO)
     for s in (6.0, 4.0, 2.5):
-        state(f'drop in progress s={s}', s, hz_at(s), 99.1, arm_phi_for_edge(99.1), max(lever_theta_finger(99.1), lift_ride))
+        state(f'drop in progress s={s}', s, hz_at(s), OVERTRAVEL_Y - 0.9, arm_phi_for_edge(OVERTRAVEL_Y - 0.9), max(lever_theta_finger(OVERTRAVEL_Y - 0.9), lift_ride))
     for s in (3.0, 5.0, 6.5):
-        state(f'eject lift s={s}', s, hz_at(s), 96.9, arm_phi_for_edge(96.9), lift_ride)
+        state(f'eject lift s={s}', s, hz_at(s), DISK_REST_EDGE, arm_phi_for_edge(DISK_REST_EDGE), lift_ride)
     fy = finger_front(lift_ride)
-    print('finger front face while tooth rides:', round(fy, 2), '(disk edge when loaded 96.9)')
-    state('eject end, s=7.8 overtravel', 7.8, HZ_HI, 97.0, arm_phi_for_edge(97.0), 0.0)
+    print('finger front face while tooth rides:', round(fy, 2), f'(disk edge when loaded {DISK_REST_EDGE:.1f})')
+    state('eject end, s=7.8 overtravel', 7.8, HZ_HI, DISK_REST_EDGE, arm_phi_for_edge(DISK_REST_EDGE), 0.0)

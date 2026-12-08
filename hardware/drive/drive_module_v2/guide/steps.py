@@ -310,15 +310,15 @@ if want('s10'):
     sx = (LV_HUB_X[0] + LV_HUB_X[1]) / 2
     sp = Mesh.of(comp_spring()).rotate('x', -90).translate([sx, 86, LATCH_SPRING_Z])
     parts.append((sp, COL['spring']))
-    parts.append((pin_x(LV_PIV[0], LV_PIV[1], LV_BRACKET_X[1] + 9, 12), COL['steel']))
+    parts.append((pin_x(LV_PIV[0], LV_PIV[1], LV_BOSS_X1 + 9, 12), COL['steel']))
     img, pr = render(parts, W=1400, H=1000, elev=30, azim=-35, extra=[(130, 104, 8)])
     fig, ax = figure(img)
     arrow(ax, pr((sx, 110.6, LATCH_SPRING_Z)), pr((sx, 118, LATCH_SPRING_Z)), lw=3, ms=22)
     arrow(ax, pr((100, 96, 12 + 14)), pr((100, 96, 13)), lw=3, ms=22)
-    arrow(ax, pr((LV_BRACKET_X[1] + 8.5, LV_PIV[0], LV_PIV[1])), pr((LV_BRACKET_X[1] + 0.5, LV_PIV[0], LV_PIV[1])), lw=3, ms=22)
+    arrow(ax, pr((LV_BOSS_X1 + 8.5, LV_PIV[0], LV_PIV[1])), pr((LV_BOSS_X1 + 0.5, LV_PIV[0], LV_PIV[1])), lw=3, ms=22)
     label(ax, pr((sx, 95, LATCH_SPRING_Z)), '① Compression spring 4.19 × 24.1\ninto the pocket in the spring post', (60, 100))
-    label(ax, pr((95, 92, 30)), '② Lever (start with B ●●), its 3 × 20 finger\npin pressed in flush with the hub face:\nfinger in through the slider window, hub\nbeside the bracket, its back on the spring', (60, 800))
-    label(ax, pr((LV_BRACKET_X[1] + 12, LV_PIV[0], LV_PIV[1])), '③ 3 × 12 pivot pin from the\nbracket\'s outer face', (960, 820))
+    label(ax, pr((95, 92, 30)), '② Lever (start with B ●●), its 3 × 20 finger pin\npressed to the bottom of its hole: hold the eject\ncap in and drop the lever straight down, hub between\nthe cheek and the bracket, spring over its peg', (60, 800))
+    label(ax, pr((LV_BOSS_X1 + 12, LV_PIV[0], LV_PIV[1])), '③ 3 × 12 pivot pin from the\nboss face, flush with the boss', (960, 820))
     save(fig, os.path.join(OUT, 's10.png'))
     # lever variants
     parts = []

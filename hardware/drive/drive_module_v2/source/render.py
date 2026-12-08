@@ -44,13 +44,13 @@ def to_case(m):
 views = []
 bench = [(m, COL[n], 1) for n, m in assembly(STROKE, None, 0.0, PHI_REST, fascia_on=True, feet=True)]
 views.append((bench, 'Bench: module on its feet with the disposable fascia (ejected)', 26, -120))
-op = [(m, COL[n], 1) for n, m in assembly(STROKE, 99.3, lever_theta_finger(99.3), arm_phi_for_edge(99.3))]
+op = [(m, COL[n], 1) for n, m in assembly(STROKE, TRIP_CHECK_EDGE, lever_theta_finger(TRIP_CHECK_EDGE), arm_phi_for_edge(TRIP_CHECK_EDGE))]
 views.append((op, 'Module, disk pushed fully in (trip)', 38, -62))
 shell = case_shell()
-inc = [(to_case(m), COL[n], 1) for n, m in assembly(0.0, 96.9, lever_theta_ride(), arm_phi_for_edge(96.9))]
+inc = [(to_case(m), COL[n], 1) for n, m in assembly(0.0, DISK_REST_EDGE, lever_theta_ride(), arm_phi_for_edge(DISK_REST_EDGE))]
 inc.append((shell, COL['case'], 1))
 views.append((inc, 'In the A1011 (cutaway): loaded, cap 8.3 mm proud', 30, -125))
-under = [(m, COL[n], 1) for n, m in assembly(0.0, 96.9, lever_theta_ride(), arm_phi_for_edge(96.9))]
+under = [(m, COL[n], 1) for n, m in assembly(0.0, DISK_REST_EDGE, lever_theta_ride(), arm_phi_for_edge(DISK_REST_EDGE))]
 views.append((under, 'Underside: RC522 MINI on its tray, header leads to the rear', -35, -60))
 fig, axs = plt.subplots(2, 2, figsize=(16, 11.5))
 for ax, (parts, title, el, az) in zip(axs.flat, views):

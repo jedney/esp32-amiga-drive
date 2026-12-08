@@ -16,6 +16,7 @@ def thumb(name, parts, elev=30, azim=-60, W=520, H=400, pad=0.08):
 # ---------------- printed parts, shown as they sit on the print bed
 printed = {
     'fit_coupon': (coupon(), COL['ghost'], 35, -60),
+    'fit_dovetail': (coupon_dovetail(), COL['ghost'], 40, -60),
     'mod_chassis': (chassis(), COL['chassis'], 35, -125),
     'mod_front_frame': (front_frame(), COL['frame'], 25, -110),
     'mod_slider': (slider(), COL['slider'], 35, -125),

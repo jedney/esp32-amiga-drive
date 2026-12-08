@@ -79,8 +79,9 @@ ARM_PIN_Z0 = -2.0                  # the case skin, so it sits 2 lower: 2.0 out 
 ARM_PIN_GROOVE = 1.8               # groove depth in the slider floor's top (pin bottom 1.4 below it at HZ_LO, + 0.4)
 BRIDGE_CAPTURE = 1.0               # every spring post runs 1.0 up into a groove under the bridge (held at both ends)
 BRIDGE_LIP = 3.0                   # L-shaped lip down inside the corner of the tall walls (locks the bridge square)
-NOTCH_Y = (96.5, 104.5)            # finger notch in right holder wall
-OVERTRAVEL_Y = 100.0              # disk leading-edge hard stop
+NOTCH_Y = (94.5, 104.5)            # finger notch in right holder wall (front 96.5 -> 94.5, 7 Dec 2026: finger 2.0 forward)
+OVERTRAVEL_Y = 98.0               # disk leading-edge hard stop (100 -> 98, 7 Dec 2026: trip 2.0 earlier)
+TRIP_CHECK_EDGE = OVERTRAVEL_Y - 0.7   # edge used for the 'trip' check state (just past the release)
 
 # arm (pivot-local, holder-local z)
 ARM_R = 30.0
@@ -100,12 +101,17 @@ S_Y0, S_Y1 = 3.0, 110.0            # walls (front face touches bezel when loaded
 SF_Y0, SF_Y1 = 3.0, 104.0          # floor (front edge stops on the lip wall)
 S_FLOOR_Z = (3.0, 8.0)
 S_WALL_TOP = 22.0                  # 4.75 of wall over the cam slots (v2: 20.0, 2.75)
+S_WIN_Y0 = 87.0                    # finger window front (89 -> 87, 7 Dec 2026: finger 2.0 forward)
 S_WIN_TOP = 19.2                   # latch-finger window top in the right wall
 RIDGE_X = 45.0
 RIDGE_W0, RIDGE_W1, RIDGE_H = 8.0, 14.0, 3.0
-DOVE_CLR = 0.25                    # gap all round, flanks parallel to the ridge (4 Dec 2026). v2's groove added its
-                                   # 0.3 to the height as well, so its flanks were shallower than the ridge's: only
-                                   # ~0.03 at the ridge's top corners, which is why it dragged
+DOVE_CLR = 0.45                    # flank gap, measured across (x), flanks parallel to the ridge. 0.25 (4 Dec 2026)
+                                   # printed with no gap left: each part's outline grows ~0.1 a side, and on a 45-degree
+                                   # flank that came off the 0.18 square-on gap twice (8 Dec 2026). 0.32 square-on now.
+DOVE_CHAMF = 0.5                   # the ridge's top 0.5 is cut square (its sharp 45-degree overhang edges curl up when
+                                   # printed); the groove goes straight up there too, so the slider's spine stays thick
+DOVE_ROOF = 0.5                    # gap over the ridge's top: the groove's roof is a 14 mm bridge and sags. The slider
+                                   # rides on its floor, never on the ridge's top, so this gap costs nothing
 DOVE_RELIEF = (0.2, 0.4)           # opening widened 0.2 per side over its first 0.4: counters first-layer squish
 
 # latch lever
@@ -115,12 +121,25 @@ LV_HUB_X = (101.8, 105.8)           # hub plate (outboard of the catch tab)
 LV_MARK_R, LV_MARK_D = 0.6, 0.6    # variant-mark dimples (radius, depth)
 LV_PIV = (104.0, 8.0)              # (y, z) pivot axis along X; pin clears the catch tab
 LV_BRACKET_X = (106.2, 111.0)
+# 7 Dec 2026: the lever runs between two flat faces, 0.15 from its hub each side, so the pin only sets the axis:
+# the bracket outboard and a thrust cheek inboard (behind the catch tab's travel, joined to the spring post).
+LV_CHEEK_X = (98.6, LV_HUB_X[0] - 0.15)   # 3.05 thick (8 Dec 2026; was 2.25 from x 99.4)
+LV_BOSS_X1 = 112.0                 # bracket boss: the pivot pin grips 5.8 (case side clearance 2.6)
+LV_PIN_X = (LV_BOSS_X1 - 12.0, LV_BOSS_X1)   # 3 x 12 pivot pin, pressed in from the boss face
+CHEEK_FIN = [(102.7, 11.9), (105.7, 11.9), (105.7, 17.5), (104.75, 17.5)]   # (y, z): cheek above z 12
+PIN_TIP_R = 1.8                    # pocket in the thrust cheek for the pin's last 1.65 (0.3 clear): it grips in bracket + boss
 # Finger: a 3 x 20 steel pin pressed through both plates (printed plastic fingers snapped between layers).
-FINGER_PIN = (85.8, 105.8, 98.8, 15.8, 1.5)        # x0 x1 y z r (front face at y 97.3, as the v2 printed finger)
+# 7 Dec 2026: 2.0 further forward (front face 95.3: trips 2 mm earlier) and reaching in to x 82.5, past the
+# printed disk's 45-degree corner (straight leading edge only at x <= 84.2) yet 0.4 clear of the arm's hub.
+# A 3 x 20 pin set 3.3 in from the hub face (grip 4.1 in the plates, glued).
+FINGER_PIN = (82.5, 102.5, 96.8, 15.8, 1.5)        # x0 x1 y z r
 FINGER = (FINGER_PIN[0], LV_TOOTH_X[0], FINGER_PIN[2] - FINGER_PIN[4], FINGER_PIN[2] + FINGER_PIN[4],
           FINGER_PIN[3] - FINGER_PIN[4], FINGER_PIN[3] + FINGER_PIN[4])   # bounding box: x0 x1 y0 y1 z0 z1
 LV_TOP = 18.8                      # plate tops (pin hole roof 1.5)
 LV_HUB_R = 4.0
+LV_HUB_X1_LEVER = 106.05           # lever hub's outer face: 0.15 from the bracket (was 0.4), a longer, steadier bearing
+LV_PIVOT_D = D_PRESS_V             # lever bore on its pivot pin: 3.30 (3.35 let it wobble), ream with a 3.3 drill if stiff
+LV_SPRING_PEG = (1.2, 2.0)         # peg on the lever's back face the latch spring sits over: radius, length
 TOOTH = (92.5, 95.5, 4.5, 8.0)     # y0 y1 z0 z1 (at rest, latched)
 TAB_TOP = 6.0
 LATCH_SPRING_Z = 15.5
@@ -131,6 +150,12 @@ NOTCH_D = 1.5
 CH_X = (-20.0, 111.0)
 CH_Y = (0.0, 129.0)
 LIP_TOP = SLOT_Z0                  # module lip wall: the disk drops behind it
+# 7 Dec 2026: the lip that holds the disk is 1.3 thick (was 3.0) so the trip can come 2.0 earlier; the slider's
+# front stop below it stays 3.0. A notch in the middle (under the case's finger scoop) lets a fingertip in.
+LIP_T = 1.3
+LIP_STOP_TOP = 8.3                 # slider stop (y 0-3) up to here; the slider floor's top is 8.0
+LIP_NOTCH_X = (28.5, 60.5)         # = case x -16..16, the A1011's finger scoop
+DISK_REST_EDGE = LIP_T + DISK_L    # loaded disk's leading edge (95.2; was 96.9)
 UPRIGHT_X = ((-20.0, -13.0), (104.0, 111.0))
 UPRIGHT_TOP = 22.0
 FASCIA_PIN = ((-16.5, 18.0), (107.5, 18.0))  # (x, z), pins along Y into the uprights
@@ -181,7 +206,7 @@ def arm_phi_for_edge(edge_y):
 
 
 PHI_REST = arm_phi_for_edge(77.0)
-PHI_TRIP = arm_phi_for_edge(99.3)
+PHI_TRIP = arm_phi_for_edge(TRIP_CHECK_EDGE)
 PHI_OVER = arm_phi_for_edge(OVERTRAVEL_Y)
 
 
@@ -322,6 +347,32 @@ def cam_slot_profile():
     return out
 
 
+def dovetail_ridge(zb, y0, y1, x=RIDGE_X):
+    """the chassis ridge standing on a base whose top is zb: narrow at the base, wide at the top, top corners cut
+    square over the last DOVE_CHAMF"""
+    k = (RIDGE_W1 - RIDGE_W0) / 2 / RIDGE_H
+    zt, zc = zb + RIDGE_H, zb + RIDGE_H - DOVE_CHAMF
+    hc = RIDGE_W0 / 2 + k * (RIDGE_H - DOVE_CHAMF)
+    rid = [(x - RIDGE_W0 / 2, zb - 0.01), (x + RIDGE_W0 / 2, zb - 0.01), (x + hc, zc), (x + hc, zt),
+           (x - hc, zt), (x - hc, zc)]
+    return prism_xz(rid, y0, y1)
+
+
+def dovetail_groove(z0, y0, y1, x=RIDGE_X, clr=None):
+    """cuts for the slider's groove (floor underside at z0): flanks parallel to the ridge's, clr across; straight
+    up where the ridge is cut square; the roof DOVE_ROOF over the ridge; the opening relieved against squish"""
+    clr = DOVE_CLR if clr is None else clr
+    k = (RIDGE_W1 - RIDGE_W0) / 2 / RIDGE_H
+    h0 = RIDGE_W0 / 2 + clr
+    zc = z0 + RIDGE_H - DOVE_CHAMF
+    hc = h0 + k * (RIDGE_H - DOVE_CHAMF)
+    zt = z0 + RIDGE_H + DOVE_ROOF
+    groove = [(x - h0, z0 - 0.5), (x + h0, z0 - 0.5), (x + h0, z0), (x + hc, zc), (x + hc, zt),
+              (x - hc, zt), (x - hc, zc), (x - h0, z0)]
+    rw, rh = DOVE_RELIEF
+    return [prism_xz(groove, y0, y1), box(x - h0 - rw, x + h0 + rw, y0, y1, z0 - 0.5, z0 + rh)]
+
+
 def slider():
     parts = []
     z0 = S_FLOOR_Z[0]
@@ -332,8 +383,6 @@ def slider():
     # long enough for the whole stroke
     parts_cut_arm = box(PIV[0] - 2.2, PIV[0] + 2.2, PIV[1] - 1.5 - 0.5 - (STROKE + 0.8), SF_Y1 + 0.1,
                         S_FLOOR_Z[1] - ARM_PIN_GROOVE, S_FLOOR_Z[1] + 0.1)
-    # the right wall over the finger window was a 0.8 mm bridge: 2.0 mm now
-    parts.append(box(SW_R[0], SW_R[1], 86.0, 108.0, z0, S_WIN_TOP + 2.0))
     # left spring anchor tab
     parts.append(box(-19.0, SW_L[0] + 0.01, 98.0, 108.0, z0, SPRING_HOOK_Z))
     # right latch catch tab
@@ -345,22 +394,15 @@ def slider():
     cuts.append(box(0.0, 36.0, 14.0, 96.0, z0 - 1, 9))
     cuts.append(box(54.0, 90.0, 14.0, 96.0, z0 - 1, 9))
     # dovetail groove (wide inside, narrow at the opening)
-    k = (RIDGE_W1 - RIDGE_W0) / 2 / RIDGE_H      # flank run per mm of height
-    w0 = RIDGE_W0 + 2 * DOVE_CLR
-    hgt = RIDGE_H + DOVE_CLR
-    w1 = w0 + 2 * k * hgt                         # same slope as the ridge: parallel flanks
-    groove = [(RIDGE_X - w0 / 2, z0 - 0.5), (RIDGE_X + w0 / 2, z0 - 0.5),
-              (RIDGE_X + w0 / 2, z0), (RIDGE_X + w1 / 2, z0 + hgt),
-              (RIDGE_X - w1 / 2, z0 + hgt), (RIDGE_X - w0 / 2, z0)]
-    cuts.append(prism_xz(groove, SF_Y0 - 1, SF_Y1 + 1))
-    rw, rh = DOVE_RELIEF
-    cuts.append(box(RIDGE_X - w0 / 2 - rw, RIDGE_X + w0 / 2 + rw, SF_Y0 - 1, SF_Y1 + 1, z0 - 0.5, z0 + rh))
+    cuts.extend(dovetail_groove(z0, SF_Y0 - 1, SF_Y1 + 1))
     # cam slots through both walls
     prof = cam_slot_profile()
     for x0, x1 in (SW_L, SW_R):
         cuts.append(prism_yz(prof, x0 - 0.1, x1 + 0.1))
     # latch finger window in the right wall
-    cuts.append(box(SW_R[0] - 0.1, SW_R[1] + 0.1, 89.0, 105.0, 12.6, S_WIN_TOP))
+    # finger window, open to the top and the rear end of the wall (7 Dec 2026): the lever, finger fitted, drops in
+    # from above between its two faces. Nothing uses the wall behind the window (both cam slots are in front).
+    cuts.append(box(SW_R[0] - 0.1, SW_R[1] + 0.1, S_WIN_Y0, S_Y1 + 0.1, 12.6, S_WALL_TOP + 1))
     # spring pin hole in the left tab (through; pin bottom runs in a groove in the base)
     cuts.append(cyl_z(SPRING_TAB_PIN[0], SPRING_TAB_PIN[1], D_PRESS_V / 2, z0 - 1, SPRING_HOOK_Z + 1))
     # latch notch in the right tab
@@ -435,13 +477,17 @@ def lever(tooth_angle=0.0):
     yr = y1 + ta * (tz1 - tz0)
     fil = CS([ccw([(y1 + ta * (tz1 - 1.2 - tz0) - 0.1, tz1 - 1.2), (yr + 1.2, tz1 + 0.01), (yr - 0.3, tz1 + 0.01)])])
     fy, fz = FINGER_PIN[2], FINGER_PIN[3]
-    tp = tooth + fil + rect2(y0, 100.5, tz1 - 0.01, LV_TOP) + rect2(96.0, 102.3, tz1 - 0.01, LV_TOP)
+    tp = tooth + fil + rect2(y0, 100.5, tz1 - 0.01, LV_TOP)   # ends at 100.5: the thrust cheek is behind it
     tplate = prism_yz(tp, LV_TOOTH_X[0], LV_HUB_X[0] + 0.01)   # runs on into the hub plate: one solid part
     hp = (circle2(py, pz, LV_HUB_R) + rect2(py - LV_HUB_R, py + 2.0, pz, LV_TOP) + rect2(96.0, py + 2.0, 9.0, LV_TOP))
-    hp = (hp + tp) - circle2(py, pz, D_RUN / 2)   # hub plate also carries the tooth outline: no overhangs when printed hub-face down
-    hplate = prism_yz(hp, LV_HUB_X[0], LV_HUB_X[1])
+    hp = (hp + tp) - circle2(py, pz, LV_PIVOT_D / 2)   # hub plate also carries the tooth outline: no overhangs when printed hub-face down
+    hplate = prism_yz(hp, LV_HUB_X[0], LV_HUB_X1_LEVER)
+    # spring seat: a peg on the back face (y py + 2) keeps the latch spring's end centred as the lever turns
+    sx = (LV_HUB_X[0] + LV_HUB_X[1]) / 2
+    hplate = hplate + hole_y(sx, LATCH_SPRING_Z, LV_SPRING_PEG[0], py + 2.0 - 0.1, py + 2.0 + LV_SPRING_PEG[1], tear=False)
     # the finger is a 3 x 20 steel pin, pressed through both plates (vertical hole when printed hub-face down)
-    finger_hole = hole_x(fy, fz, D_PRESS_V / 2, LV_TOOTH_X[0] - 1, LV_HUB_X[1] + 1, tear=False)   # vertical when printed
+    # blind (7 Dec 2026): pressed in from the inboard face, the pin bottoms with its end 3.55 in from the hub face
+    finger_hole = hole_x(fy, fz, D_PRESS_V / 2, LV_TOOTH_X[0] - 1, FINGER_PIN[1], tear=False)   # vertical when printed
     lv = union([tplate, hplate]) - finger_hole
     # variant marks: 1 / 2 / 3 dimples (A hold / B neutral / C easy), Ø1.2 x 0.6 deep, in the plain part
     # of the tooth plate's inboard face (the top face when printed), clear of the tooth, pivot and finger
@@ -533,9 +579,7 @@ def chassis():
     y0, y1 = CH_Y
     parts = [box(x0, x1, y0, y1, 0, BASE_T)]
     # dovetail ridge (narrow at the base, wide at the top)
-    rid = [(RIDGE_X - RIDGE_W0 / 2, BASE_T - 0.01), (RIDGE_X + RIDGE_W0 / 2, BASE_T - 0.01),
-           (RIDGE_X + RIDGE_W1 / 2, BASE_T + RIDGE_H), (RIDGE_X - RIDGE_W1 / 2, BASE_T + RIDGE_H)]
-    parts.append(prism_xz(rid, 4.0, SF_Y1 + STROKE + 0.8))
+    parts.append(dovetail_ridge(BASE_T, 4.0, SF_Y1 + STROKE + 0.8))
     b0 = BASE_T - 0.01
     g0 = BASE_T - 0.5                  # gusset feet sit well into the base (no near-coincident slivers)
     # slider rear stop (limits the eject stroke to 7.8), with a gusset behind it
@@ -570,6 +614,21 @@ def chassis():
     parts.append(box(sp_x0, LV_HUB_X[1], 115.0, 128.5, b0, 21.5))
     parts.append(box(LV_HUB_X[1] - 0.01, bx0 + 2.5, 115.0, rib_y1, b0, 21.5))
     parts.append(prism_yz([(115.1, g0), (110.0, g0), (115.1, 9.0)], sp_x0, bx1))
+    # thrust cheek inboard of the lever hub: a block on the base behind the catch tab's travel (tab ends at y 104.3),
+    # joined to the spring post's gusset, and a lobe over the pivot whose underside rises forward at 45 degrees from
+    # the block, so it prints without support. 8 Dec 2026: the pin no longer goes through the cheek. The tab passes
+    # 0.5 under the pin, so a hole there had 0.1 of wall under it and 0.3 in front (it printed open). The pin's tip
+    # sits in a pocket 0.3 clear all round, open below and in front; the bracket and boss grip the pin (5.8).
+    cx0, cx1 = LV_CHEEK_X
+    py, pz = LV_PIV
+    rc = PIN_TIP_R
+    ty, tz = py + rc * math.sqrt(0.5), pz + rc * math.sqrt(0.5)       # where the 45-degree underside meets the pocket
+    parts.append(box(cx0, cx1, 104.6, 110.1, b0, 12.0))
+    parts.append(prism_yz([(ty + 1.0, tz - 1.0), (110.0, tz - 1.0), (110.0, 12.0), (ty - (12.0 - tz), 12.0)], cx0, cx1))
+    # ...and a fin above it, up the hub's face behind the path of the tooth plate as the lever lifts (front face
+    # leans back, so no overhang) and in front of the latch spring (y 106): doubles the bearing, higher up
+    parts.append(prism_yz(CHEEK_FIN, cx0, cx1))
+    parts.append(box(LV_BRACKET_X[1] - 0.01, LV_BOSS_X1, LV_PIV[0] - 3.5, LV_PIV[0] + 3.5, b0, 11.5))   # pin boss
     c = union(parts)
 
     cuts = []
@@ -598,7 +657,8 @@ def chassis():
         slot = slot2([(gx, zl), (gx, zh)], SLOT_W / 2)
         cuts.append(prism_xz(slot, H_RW1 + 0.9, H_RW1 + 9.5))   # runs on into the rear gusset (pin ends)
     # latch pivot pin (along X, press in the bracket)
-    cuts.append(hole_x(LV_PIV[0], LV_PIV[1], D_PRESS_H / 2, LV_BRACKET_X[0] - 0.1, LV_BRACKET_X[1] + 0.1))
+    cuts.append(hole_x(LV_PIV[0], LV_PIV[1], D_PRESS_H_SHORT / 2, LV_BRACKET_X[0] - 0.1, LV_BOSS_X1 + 0.1))
+    cuts.append(hole_x(LV_PIV[0], LV_PIV[1], PIN_TIP_R, LV_CHEEK_X[0] - 0.1, LV_CHEEK_X[1] + 0.1))   # tip pocket (teardrop: its roof is the lobe line)
     # RC522 header solder tails: relief groove in the base underside
     cuts.append(box(RC_X0 + 1.0, RC_X0 + RC_W - 1.0, RC_Y0 + RC_HDR_U - 1.5, RC_Y0 + RC_HDR_U + 1.5, -1, RC_TAIL_H + 0.2))
     # activity LED pocket: body on a floor, flange and leads through (dropped in before the slider)
@@ -626,7 +686,9 @@ FRAME_PINS = ((-16.5, 4.0), (107.5, 4.0))
 def front_frame():
     """lip wall (the lowered disk's trailing edge rests on its back face) + uprights; part of the module"""
     x0, x1 = CH_X
-    parts = [box(x0, x1, 0.0, 3.0, BASE_T, LIP_TOP)]
+    parts = [box(x0, x1, 0.0, 3.0, BASE_T, LIP_STOP_TOP),
+             box(x0, LIP_NOTCH_X[0], 0.0, LIP_T, BASE_T, LIP_TOP),
+             box(LIP_NOTCH_X[1], x1, 0.0, LIP_T, BASE_T, LIP_TOP)]
     for ux0, ux1 in UPRIGHT_X:
         parts.append(box(ux0, ux1, 0.0, 8.0, BASE_T, UPRIGHT_TOP))
         # gusset behind each upright (ends 0.5 clear of the front mounting screw heads)
@@ -650,6 +712,13 @@ def fascia():
     bx0, bx1, bz0, bz1 = BTN
     cuts = [box(sx0, sx1, CASE_FRONT_Y - 1, 1, sz0, sz1),
             box(bx0 - 0.3, bx1 + 0.3, CASE_FRONT_Y - 1, 1, bz0 - 0.3, bz1 + 0.3)]
+    # finger scoop (7 Dec 2026): the slot runs down to just above the lip's slider stop across the lip notch,
+    # with rounded bottom corners, so a fingertip can push the disk's trailing edge in past the lip
+    nx0, nx1 = LIP_NOTCH_X
+    nz0, r = LIP_STOP_TOP + 0.3, 3.0
+    sc = (rect2(nx0 + r, nx1 - r, nz0, sz0 + 0.5) + rect2(nx0, nx1, nz0 + r, sz0 + 0.5)
+          + circle2(nx0 + r, nz0 + r, r) + circle2(nx1 - r, nz0 + r, r))
+    cuts.append(prism_xz(sc, CASE_FRONT_Y - 1, 1))
     for fx, fz in FASCIA_PIN:
         cuts.append(hole_y(fx, fz, D_PRESS_V / 2, CASE_FRONT_Y - 1, 1, tear=False))   # vertical when printed face down
     cuts.append(box(LED_CX - LED_W / 2 - 0.1, LED_CX + LED_W / 2 + 0.1, CASE_FRONT_Y - 1, 1,
@@ -761,6 +830,25 @@ def coupon():
 # Holder hole coupon (5 Dec 2026): the holder's two horizontal press holes, as printed (floor down, teardrops up).
 # Wall A = a cam-pin wall (3 thick, holes 4.0 up, 9.5 tall), wall B = the rear wall (4 thick, holes 5.0 up, 9.0 tall),
 # on the holder's 2 mm floor. Five sizes in each, small -> large from the chamfered corner, marked 1-5 dots on top.
+CPN_DOVE = [0.35, 0.45, 0.55]      # dovetail flank gaps (across) for fit_dovetail; the parts use DOVE_CLR (the middle)
+
+
+def coupon_dovetail():
+    """a 20 mm length of the chassis ridge on a 3 mm base (print base down, like the chassis) and a bar of three
+    15 mm lengths of the slider's floor with the groove at the CPN_DOVE gaps, marked 1 / 2 / 3 dimples (print floor
+    down, like the slider). Slide each groove onto the ridge: the one that slides freely with no rock is the fit."""
+    rb = box(0, 24, 0, 20, 0, BASE_T) + dovetail_ridge(BASE_T, 0, 20, x=12.0)
+    FT = S_FLOOR_Z[1] - S_FLOOR_Z[0]
+    bar = box(0, 60, 26, 41, 0, FT)
+    cuts = []
+    for i, clr in enumerate(CPN_DOVE):
+        cx = 10 + 20 * i
+        cuts.extend(dovetail_groove(0.0, 25, 42, x=cx, clr=clr))
+        for j in range(i + 1):
+            cuts.append(cyl_z(cx - 8.0, 29.0 + 2.5 * j, 0.6, FT - 0.6, FT + 1))
+    return rb + (bar - union(cuts)).translate([-18, 0, 0])
+
+
 CPN_H_SIZES = [3.03, 3.04, 3.05, 3.06, 3.07]
 
 
@@ -783,3 +871,8 @@ def coupon_holder():
                 cuts.append(cyl_z(x + dx, yc, 0.4, top - 0.4, top + 1))
     cuts.append(prism_xy([(-1, -1), (3, -1), (-1, 3)], -1, 20))   # orientation chamfer: smallest hole this end
     return c - union(cuts)
+
+
+def holder_stop_shim():
+    """2.0 mm shim glued to the front of a v2 holder's overtravel stop (moves the stop 100 -> 98 without a reprint)"""
+    return box(4.0, 18.0, OVERTRAVEL_Y, OVERTRAVEL_Y + 2.0, H_FLOOR, 5.0)

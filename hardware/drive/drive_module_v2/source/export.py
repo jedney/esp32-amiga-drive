@@ -25,8 +25,10 @@ items = {
     'mod_rc522_tray': on_bed(rc522_tray()),
     'bench_fascia': face_down(fascia()),
     'bench_foot_x4': on_bed(bench_foot()),
+    'mod_holder_stop_shim': on_bed(holder_stop_shim()),   # only to convert a printed v2 holder
     'fit_coupon_holder': on_bed(coupon_holder()),   # floor down, as the holder
     'fit_coupon': on_bed(coupon()),
+    'fit_dovetail': on_bed(coupon_dovetail()),   # ridge base down, groove bar floor down (as printed)
 }
 for name, man in items.items():
     path = f'out/stl/{name}.stl'
